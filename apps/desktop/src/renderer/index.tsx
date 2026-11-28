@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
+import { effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
+import { attachVersionBody, attachVersionPath, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
   interface Window {
@@ -24,6 +25,7 @@ declare global {
         id: string;
         rootId: string;
         relativePath: string;
+        versionId: string;
         readerId: string;
       }): Promise<{
         stats?: { openCount: number; lastOpenedAt: number | null };
@@ -67,7 +69,10 @@ type Entry = {
   ehRefreshedAt?: number | null;
   ehError?: string | null;
   coverSha1?: string | null;
+  versionId?: string;
+  versions?: Entry[];
 };
+
 type EhCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 type EhBatchProgress = {
   running: boolean;
@@ -135,7 +140,13 @@ function App() {
   const [batchSelectedIds, setBatchSelectedIds] = useState<string[]>([]);
   const [ehBatchProgress, setEhBatchProgress] = useState<EhBatchProgress | null>(null);
   const [selected, setSelected] = useState<Entry | null>(null);
+  const [selectedVersionId, setSelectedVersionId] = useState('');
+  const [attachQuery, setAttachQuery] = useState('');
+  const [attachTargets, setAttachTargets] = useState<Entry[]>([]);
+  const [attachSearched, setAttachSearched] = useState(false);
+  const [attachBusy, setAttachBusy] = useState(false);
   const selectedEntryId = selected?.id;
+  const selectedVersion = selected?.versions?.find((version) => version.versionId === selectedVersionId) ?? selected?.versions?.[0] ?? selected;
   const selectedEntryIdRef = useRef<string | null>(null);
   const [draft, setDraft] = useState<EntryDraft | null>(null);
   const [savingEntryId, setSavingEntryId] = useState<string | null>(null);
@@ -215,6 +226,8 @@ function App() {
       setScans([]);
       setEntries([]);
       setSelected(null);
+      setSelectedVersionId('');
+      setAttachTargets([]);
       setRootId('');
       setOffset(0);
       setTotal(0);
@@ -248,20 +261,18 @@ function App() {
       const selectedId = selectedEntryIdRef.current;
       if (selectedId) {
         const selectionVersion = selectionGeneration.current;
-        let refreshedEntry = entryResult.entries.find((entry) => entry.id === selectedId);
-        if (!refreshedEntry) {
-          try {
-            refreshedEntry = await call<Entry>(entryPath(selectedId));
-          } catch (caught) {
-            if (generation === refreshGeneration.current
-              && isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) {
-              setError((caught as Error).message);
-            }
-            return;
+        let refreshedEntry: Entry;
+        try {
+          refreshedEntry = await call<Entry>(entryPath(selectedId));
+        } catch (caught) {
+          if (generation === refreshGeneration.current
+            && isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) {
+            setError((caught as Error).message);
           }
-          if (generation !== refreshGeneration.current
-            || !isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) return;
+          return;
         }
+        if (generation !== refreshGeneration.current
+          || !isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) return;
         if (refreshedEntry) {
           setSelected((current) => current?.id === selectedId ? refreshedEntry : current);
           setDraft((current) => refreshEntryDraft(current, refreshedEntry));
@@ -429,6 +440,7 @@ function App() {
         id: entry.id,
         rootId: entry.rootId,
         relativePath: entry.relativePath,
+        versionId: entry.versionId || selectedVersionId || entry.id,
         readerId,
       });
       if (result.warning) {
@@ -531,6 +543,7 @@ function App() {
     const generation = ++selectionGeneration.current;
     selectedEntryIdRef.current = entry.id;
     setSelected(null);
+    setSelectedVersionId('');
     setDraft(null);
     setEhBusy(false);
     setEhCandidates([]); setEhMessage(''); setEhUrl(''); setEhQuery(''); setEhLookupSite('');
@@ -538,7 +551,9 @@ function App() {
     try {
       const detail = await call<Entry>(entryPath(entry.id));
       if (!isCurrentSelection(entry.id, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
-      setSelected(detail); setDraft(entryDraft(detail)); setEditTag(''); setReaderId('');
+      setSelected(detail); setSelectedVersionId(detail.versions?.[0]?.versionId || detail.id); setDraft(entryDraft(detail)); setEditTag(''); setReaderId('');
+      setAttachQuery(''); setAttachTargets([]);
+      setAttachSearched(false);
     } catch (caught) {
       if (isCurrentSelection(entry.id, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
         setError((caught as Error).message);
@@ -547,23 +562,22 @@ function App() {
   };
 
   const lookupEh = async (mode: 'auto' | 'title' | 'cover') => {
-    if (!selected) return;
-    const entryId = selected.id; const generation = selectionGeneration.current;
+    if (!selected || !selectedVersion) return;
+    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current;
     setEhLookupSite('');
     setEhBusy(true); setEhMessage(''); setEhCandidates([]);
     try {
       const includeExpunged = mode === 'title'
         ? (await call<EhSettings>('/api/settings/eh')).includeExpunged
         : undefined;
-      const body = ehLookupBody(mode, ehQuery, mode === 'auto' ? '' : ehLookupSite, Boolean(selected.ehGid && selected.ehToken), includeExpunged);
-      const result = await call<{ entry?: Entry; candidates: EhCandidate[]; autoBound?: boolean }>(`${entryPath(entryId)}/eh-lookup`, 'POST', {
+      const body = ehLookupBody(mode, ehQuery, mode === 'auto' ? '' : ehLookupSite, Boolean(selectedVersion.ehGid && selectedVersion.ehToken), includeExpunged);
+      const result = await call<{ entry?: Entry; candidates: EhCandidate[]; autoBound?: boolean }>(`${versionPath(versionId)}/eh-lookup`, 'POST', {
         ...body,
       });
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
       if (result.entry) {
-        setSelected(result.entry);
-        setEntries((items) => items.map((item) => item.id === entryId ? result.entry! : item));
-        setDraft((current) => refreshEntryDraft(current, result.entry!));
+        setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, result.entry!, versionId) : current);
+        await refreshCurrentRef.current();
       }
       setEhCandidates(result.candidates);
       setEhMessage(ehLookupMessage(result.autoBound, result.candidates.length));
@@ -605,15 +619,16 @@ function App() {
         batchEntries,
         async () => (await call<EhSettings>('/api/settings/eh')).interval,
         async (entry) => {
+          const detail = await call<Entry>(entryPath(entry.id));
+          const firstVersion = detail.versions?.[0];
+          const versionId = firstVersion?.versionId || detail.id;
           const response = await call<{ entry?: Entry; candidates: EhCandidate[]; autoBound?: boolean; refreshedBinding?: boolean }>(
-            `${entryPath(entry.id)}/eh-lookup`,
+            `${versionPath(versionId)}/eh-lookup`,
             'POST',
             ehBatchLookupBody(),
           );
           if (response.entry) {
-            setEntries((items) => items.map((item) => item.id === entry.id ? response.entry! : item));
-            setSelected((current) => current?.id === entry.id ? response.entry! : current);
-            setDraft((current) => current?.entryId === entry.id ? refreshEntryDraft(current, response.entry!) : current);
+            setSelected((current) => current?.id === entry.id ? mergeVersionDetails(current, response.entry!, versionId) : current);
           }
           return response;
         },
@@ -644,6 +659,7 @@ function App() {
         blocked: summary.blocked,
       } : current);
       if (summary.processed > 0) {
+        await refreshCurrentRef.current();
         try {
           const tags = await call<{ tags: string[] }>('/api/tags');
           setTagSuggestions(tags.tags);
@@ -664,41 +680,77 @@ function App() {
   };
 
   const bindEh = async (binding: { url: string } | { gid: string; token: string; domain: string }) => {
-    if (!selected) return;
-    const entryId = selected.id; const generation = selectionGeneration.current;
+    if (!selected || !selectedVersion) return;
+    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
-      const updated = await call<Entry>(`${entryPath(entryId)}/eh-bind`, 'POST', binding);
+      const updated = await call<Entry>(`${versionPath(versionId)}/eh-bind`, 'POST', binding);
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
-      const removedFromAutoFilter = shouldRemoveFromAutoFilter(ehBindSource, entries.map((item) => item.id), entryId, updated.ehBindSource);
-      setSelected(updated);
-      if (removedFromAutoFilter) {
-        setBatchSelectedIds((ids) => ids.filter((id) => id !== entryId));
-        const nextOffset = clampLibraryOffset(offset, Math.max(0, total - 1), 100);
-        if (nextOffset === offset) await refresh(rootId, nextOffset);
-        else setOffset(nextOffset);
-      } else {
-        setEntries((items) => items.map((item) => item.id === entryId ? updated : item));
-      }
-      setDraft((current) => refreshEntryDraft(current, updated));
-      setEhCandidates([]); setEhUrl(''); setEhMessage(updated.ehError || (removedFromAutoFilter ? 'Manual match saved; this entry no longer matches the auto-matched filter.' : 'Gallery binding saved.'));
+      setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
+      setEhCandidates([]); setEhUrl(''); setEhMessage(updated.ehError || 'Gallery binding saved.');
+      await refreshCurrentRef.current();
       try { const tags = await call<{ tags: string[] }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
     } catch (caught) { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhMessage((caught as Error).message); }
     finally { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhBusy(false); }
   };
 
   const refreshEh = async () => {
-    if (!selected) return;
-    const entryId = selected.id; const generation = selectionGeneration.current;
+    if (!selected || !selectedVersion) return;
+    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
-      const updated = await call<Entry>(`${entryPath(entryId)}/eh-refresh`, 'POST', {});
+      const updated = await call<Entry>(`${versionPath(versionId)}/eh-refresh`, 'POST', {});
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
-      setSelected(updated); setEntries((items) => items.map((item) => item.id === entryId ? updated : item));
-      setDraft((current) => refreshEntryDraft(current, updated)); setEhMessage(updated.ehError || 'Metadata refreshed.');
+      setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
+      setEhMessage(updated.ehError || 'Metadata refreshed.');
+      await refreshCurrentRef.current();
       try { const tags = await call<{ tags: string[] }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
     } catch (caught) { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhMessage((caught as Error).message); }
     finally { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhBusy(false); }
+  };
+
+  const findAttachTargets = async () => {
+    if (!selected || !attachQuery.trim()) return;
+    setAttachBusy(true);
+    setError('');
+    try {
+      const find = async (bookStatus: 'active' | 'missing') => {
+        const params = new URLSearchParams({ q: attachQuery.trim(), status: bookStatus, sort: 'title', limit: '100', offset: '0' });
+        return call<{ entries: Entry[] }>(`/api/entries?${params}`);
+      };
+      const [active, missing] = await Promise.all([find('active'), find('missing')]);
+      const byId = new Map([...active.entries, ...missing.entries].filter((entry) => entry.id !== selected.id).map((entry) => [entry.id, entry]));
+      setAttachTargets([...byId.values()]);
+      setAttachSearched(true);
+    } catch (caught) {
+      setError((caught as Error).message);
+    } finally {
+      setAttachBusy(false);
+    }
+  };
+
+  const attachSelectedVersion = async (targetId: string) => {
+    if (!selected || !selectedVersion || !selectedVersion.versionId) return;
+    if (!confirmDraftDiscard()) return;
+    setAttachBusy(true);
+    setError('');
+    try {
+      const updated = await call<Entry>(attachVersionPath(targetId), 'POST', attachVersionBody(selectedVersion.versionId));
+      const attachedVersionId = selectedVersion.versionId;
+      selectedEntryIdRef.current = targetId;
+      selectionGeneration.current += 1;
+      setSelected(updated);
+      setSelectedVersionId(attachedVersionId);
+      setDraft(entryDraft(updated));
+      setAttachTargets([]);
+      setAttachSearched(false);
+      setNotice('Version attached. Its file and gallery details are now on the existing book.');
+      await refreshCurrentRef.current();
+    } catch (caught) {
+      setError((caught as Error).message);
+    } finally {
+      setAttachBusy(false);
+    }
   };
 
   const saveEntry = async () => {
@@ -719,8 +771,9 @@ function App() {
     }
     if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
       && draft.entryId === entryId && updated.id === entryId) {
-      setSelected(updated);
-      setDraft(entryDraft(updated));
+      const refreshedBook = { ...updated, versions: selected.versions };
+      setSelected(refreshedBook);
+      setDraft(entryDraft(refreshedBook));
     }
     setNotice('Personal details saved.');
     await refreshCurrentRef.current();
@@ -890,57 +943,60 @@ function App() {
             <button disabled={offset + entries.length >= total} onClick={() => setOffset(offset + 100)}>Next</button>
           </div>}
 
-          {selected && draft && (
+          {selected && selectedVersion && draft && (
             <div className="panel detail">
               <div>
-                {selected.coverKey && (
+                {selectedVersion.coverKey && (
                   <img
-                    src={`henshin-cover://${encodeURIComponent(selected.coverKey)}`}
+                    src={`henshin-cover://${encodeURIComponent(selectedVersion.coverKey)}`}
                     alt=""
                   />
                 )}
               </div>
               <div>
                 <h2>{selected.effectiveTitle || effectiveTitle(selected)}</h2>
-                <div className="muted">{selected.relativePath}</div>
-                <div className="muted">{selected.ehDisplayTitle || selected.ehTitle || selected.ehTitleJpn || selected.title}</div>
+                {selected.versions && selected.versions.length > 1 && <label className="field"><span>File version</span><select aria-label="File version" value={selectedVersionId} disabled={ehBusy} onChange={(event) => { setSelectedVersionId(event.target.value); setEhCandidates([]); setEhMessage(''); setEhUrl(''); setEhQuery(''); setEhLookupSite(''); }}>
+                  {selected.versions.map((version) => <option key={version.versionId} value={version.versionId}>{version.title} · {version.status} · {version.relativePath}</option>)}
+                </select></label>}
+                <div className="muted">{selectedVersion.relativePath}</div>
+                <div className="muted">{selectedVersion.ehDisplayTitle || selectedVersion.ehTitle || selectedVersion.ehTitleJpn || selectedVersion.title}</div>
                 <p>
-                  {selected.pageCount} pages · Opened {selected.openCount}× · Last
+                  {selectedVersion.pageCount} pages · Opened {selected.openCount}× · Last
                   opened {formatTimestamp(selected.lastOpenedAt)}
                 </p>
                 <section className="editor-section eh-section">
                   <h3>E-Hentai gallery</h3>
-                  {selected.ehGid && selected.ehToken ? <>
-                    <a href={`https://${selected.ehDomain || 'e-hentai.org'}/g/${selected.ehGid}/${selected.ehToken}/`} target="_blank" rel="noreferrer">https://{selected.ehDomain || 'e-hentai.org'}/g/{selected.ehGid}/{selected.ehToken}/</a>
-                    <div className="row"><span className={selected.ehBindSource === 'auto' ? 'status' : 'muted'}>{selected.ehBindSource === 'auto' ? 'Auto-matched' : selected.ehBindSource === 'manual' ? 'Manual match' : 'Source not recorded'}</span><span className="muted">{selected.ehDisplayTitle || selected.ehTitle || selected.ehTitleJpn || 'No source title'} · Refreshed {formatTimestamp(selected.ehRefreshedAt)}</span></div>
-                    {selected.ehBindSource === 'auto' && <button disabled={ehBusy} onClick={() => void bindEh({ gid: selected.ehGid!, token: selected.ehToken!, domain: selected.ehDomain || 'e-hentai.org' })}>Confirm this match</button>}
+                  {selectedVersion.ehGid && selectedVersion.ehToken ? <>
+                    <a href={`https://${selectedVersion.ehDomain || 'e-hentai.org'}/g/${selectedVersion.ehGid}/${selectedVersion.ehToken}/`} target="_blank" rel="noreferrer">https://{selectedVersion.ehDomain || 'e-hentai.org'}/g/{selectedVersion.ehGid}/{selectedVersion.ehToken}/</a>
+                    <div className="row"><span className={selectedVersion.ehBindSource === 'auto' ? 'status' : 'muted'}>{selectedVersion.ehBindSource === 'auto' ? 'Auto-matched' : selectedVersion.ehBindSource === 'manual' ? 'Manual match' : 'Source not recorded'}</span><span className="muted">{selectedVersion.ehDisplayTitle || selectedVersion.ehTitle || selectedVersion.ehTitleJpn || 'No source title'} · Refreshed {formatTimestamp(selectedVersion.ehRefreshedAt)}</span></div>
+                    {selectedVersion.ehBindSource === 'auto' && <button disabled={ehBusy} onClick={() => void bindEh({ gid: selectedVersion.ehGid!, token: selectedVersion.ehToken!, domain: selectedVersion.ehDomain || 'e-hentai.org' })}>Confirm this match</button>}
                     <div className="row"><button disabled={ehBusy} onClick={() => void refreshEh()}>Refresh metadata</button></div>
                   </> : <p className="muted">No gallery bound.</p>}
-                  <label className="field"><span>Optional search query</span><input value={ehQuery} onChange={(event) => setEhQuery(event.target.value)} placeholder={selected.title} /></label>
+                  <label className="field"><span>Optional search query</span><input value={ehQuery} onChange={(event) => setEhQuery(event.target.value)} placeholder={selectedVersion.title} /></label>
                   <label className="field"><span>Site for this search</span><select value={ehLookupSite} onChange={(event) => setEhLookupSite(event.target.value as '' | EhSettings['site'])}><option value="">Use server preference ({ehSettings.site})</option><option value="e-hentai.org">e-hentai.org</option><option value="exhentai.org">exhentai.org</option></select></label>
                   <div className="row"><button disabled={ehBusy} onClick={() => void lookupEh('auto')}>Search with server preferences</button>
                     <button disabled={ehBusy || !ehQuery.trim()} onClick={() => void lookupEh('title')}>Search explicit query</button>
-                    <button disabled={ehBusy || !selected.coverSha1} onClick={() => void lookupEh('cover')}>Search by cover</button>
+                    <button disabled={ehBusy || !selectedVersion.coverSha1} onClick={() => void lookupEh('cover')}>Search by cover</button>
                   </div>
                   {ehBusy && <p className="muted">Contacting E-Hentai…</p>}
                   {ehCandidates.length > 0 && <div className="eh-candidates" aria-label="E-Hentai search candidates">{ehCandidates.map((candidate) => <div className="eh-candidate" key={`${candidate.gid}/${candidate.token}`}>
                     <a href={candidate.url} target="_blank" rel="noreferrer">{candidate.title}</a><div className="muted">Gallery {candidate.gid}</div>
-                    {selected.ehGid === candidate.gid && selected.ehToken === candidate.token && selected.ehDomain === candidate.domain
+                    {selectedVersion.ehGid === candidate.gid && selectedVersion.ehToken === candidate.token && selectedVersion.ehDomain === candidate.domain
                       ? <span className="muted">Currently bound</span>
                       : <button disabled={ehBusy} onClick={() => void bindEh({ gid: candidate.gid, token: candidate.token, domain: candidate.domain })}>Choose this gallery</button>}
                   </div>)}</div>}
                   <label className="field"><span>Bind or correct with a gallery URL</span><input value={ehUrl} onChange={(event) => setEhUrl(event.target.value)} placeholder="https://e-hentai.org/g/618395/0439fa3666/" /></label>
-                  <button disabled={ehBusy || !ehUrl.trim()} onClick={() => void bindEh({ url: ehUrl.trim() })}>{selected.ehGid ? 'Bind / rebind URL' : 'Bind gallery URL'}</button>
+                  <button disabled={ehBusy || !ehUrl.trim()} onClick={() => void bindEh({ url: ehUrl.trim() })}>{selectedVersion.ehGid ? 'Bind / rebind URL' : 'Bind gallery URL'}</button>
                   {ehMessage && <p className="muted" role="status">{ehMessage}</p>}
-                  {selected.ehError && <p className="notice error" role="status">{selected.ehError}</p>}
+                  {selectedVersion.ehError && <p className="notice error" role="status">{selectedVersion.ehError}</p>}
                 </section>
                 <section className="editor-section">
                   <h3>Personal details {draft.dirty && <span className="status">Unsaved changes</span>}</h3>
                   <label className="field"><span>Custom title</span><input value={draft.customTitle} disabled={savingEntryId === draft.entryId} onChange={(event) => setDraft(updateEntryDraft(draft, { customTitle: event.target.value }))} placeholder="Use source title when empty" /></label>
                   <label className="field"><span>Note</span><textarea rows={4} value={draft.note} disabled={savingEntryId === draft.entryId} onChange={(event) => setDraft(updateEntryDraft(draft, { note: event.target.value }))} /></label>
                   <div className="field"><span>Tags</span><div className="chips">
-                    {effectiveTagOrigins({ ehTags: selected.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).eh.map((tag) => <span className="tag-chip" key={`eh:${tag}`}>{tag}<button disabled={savingEntryId === draft.entryId} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: [...draft.hiddenTags, tag] }))}>Hide</button></span>)}
-                    {effectiveTagOrigins({ ehTags: selected.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).local.map((tag) => <span className="tag-chip" key={`local:${tag}`}>{tag}<button aria-label={`Remove ${tag}`} disabled={savingEntryId === draft.entryId} onClick={() => setDraft(updateEntryDraft(draft, { localTags: draft.localTags.filter((item) => item !== tag) }))}>×</button></span>)}
+                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).eh.map((tag) => <span className="tag-chip" key={`eh:${tag}`}>{tag}<button disabled={savingEntryId === draft.entryId} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: [...draft.hiddenTags, tag] }))}>Hide</button></span>)}
+                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).local.map((tag) => <span className="tag-chip" key={`local:${tag}`}>{tag}<button aria-label={`Remove ${tag}`} disabled={savingEntryId === draft.entryId} onClick={() => setDraft(updateEntryDraft(draft, { localTags: draft.localTags.filter((item) => item !== tag) }))}>×</button></span>)}
                     {draft.hiddenTags.map((tag) => <span className="tag-chip hidden-tag" key={`hidden:${tag}`}>{tag}<button disabled={savingEntryId === draft.entryId} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: draft.hiddenTags.filter((item) => item !== tag) }))}>Restore</button></span>)}
                   </div></div>
                   <div className="row"><input list="tag-suggestions" aria-label="Add personal tag" placeholder="Add personal tag" value={editTag} disabled={savingEntryId === draft.entryId} onChange={(event) => setEditTag(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) return; if (event.key === 'Enter' && editTag.trim()) { event.preventDefault(); const tag = editTag.trim(); if (!draft.localTags.includes(tag)) setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] })); setEditTag(''); } }} /><button disabled={savingEntryId === draft.entryId} onClick={() => { const tag = editTag.trim(); if (tag && !draft.localTags.includes(tag)) setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] })); setEditTag(''); }}>Add local tag</button></div>
@@ -958,11 +1014,18 @@ function App() {
                       </option>
                     ))}
                   </select>
-                  <button className="primary" onClick={() => void openEntry(selected)}>
+                  <button className="primary" disabled={selectedVersion.status !== 'active'} onClick={() => void openEntry(selectedVersion)}>
                     Open
                   </button>
                   <button onClick={() => { if (!confirmDraftDiscard()) return; selectionGeneration.current += 1; selectedEntryIdRef.current = null; setSelected(null); setDraft(null); setSavingEntryId(null); }}>Close</button>
                 </div>
+                {selected.versions?.length === 1 && <section className="editor-section">
+                  <h3>Attach this file to another book</h3>
+                  <p className="muted">Find an active or missing book to keep its personal details and add this file as another version.</p>
+                  <div className="row"><input aria-label="Find a book to attach to" placeholder="Search books by title or filename" value={attachQuery} onChange={(event) => { setAttachQuery(event.target.value); setAttachSearched(false); setAttachTargets([]); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void findAttachTargets(); } }} /><button disabled={attachBusy || !attachQuery.trim()} onClick={() => void findAttachTargets()}>{attachBusy ? 'Searching…' : 'Find books'}</button></div>
+                  {attachSearched && !attachBusy && attachTargets.length === 0 && <p className="muted" role="status">No matching active or missing books found.</p>}
+                  {!!attachTargets.length && <div className="eh-candidates" aria-label="Books to attach this file to">{attachTargets.map((target) => <div className="eh-candidate" key={target.id}><strong>{target.effectiveTitle || effectiveTitle(target)}</strong><div className="muted">{target.status} · {target.relativePath}</div><button disabled={attachBusy} onClick={() => void attachSelectedVersion(target.id)}>Attach this version</button></div>)}</div>}
+                </section>}
               </div>
             </div>
           )}

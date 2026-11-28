@@ -1,0 +1,45 @@
+export type VersionOpenBody = {
+  eventId: string;
+  openedAt: number;
+  versionId: string;
+};
+
+export function versionPath(versionId: string): string {
+  return `/api/versions/${encodeURIComponent(versionId)}`;
+}
+
+export function attachVersionPath(bookId: string): string {
+  return `/api/entries/${encodeURIComponent(bookId)}/versions`;
+}
+
+export function attachVersionBody(versionId: string): { versionId: string } {
+  return { versionId };
+}
+
+export function versionOpenBody(versionId: string, eventId: string, openedAt: number): VersionOpenBody {
+  return { eventId, openedAt, versionId };
+}
+
+export function mergeVersionDetails<T extends object>(book: T, updated: object, versionId: string): T {
+  const source = book as T & { id: string; versions?: Array<Record<string, unknown> & { versionId: string }> };
+  const common = source as unknown as Record<string, unknown>;
+  const versions = source.versions?.length ? source.versions : [{ ...source, versionId: source.id }];
+  const result = {
+    ...source,
+    versions: versions.map((version) => version.versionId === versionId
+      ? {
+          ...version,
+          ...updated,
+          id: source.id,
+          versionId,
+          customTitle: common.customTitle,
+          note: common.note,
+          localTags: common.localTags,
+          hiddenTags: common.hiddenTags,
+          openCount: common.openCount,
+          lastOpenedAt: common.lastOpenedAt,
+        }
+      : version),
+  };
+  return result as T;
+}
