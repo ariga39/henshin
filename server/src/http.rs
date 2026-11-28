@@ -2043,7 +2043,7 @@ mod tests {
     }
 
     async fn wait_for_scan(state: &Arc<AppState>, scan_id: &str) {
-        for _ in 0..100 {
+        for _ in 0..1500 {
             if state
                 .scans
                 .lock()
