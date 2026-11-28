@@ -69,6 +69,7 @@ type Entry = {
   ehRefreshedAt?: number | null;
   ehError?: string | null;
   coverSha1?: string | null;
+  indexError?: string | null;
   versionId?: string;
   versions?: Entry[];
 };
@@ -997,9 +998,10 @@ function App() {
                   <div className="meta">
                     <h3>{entry.effectiveTitle || effectiveTitle(entry)}</h3>
                     {entry.ehBindSource === 'auto' && <span className="status">Auto-matched</span>}
+                    {entry.indexError && <span className="status">Index failed</span>}
                     {!!entry.tags?.length && <div className="muted">{entry.tags.slice(0, 4).join(' · ')}{entry.tags.length > 4 ? ` · +${entry.tags.length - 4}` : ''}</div>}
                     <div className="muted">
-                      {entry.pageCount} pages · Opened {entry.openCount}×
+                      {!entry.coverKey && entry.pageCount === 0 && entry.indexError ? 'Indexing failed' : `${entry.pageCount} pages`} · Opened {entry.openCount}×
                     </div>
                   </div>
                 </article>
@@ -1025,13 +1027,18 @@ function App() {
               </div>
               <div>
                 <h2>{selected.effectiveTitle || effectiveTitle(selected)}</h2>
-                {selected.versions && selected.versions.length > 1 && <label className="field"><span>File version</span><select aria-label="File version" value={selectedVersionId} disabled={ehBusy} onChange={(event) => { versionSelectionGeneration.current += 1; selectedVersionIdRef.current = event.target.value; setSelectedVersionId(event.target.value); setEhCandidates([]); setEhMessage(''); setEhUrl(''); setEhQuery(''); setEhLookupSite(''); }}>
-                  {selected.versions.map((version) => <option key={version.versionId} value={version.versionId}>{version.title} · {version.status} · {version.relativePath}</option>)}
+                  {selected.versions && selected.versions.length > 1 && <label className="field"><span>File version</span><select aria-label="File version" value={selectedVersionId} disabled={ehBusy} onChange={(event) => { versionSelectionGeneration.current += 1; selectedVersionIdRef.current = event.target.value; setSelectedVersionId(event.target.value); setEhCandidates([]); setEhMessage(''); setEhUrl(''); setEhQuery(''); setEhLookupSite(''); }}>
+                  {selected.versions.map((version) => <option key={version.versionId} value={version.versionId}>{version.title} · {version.status}{version.indexError ? ' · index failed' : ''} · {version.relativePath}</option>)}
                 </select></label>}
                 <div className="muted">{selectedVersion.relativePath}</div>
                 <div className="muted">{selectedVersion.ehDisplayTitle || selectedVersion.ehTitle || selectedVersion.ehTitleJpn || selectedVersion.title}</div>
+                {selectedVersion.indexError ? (
+                  <p className="notice error" role="status">Indexing failed for {selectedVersion.relativePath}: {selectedVersion.indexError}</p>
+                ) : selected.versions?.some((version) => version.indexError) ? (
+                  <p className="notice error" role="status">Indexing failed for {selected.versions.filter((version) => version.indexError).map((version) => version.relativePath).join(', ')}</p>
+                ) : null}
                 <p>
-                  {selectedVersion.pageCount} pages · Opened {selected.openCount}× · Last
+                  {selectedVersion.indexError && selectedVersion.pageCount === 0 ? 'Indexing failed' : `${selectedVersion.pageCount} pages`} · Opened {selected.openCount}× · Last
                   opened {formatTimestamp(selected.lastOpenedAt)}
                 </p>
                 <section className="editor-section eh-section">

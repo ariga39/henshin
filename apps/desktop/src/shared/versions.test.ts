@@ -12,6 +12,15 @@ test('card opening defaults to an active version, or the first version when all 
   assert.equal(defaultVersionId('book'), 'book');
 });
 
+test('card opening prefers a healthy active version when another active version failed indexing', () => {
+  const versions = [
+    { versionId: 'failed-copy', status: 'active', indexError: 'invalid zip' },
+    { versionId: 'healthy-copy', status: 'active', indexError: null },
+  ];
+  assert.equal(defaultVersionId('book', versions), 'healthy-copy');
+  assert.equal(defaultVersionId('book', versions.slice(0, 1)), 'failed-copy');
+});
+
 test('batch EH lookup targets the active version when an older version is missing', () => {
   const lookup = batchEhLookup('book', [
     { versionId: 'old-missing', status: 'missing' },
