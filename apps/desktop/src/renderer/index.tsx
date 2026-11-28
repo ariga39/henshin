@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
-import { attachVersionBody, attachVersionPath, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
+import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
   interface Window {
@@ -638,10 +638,10 @@ function App() {
         async () => (await call<EhSettings>('/api/settings/eh')).interval,
         async (entry) => {
           const detail = await call<Entry>(entryPath(entry.id));
-          const firstVersion = detail.versions?.[0];
-          const versionId = firstVersion?.versionId || detail.id;
+          const batchLookup = batchEhLookup(detail.id, detail.versions);
+          const versionId = batchLookup.versionId;
           const response = await call<{ entry?: Entry; candidates: EhCandidate[]; autoBound?: boolean; refreshedBinding?: boolean }>(
-            `${versionPath(versionId)}/eh-lookup`,
+            batchLookup.path,
             'POST',
             ehBatchLookupBody(),
           );

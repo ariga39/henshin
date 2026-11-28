@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachVersionBody, attachVersionPath, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionOpenBody, versionPath } from './versions.js';
+import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionOpenBody, versionPath } from './versions.js';
 
 test('card opening defaults to an active version, or the first version when all are missing', () => {
   const versions = [
@@ -10,6 +10,17 @@ test('card opening defaults to an active version, or the first version when all 
   assert.equal(defaultVersionId('book', versions), 'active-copy');
   assert.equal(defaultVersionId('book', versions.slice(0, 1)), 'missing-old');
   assert.equal(defaultVersionId('book'), 'book');
+});
+
+test('batch EH lookup targets the active version when an older version is missing', () => {
+  const lookup = batchEhLookup('book', [
+    { versionId: 'old-missing', status: 'missing' },
+    { versionId: 'new-active', status: 'active' },
+  ]);
+  assert.deepEqual(lookup, {
+    versionId: 'new-active',
+    path: '/api/versions/new-active/eh-lookup',
+  });
 });
 
 test('EH results are current only for the same selected version generation', () => {

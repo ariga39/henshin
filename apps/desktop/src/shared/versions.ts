@@ -22,6 +22,11 @@ export function versionPath(versionId: string): string {
   return `/api/versions/${encodeURIComponent(versionId)}`;
 }
 
+export function batchEhLookup(bookId: string, versions?: Array<{ versionId?: string; status: string }>): { versionId: string; path: string } {
+  const versionId = defaultVersionId(bookId, versions);
+  return { versionId, path: `${versionPath(versionId)}/eh-lookup` };
+}
+
 export function attachVersionPath(bookId: string): string {
   return `/api/entries/${encodeURIComponent(bookId)}/versions`;
 }
