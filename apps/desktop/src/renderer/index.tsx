@@ -579,6 +579,8 @@ function App() {
       const includeExpunged = mode === 'title'
         ? (await call<EhSettings>('/api/settings/eh')).includeExpunged
         : undefined;
+      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
       const body = ehLookupBody(mode, ehQuery, mode === 'auto' ? '' : ehLookupSite, Boolean(selectedVersion.ehGid && selectedVersion.ehToken), includeExpunged);
       const result = await call<{ entry?: Entry; candidates: EhCandidate[]; autoBound?: boolean }>(`${versionPath(versionId)}/eh-lookup`, 'POST', {
         ...body,
@@ -587,10 +589,10 @@ function App() {
         || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
       if (result.entry) {
         setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, result.entry!, versionId) : current);
-        await refreshCurrentRef.current();
       }
       setEhCandidates(result.candidates);
       setEhMessage(ehLookupMessage(result.autoBound, result.candidates.length));
+      if (result.entry) await refreshCurrentRef.current();
     } catch (caught) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhMessage((caught as Error).message);
