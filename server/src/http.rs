@@ -3557,19 +3557,43 @@ mod tests {
 
         let (status, _) = api(app.clone(), "DELETE", "/api/roots/new", None).await;
         assert_eq!(status, StatusCode::CONFLICT);
+        let old_size = fs::metadata(&archive).unwrap().len();
+        make_archive_with_pages(&archive, 8, 4);
         let scan = crate::scanner::start(state.clone(), "new".into()).unwrap();
         wait_for_scan(&state, &scan.id).await;
-        let parent_book: String = state
+        let (parent_book, pages, size, eh_title): (String, i64, i64, Option<String>) = state
             .db
             .lock()
             .unwrap()
             .query_row(
-                "SELECT book_id FROM versions WHERE id=?1",
+                "SELECT book_id,page_count,file_size,eh_title FROM versions WHERE id=?1",
                 [&version_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .unwrap();
         assert_eq!(parent_book, "book");
+        assert_eq!(pages, 4);
+        assert_ne!(size as u64, old_size);
+        assert_eq!(eh_title.as_deref(), Some("Edition refreshed"));
+        let conn = state.db.lock().unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM books WHERE id=?1",
+                [&version_id],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            conn.query_row("SELECT updated_at FROM books WHERE id='book'", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+                > 0,
+            true
+        );
+        drop(conn);
         make_archive_with_pages(&new_root.join("no-eh-version.zip"), 2, 2);
         let scan = crate::scanner::start(state.clone(), "new".into()).unwrap();
         wait_for_scan(&state, &scan.id).await;
@@ -3599,6 +3623,74 @@ mod tests {
             .find(|version| version["versionId"] == no_eh_version)
             .unwrap();
         assert_eq!(no_eh["ehGid"], Value::Null);
+
+        {
+            let conn = state.db.lock().unwrap();
+            seed_entry(
+                &conn,
+                "edited-source",
+                "new",
+                "edited-source.zip",
+                "Edited source",
+            );
+            conn.execute(
+                "UPDATE books SET custom_title='separate personal title' WHERE id='edited-source'",
+                [],
+            )
+            .unwrap();
+        }
+        let (status, _) = api(
+            app,
+            "POST",
+            "/api/entries/book/versions",
+            Some(r#"{"versionId":"edited-source"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            state
+                .db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT book_id FROM versions WHERE id='edited-source'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "edited-source"
+        );
+    }
+
+    #[tokio::test]
+    async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
+        let temp = tempfile::tempdir().unwrap();
+        let api_base = mock_eh(vec![
+            r#"{"gmetadata":[{"gid":1,"token":"aa","title":"First refreshed","tags":[]}]}"#.into(),
+            r#"{"gmetadata":[{"gid":2,"token":"bb","title":"Second refreshed","tags":[]}]}"#.into(),
+        ])
+        .await;
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::new("https://e-hentai.org", &api_base).unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "book", "root", "first.zip", "First");
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,eh_gid,eh_token,eh_domain,eh_bind_source,created_at,updated_at) VALUES('second','book','root','second.zip','active','Second','2','bb','e-hentai.org','manual',1,1)", []).unwrap();
+            conn.execute("UPDATE versions SET eh_gid='1',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='manual' WHERE id='book'", []).unwrap();
+        }
+        let app = router(Arc::new(state));
+        let (status, result) = api(
+            app,
+            "POST",
+            "/api/eh/refresh",
+            Some(r#"{"entryIds":["book"]}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result["total"], 2);
+        assert_eq!(result["refreshed"], 2);
     }
 
     #[tokio::test]

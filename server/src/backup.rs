@@ -528,7 +528,30 @@ mod tests {
         let source = temp.path().join("source");
         let state = AppState::open(source.clone(), Some("secret".into())).unwrap();
         add_entry(&state.db.lock().unwrap(), "restored");
-        state.db.lock().unwrap().execute("UPDATE books SET custom_title='personal',note='note',open_count=3,last_opened_at=2 WHERE id='entry'", []).unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO roots VALUES('second','Second','/second-library','[]',2)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO versions(id,book_id,root_id,relative_path,status,title,eh_gid,eh_token,eh_domain,eh_bind_source,created_at,updated_at) VALUES('entry-v2','entry','second','second-edition.zip','active','Second edition','9','cc','e-hentai.org','manual',2,2)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO version_tags VALUES('entry-v2','artist:second')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO open_events VALUES('event-v2','entry','entry-v2',3)",
+                [],
+            )
+            .unwrap();
+            conn.execute("UPDATE books SET custom_title='personal',note='note',open_count=3,last_opened_at=3 WHERE id='entry'", []).unwrap();
+        }
         let backup = temp.path().join("archive.sqlite");
         create(&source, &backup).unwrap();
         drop(state);
@@ -565,7 +588,25 @@ mod tests {
             db.query_row("SELECT count(*) FROM open_events", [], |row| row
                 .get::<_, i64>(0))
                 .unwrap(),
-            1
+            2
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM versions WHERE book_id='entry'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            2
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT version_id FROM open_events WHERE id='event-v2'",
+                [],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+            "entry-v2"
         );
         assert_eq!(
             db.query_row(
@@ -574,7 +615,7 @@ mod tests {
                 |row| row.get::<_, i64>(0)
             )
             .unwrap(),
-            1
+            2
         );
         drop(db);
         assert!(!target.join("covers/old.jpg").exists());
