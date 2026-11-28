@@ -1,6 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachVersionBody, attachVersionPath, mergeVersionDetails, versionOpenBody, versionPath } from './versions.js';
+import { attachVersionBody, attachVersionPath, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionOpenBody, versionPath } from './versions.js';
+
+test('card opening defaults to an active version, or the first version when all are missing', () => {
+  const versions = [
+    { versionId: 'missing-old', status: 'missing' },
+    { versionId: 'active-copy', status: 'active' },
+  ];
+  assert.equal(defaultVersionId('book', versions), 'active-copy');
+  assert.equal(defaultVersionId('book', versions.slice(0, 1)), 'missing-old');
+  assert.equal(defaultVersionId('book'), 'book');
+});
+
+test('EH results are current only for the same selected version generation', () => {
+  assert.equal(isCurrentVersionAction('version-a', 'version-a', 3, 3), true);
+  assert.equal(isCurrentVersionAction('version-a', 'version-b', 3, 4), false);
+  assert.equal(isCurrentVersionAction('version-a', 'version-a', 3, 4), false);
+});
 
 test('selected file requests use the encoded version routes and open body', () => {
   assert.equal(versionPath('version/2'), '/api/versions/version%2F2');

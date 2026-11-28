@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
-import { attachVersionBody, attachVersionPath, mergeVersionDetails, versionPath } from '../shared/versions.js';
+import { attachVersionBody, attachVersionPath, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
   interface Window {
@@ -141,6 +141,8 @@ function App() {
   const [ehBatchProgress, setEhBatchProgress] = useState<EhBatchProgress | null>(null);
   const [selected, setSelected] = useState<Entry | null>(null);
   const [selectedVersionId, setSelectedVersionId] = useState('');
+  const selectedVersionIdRef = useRef('');
+  const versionSelectionGeneration = useRef(0);
   const [attachQuery, setAttachQuery] = useState('');
   const [attachTargets, setAttachTargets] = useState<Entry[]>([]);
   const [attachSearched, setAttachSearched] = useState(false);
@@ -227,6 +229,8 @@ function App() {
       setEntries([]);
       setSelected(null);
       setSelectedVersionId('');
+      selectedVersionIdRef.current = '';
+      versionSelectionGeneration.current += 1;
       setAttachTargets([]);
       setRootId('');
       setOffset(0);
@@ -541,6 +545,8 @@ function App() {
   const selectEntry = async (entry: Entry) => {
     if (!confirmDraftDiscard()) return;
     const generation = ++selectionGeneration.current;
+    versionSelectionGeneration.current += 1;
+    selectedVersionIdRef.current = '';
     selectedEntryIdRef.current = entry.id;
     setSelected(null);
     setSelectedVersionId('');
@@ -551,7 +557,10 @@ function App() {
     try {
       const detail = await call<Entry>(entryPath(entry.id));
       if (!isCurrentSelection(entry.id, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
-      setSelected(detail); setSelectedVersionId(detail.versions?.[0]?.versionId || detail.id); setDraft(entryDraft(detail)); setEditTag(''); setReaderId('');
+      const firstVersionId = defaultVersionId(detail.id, detail.versions);
+      versionSelectionGeneration.current += 1;
+      selectedVersionIdRef.current = firstVersionId;
+      setSelected(detail); setSelectedVersionId(firstVersionId); setDraft(entryDraft(detail)); setEditTag(''); setReaderId('');
       setAttachQuery(''); setAttachTargets([]);
       setAttachSearched(false);
     } catch (caught) {
@@ -563,7 +572,7 @@ function App() {
 
   const lookupEh = async (mode: 'auto' | 'title' | 'cover') => {
     if (!selected || !selectedVersion) return;
-    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current;
+    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhLookupSite('');
     setEhBusy(true); setEhMessage(''); setEhCandidates([]);
     try {
@@ -574,7 +583,8 @@ function App() {
       const result = await call<{ entry?: Entry; candidates: EhCandidate[]; autoBound?: boolean }>(`${versionPath(versionId)}/eh-lookup`, 'POST', {
         ...body,
       });
-      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
+      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
       if (result.entry) {
         setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, result.entry!, versionId) : current);
         await refreshCurrentRef.current();
@@ -582,8 +592,12 @@ function App() {
       setEhCandidates(result.candidates);
       setEhMessage(ehLookupMessage(result.autoBound, result.candidates.length));
     } catch (caught) {
-      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhMessage((caught as Error).message);
-    } finally { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhBusy(false); }
+      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhMessage((caught as Error).message);
+    } finally {
+      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhBusy(false);
+    }
   };
 
   const waitForBatchInterval = (milliseconds: number) => new Promise<void>((resolve) => {
@@ -681,32 +695,46 @@ function App() {
 
   const bindEh = async (binding: { url: string } | { gid: string; token: string; domain: string }) => {
     if (!selected || !selectedVersion) return;
-    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current;
+    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
       const updated = await call<Entry>(`${versionPath(versionId)}/eh-bind`, 'POST', binding);
-      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
+      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
       setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
       setEhCandidates([]); setEhUrl(''); setEhMessage(updated.ehError || 'Gallery binding saved.');
       await refreshCurrentRef.current();
       try { const tags = await call<{ tags: string[] }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
-    } catch (caught) { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhMessage((caught as Error).message); }
-    finally { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhBusy(false); }
+    } catch (caught) {
+      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhMessage((caught as Error).message);
+    }
+    finally {
+      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhBusy(false);
+    }
   };
 
   const refreshEh = async () => {
     if (!selected || !selectedVersion) return;
-    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current;
+    const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
       const updated = await call<Entry>(`${versionPath(versionId)}/eh-refresh`, 'POST', {});
-      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
+      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
       setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
       setEhMessage(updated.ehError || 'Metadata refreshed.');
       await refreshCurrentRef.current();
       try { const tags = await call<{ tags: string[] }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
-    } catch (caught) { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhMessage((caught as Error).message); }
-    finally { if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setEhBusy(false); }
+    } catch (caught) {
+      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhMessage((caught as Error).message);
+    }
+    finally {
+      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhBusy(false);
+    }
   };
 
   const findAttachTargets = async () => {
@@ -739,6 +767,8 @@ function App() {
       const attachedVersionId = selectedVersion.versionId;
       selectedEntryIdRef.current = targetId;
       selectionGeneration.current += 1;
+      versionSelectionGeneration.current += 1;
+      selectedVersionIdRef.current = attachedVersionId;
       setSelected(updated);
       setSelectedVersionId(attachedVersionId);
       setDraft(entryDraft(updated));
@@ -955,7 +985,7 @@ function App() {
               </div>
               <div>
                 <h2>{selected.effectiveTitle || effectiveTitle(selected)}</h2>
-                {selected.versions && selected.versions.length > 1 && <label className="field"><span>File version</span><select aria-label="File version" value={selectedVersionId} disabled={ehBusy} onChange={(event) => { setSelectedVersionId(event.target.value); setEhCandidates([]); setEhMessage(''); setEhUrl(''); setEhQuery(''); setEhLookupSite(''); }}>
+                {selected.versions && selected.versions.length > 1 && <label className="field"><span>File version</span><select aria-label="File version" value={selectedVersionId} disabled={ehBusy} onChange={(event) => { versionSelectionGeneration.current += 1; selectedVersionIdRef.current = event.target.value; setSelectedVersionId(event.target.value); setEhCandidates([]); setEhMessage(''); setEhUrl(''); setEhQuery(''); setEhLookupSite(''); }}>
                   {selected.versions.map((version) => <option key={version.versionId} value={version.versionId}>{version.title} · {version.status} · {version.relativePath}</option>)}
                 </select></label>}
                 <div className="muted">{selectedVersion.relativePath}</div>
@@ -1017,7 +1047,7 @@ function App() {
                   <button className="primary" disabled={selectedVersion.status !== 'active'} onClick={() => void openEntry(selectedVersion)}>
                     Open
                   </button>
-                  <button onClick={() => { if (!confirmDraftDiscard()) return; selectionGeneration.current += 1; selectedEntryIdRef.current = null; setSelected(null); setDraft(null); setSavingEntryId(null); }}>Close</button>
+                  <button onClick={() => { if (!confirmDraftDiscard()) return; selectionGeneration.current += 1; versionSelectionGeneration.current += 1; selectedEntryIdRef.current = null; selectedVersionIdRef.current = ''; setSelectedVersionId(''); setSelected(null); setDraft(null); setSavingEntryId(null); }}>Close</button>
                 </div>
                 {selected.versions?.length === 1 && <section className="editor-section">
                   <h3>Attach this file to another book</h3>

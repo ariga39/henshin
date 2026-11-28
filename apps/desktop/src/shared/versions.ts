@@ -4,6 +4,20 @@ export type VersionOpenBody = {
   versionId: string;
 };
 
+export function defaultVersionId(bookId: string, versions?: Array<{ versionId?: string; status: string }>): string {
+  const activeVersionId = versions?.find((version) => version.status === 'active')?.versionId;
+  return activeVersionId || versions?.[0]?.versionId || bookId;
+}
+
+export function isCurrentVersionAction(
+  requestedVersionId: string,
+  currentVersionId: string,
+  requestedGeneration: number,
+  currentGeneration: number,
+): boolean {
+  return requestedVersionId === currentVersionId && requestedGeneration === currentGeneration;
+}
+
 export function versionPath(versionId: string): string {
   return `/api/versions/${encodeURIComponent(versionId)}`;
 }
