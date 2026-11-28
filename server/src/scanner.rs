@@ -192,11 +192,13 @@ fn process_archives(
     let mut files = Vec::new();
     let mut hashes = HashMap::new();
     let mut errors = errors;
+    let mut fingerprint_comparison_complete = blocked_paths.is_empty();
     for path in &archives {
         let relative = match relative_path(root, path) {
             Ok(relative) => relative,
             Err(error) => {
                 errors.push(format!("archive skipped: {error}"));
+                fingerprint_comparison_complete = false;
                 continue;
             }
         };
@@ -205,6 +207,7 @@ fn process_archives(
             Ok(metadata) => metadata,
             Err(error) => {
                 errors.push(format!("archive skipped: {error}"));
+                fingerprint_comparison_complete = false;
                 continue;
             }
         };
@@ -222,6 +225,7 @@ fn process_archives(
                 Ok(hash) => hash,
                 Err(error) => {
                     errors.push(format!("archive skipped: {error}"));
+                    fingerprint_comparison_complete = false;
                     continue;
                 }
             },
@@ -236,6 +240,7 @@ fn process_archives(
         &seen,
         &blocked_paths,
         excluded_dirs,
+        fingerprint_comparison_complete,
         &files,
         &facts,
     )?;
@@ -349,10 +354,14 @@ fn recognize_renames(
     seen: &HashSet<String>,
     blocked_paths: &[String],
     excluded_dirs: &HashSet<String>,
+    fingerprint_comparison_complete: bool,
     files: &[(PathBuf, String, u64, i64, String)],
     facts: &HashMap<String, VersionFact>,
 ) -> Result<(), String> {
-    let mut old_counts: HashMap<(String, u64), Vec<String>> = HashMap::new();
+    if !fingerprint_comparison_complete {
+        return Ok(());
+    }
+    let mut old_counts: HashMap<(String, u64), Vec<Option<String>>> = HashMap::new();
     let mut candidates: HashMap<(String, u64), Vec<String>> = HashMap::new();
     for (path, fact) in facts {
         let path_is_blocked = blocked_paths.iter().any(|prefix| {
@@ -361,15 +370,14 @@ fn recognize_renames(
                     .strip_prefix(prefix)
                     .is_some_and(|rest| rest.starts_with('/'))
         });
-        if !seen.contains(path)
-            && !path_is_blocked
-            && !under_excluded_directory(path, excluded_dirs)
-        {
+        if !seen.contains(path) {
             if let (Some(hash), Some(size)) = (&fact.sha256, fact.size) {
+                let source = (!path_is_blocked && !under_excluded_directory(path, excluded_dirs))
+                    .then(|| path.clone());
                 old_counts
                     .entry((hash.clone(), size))
                     .or_default()
-                    .push(path.clone());
+                    .push(source);
             }
         }
     }
@@ -389,9 +397,10 @@ fn recognize_renames(
         .filter_map(|(fingerprint, old_paths)| {
             let new_paths = candidates.get(&fingerprint)?;
             (old_paths.len() == 1
+                && old_paths[0].is_some()
                 && new_paths.len() == 1
                 && present_counts.get(&fingerprint) == Some(&1))
-            .then(|| (old_paths[0].clone(), new_paths[0].clone()))
+            .then(|| (old_paths[0].clone().unwrap(), new_paths[0].clone()))
         })
         .collect();
     if matches.is_empty() {
@@ -953,6 +962,184 @@ mod tests {
                 .get::<_, i64>(0))
                 .unwrap(),
             3
+        );
+    }
+
+    #[test]
+    fn excluded_indexed_copy_counts_as_ambiguity_but_never_as_source() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("library");
+        fs::create_dir_all(root.join("hidden")).unwrap();
+        let source = root.join("source.zip");
+        let excluded = root.join("hidden/third.zip");
+        archive(&source, &[("1.png", [8, 3, 2])]);
+        fs::copy(&source, &excluded).unwrap();
+        let (_data, state) = test_state(&root);
+        run(&state, "root", &root, "[]").unwrap();
+        let source_id: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM entries WHERE relative_path='source.zip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let excluded_id: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM entries WHERE relative_path='hidden/third.zip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE books SET custom_title='Source edit' WHERE id=?1",
+                [&source_id],
+            )
+            .unwrap();
+        fs::remove_file(&source).unwrap();
+        fs::copy(&excluded, root.join("copy.zip")).unwrap();
+
+        run(&state, "root", &root, r#"["hidden"]"#).unwrap();
+
+        let conn = state.db.lock().unwrap();
+        let (source_path, source_status, source_edit): (String, String, Option<String>) = conn
+            .query_row(
+                "SELECT relative_path,status,custom_title FROM entries WHERE id=?1",
+                [&source_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(source_path, "source.zip");
+        assert_eq!(source_status, "missing");
+        assert_eq!(source_edit.as_deref(), Some("Source edit"));
+        assert_eq!(
+            conn.query_row(
+                "SELECT relative_path FROM entries WHERE id=?1",
+                [&excluded_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+            "hidden/third.zip"
+        );
+        let copy_id: String = conn
+            .query_row(
+                "SELECT id FROM entries WHERE relative_path='copy.zip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(copy_id, source_id);
+        assert_ne!(copy_id, excluded_id);
+    }
+
+    #[test]
+    fn partial_walk_does_not_transfer_identity_past_a_blocked_matching_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("library");
+        fs::create_dir_all(root.join("blocked")).unwrap();
+        let source = root.join("source.zip");
+        let blocked = root.join("blocked/third.zip");
+        archive(&source, &[("1.png", [8, 3, 2])]);
+        fs::copy(&source, &blocked).unwrap();
+        let (_data, state) = test_state(&root);
+        run(&state, "root", &root, "[]").unwrap();
+        let source_id: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM entries WHERE relative_path='source.zip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let blocked_id: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM entries WHERE relative_path='blocked/third.zip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE books SET custom_title='Source edit' WHERE id=?1",
+                [&source_id],
+            )
+            .unwrap();
+        fs::remove_file(&source).unwrap();
+        fs::copy(&blocked, root.join("copy.zip")).unwrap();
+
+        process_archives(
+            &state,
+            "root",
+            &root,
+            vec![root.join("copy.zip")],
+            vec!["blocked".into()],
+            &HashSet::from(["blocked".to_string()]),
+            vec!["path could not be traversed".into()],
+        )
+        .unwrap();
+
+        let conn = state.db.lock().unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT relative_path FROM entries WHERE id=?1",
+                [&source_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+            "source.zip"
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT status FROM entries WHERE id=?1",
+                [&source_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+            "missing"
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT relative_path FROM entries WHERE id=?1",
+                [&blocked_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+            "blocked/third.zip"
+        );
+        let copy_id: String = conn
+            .query_row(
+                "SELECT id FROM entries WHERE relative_path='copy.zip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_ne!(copy_id, source_id);
+        assert_ne!(copy_id, blocked_id);
+        assert_eq!(
+            conn.query_row(
+                "SELECT custom_title FROM books WHERE id=?1",
+                [&copy_id],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .unwrap(),
+            None
         );
     }
 
