@@ -252,11 +252,12 @@ function App() {
     setError('');
     try {
       const queryString = libraryQuery({ q: query, includeTags, excludeTags, rootId: rootFilter, status, sort, limit: 100, offset: pageOffset, ...(ehBindSource ? { ehBindSource } : {}) });
-      const [rootResult, entryResult, scanResult] = await Promise.all([
+      const [rootResult, scanResult] = await Promise.all([
         call<{ roots: Root[] }>('/api/roots'),
-        call<{ entries: Entry[]; total: number }>(`/api/entries?${queryString}`),
         call<{ scans: Scan[] }>('/api/scans'),
       ]);
+      if (generation !== refreshGeneration.current) return;
+      const entryResult = await call<{ entries: Entry[]; total: number }>(`/api/entries?${queryString}`);
       if (generation !== refreshGeneration.current) return;
       setRoots(rootResult.roots);
       setEntries(entryResult.entries);
