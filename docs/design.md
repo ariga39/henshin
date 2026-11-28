@@ -241,7 +241,7 @@ Plain `.zip` archives carry no embedded gallery metadata, so candidate lookup ag
 - **Tag filters**:
   - `includeTags`: entry must have **all** specified tags in its effective tag set.
   - `excludeTags`: entry must have **none** of the specified tags in its effective tag set.
-  - Tag autocomplete queries distinct effective tags already present in the library.
+  - EH tags from every version contribute to the book's effective tag set, so a tag filter matches a book when any version has that tag. Book-level local and hidden tags apply across the book. Tag autocomplete queries distinct effective tags already present in the library.
 - **Additional filters**: storage root and entry status (`active` by default, or `missing`).
 - **Sorting and pagination**: Sort by date added (default descending), effective title, open count, or last opened time, with `entries.id ASC` tie-breaker and `limit` / `offset` pagination.
 

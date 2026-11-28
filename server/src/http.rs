@@ -1865,7 +1865,7 @@ fn entry_value(s: &AppState, id: &str) -> Result<Value, EntryValueError> {
         Err(_) => return Err(EntryValueError::Internal("database unavailable".into())),
     };
     match conn.query_row(
-        "SELECT v.id,b.id,v.root_id,v.relative_path,CASE WHEN EXISTS(SELECT 1 FROM versions active WHERE active.book_id=b.id AND active.status='active') THEN 'active' ELSE 'missing' END,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
+        "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
         [id],
         entry_from_version_row,
     ) {
@@ -3601,6 +3601,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(refreshed["versionId"], version_id);
+        assert_eq!(refreshed["status"], "active");
         assert_eq!(refreshed["ehTitle"], "Legacy refreshed");
 
         let (status, original_refreshed) = api(
@@ -3612,6 +3613,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(original_refreshed["versionId"], "book");
+        assert_eq!(original_refreshed["status"], "missing");
         assert_eq!(original_refreshed["ehTitle"], "Original refreshed");
         let (status, detail) = api(app.clone(), "GET", "/api/entries/book", None).await;
         assert_eq!(status, StatusCode::OK);
@@ -3785,7 +3787,7 @@ mod tests {
     #[tokio::test]
     async fn legacy_lookup_uses_active_book_representative_and_version_lookup_is_scoped() {
         let temp = tempfile::tempdir().unwrap();
-        let (api_base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 2).await;
+        let (api_base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 3).await;
         let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
         state.eh = EhClient::new(&api_base, &api_base).unwrap();
         {
@@ -3819,7 +3821,7 @@ mod tests {
         assert_eq!(legacy["query"], "Active edition");
 
         let (status, explicit) = api(
-            app,
+            app.clone(),
             "POST",
             "/api/versions/book/eh-lookup",
             Some(r#"{"mode":"title"}"#),
@@ -3827,7 +3829,18 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(explicit["query"], "Missing original");
-        assert_eq!(mock.await.unwrap().len(), 2);
+
+        let (status, explicit_auto) = api(
+            app,
+            "POST",
+            "/api/versions/book/eh-lookup",
+            Some(r#"{"mode":"auto","autoBind":false}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(explicit_auto["entry"]["versionId"], "book");
+        assert_eq!(explicit_auto["entry"]["status"], "missing");
+        assert_eq!(mock.await.unwrap().len(), 3);
     }
 
     #[tokio::test]
