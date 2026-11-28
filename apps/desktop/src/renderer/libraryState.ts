@@ -153,6 +153,32 @@ export function shouldRemoveFromAutoFilter(
   return filter === 'auto' && nextBindSource !== 'auto' && visibleEntryIds.includes(entryId);
 }
 
+export function shouldRemoveVersionFromAutoFilter(
+  filter: '' | 'auto',
+  visibleEntryIds: string[],
+  entryId: string,
+  versions: Array<{ versionId?: string; ehBindSource?: 'auto' | 'manual' | null }>,
+  updatedVersionId: string,
+  nextBindSource: 'auto' | 'manual' | null | undefined,
+): boolean {
+  const anotherVersionIsAutoMatched = versions.some((version) =>
+    version.versionId !== updatedVersionId && version.ehBindSource === 'auto');
+  return shouldRemoveFromAutoFilter(
+    filter,
+    visibleEntryIds,
+    entryId,
+    anotherVersionIsAutoMatched ? 'auto' : nextBindSource,
+  );
+}
+
+export function personalEditorDisabled(
+  entryId: string,
+  savingEntryId: string | null,
+  attachingEntryId: string | null,
+): boolean {
+  return savingEntryId === entryId || attachingEntryId === entryId;
+}
+
 export type EhBatchResponse = {
   entry?: { ehError?: string | null; ehBindSource?: 'auto' | 'manual' | null };
   candidates: unknown[];

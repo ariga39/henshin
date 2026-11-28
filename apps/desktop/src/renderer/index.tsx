@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
+import { clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
@@ -152,6 +152,8 @@ function App() {
   const selectedEntryIdRef = useRef<string | null>(null);
   const [draft, setDraft] = useState<EntryDraft | null>(null);
   const [savingEntryId, setSavingEntryId] = useState<string | null>(null);
+  const [attachingEntryId, setAttachingEntryId] = useState<string | null>(null);
+  const personalDetailsDisabled = draft ? personalEditorDisabled(draft.entryId, savingEntryId, attachingEntryId) : false;
   const [searchText, setSearchText] = useState('');
   const [query, setQuery] = useState('');
   const [composing, setComposing] = useState(false);
@@ -703,9 +705,26 @@ function App() {
       const updated = await call<Entry>(`${versionPath(versionId)}/eh-bind`, 'POST', binding);
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
+      const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
+        ehBindSource,
+        entries.map((item) => item.id),
+        entryId,
+        selected.versions || [],
+        versionId,
+        updated.ehBindSource,
+      );
       setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
-      setEhCandidates([]); setEhUrl(''); setEhMessage(updated.ehError || 'Gallery binding saved.');
-      await refreshCurrentRef.current();
+      setEhCandidates([]); setEhUrl(''); setEhMessage(updated.ehError || (removedFromAutoFilter
+        ? 'Manual match saved; this entry no longer matches the auto-matched filter.'
+        : 'Gallery binding saved.'));
+      if (removedFromAutoFilter) {
+        setBatchSelectedIds((ids) => ids.filter((id) => id !== entryId));
+        const nextOffset = clampLibraryOffset(offset, Math.max(0, total - 1), 100);
+        if (nextOffset === offset) await refresh(rootId, nextOffset);
+        else setOffset(nextOffset);
+      } else {
+        await refreshCurrentRef.current();
+      }
       try { const tags = await call<{ tags: string[] }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
     } catch (caught) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
@@ -741,6 +760,8 @@ function App() {
 
   const findAttachTargets = async () => {
     if (!selected || !attachQuery.trim()) return;
+    const entryId = selected.id;
+    const generation = selectionGeneration.current;
     setAttachBusy(true);
     setError('');
     try {
@@ -749,44 +770,60 @@ function App() {
         return call<{ entries: Entry[] }>(`/api/entries?${params}`);
       };
       const [active, missing] = await Promise.all([find('active'), find('missing')]);
+      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
       const byId = new Map([...active.entries, ...missing.entries].filter((entry) => entry.id !== selected.id).map((entry) => [entry.id, entry]));
       setAttachTargets([...byId.values()]);
       setAttachSearched(true);
     } catch (caught) {
-      setError((caught as Error).message);
+      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setError((caught as Error).message);
     } finally {
       setAttachBusy(false);
     }
   };
 
   const attachSelectedVersion = async (targetId: string) => {
-    if (!selected || !selectedVersion || !selectedVersion.versionId) return;
+    if (!selected || !selectedVersion || !selectedVersion.versionId || ehBusy || savingEntryId) return;
     if (!confirmDraftDiscard()) return;
+    const sourceBookId = selected.id;
+    const versionId = selectedVersion.versionId;
+    const generation = selectionGeneration.current;
+    const versionGeneration = versionSelectionGeneration.current;
     setAttachBusy(true);
+    setAttachingEntryId(sourceBookId);
     setError('');
     try {
-      const updated = await call<Entry>(attachVersionPath(targetId), 'POST', attachVersionBody(selectedVersion.versionId));
-      const attachedVersionId = selectedVersion.versionId;
+      const updated = await call<Entry>(attachVersionPath(targetId), 'POST', attachVersionBody(versionId));
+      if (!isCurrentSelection(sourceBookId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+        await refreshCurrentRef.current();
+        setNotice('Version attached. Kept your current selection.');
+        return;
+      }
       selectedEntryIdRef.current = targetId;
       selectionGeneration.current += 1;
       versionSelectionGeneration.current += 1;
-      selectedVersionIdRef.current = attachedVersionId;
+      selectedVersionIdRef.current = versionId;
+      setEhBusy(false);
+      setEhCandidates([]); setEhMessage(''); setEhUrl(''); setEhQuery(''); setEhLookupSite('');
       setSelected(updated);
-      setSelectedVersionId(attachedVersionId);
+      setSelectedVersionId(versionId);
       setDraft(entryDraft(updated));
       setAttachTargets([]);
       setAttachSearched(false);
       setNotice('Version attached. Its file and gallery details are now on the existing book.');
       await refreshCurrentRef.current();
     } catch (caught) {
-      setError((caught as Error).message);
+      if (isCurrentSelection(sourceBookId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
+        setError((caught as Error).message);
+      }
     } finally {
       setAttachBusy(false);
+      setAttachingEntryId((current) => current === sourceBookId ? null : current);
     }
   };
 
   const saveEntry = async () => {
-    if (!selected || !draft || selected.id !== draft.entryId || savingEntryId) return;
+    if (!selected || !draft || selected.id !== draft.entryId || savingEntryId || attachingEntryId === draft.entryId) return;
     const generation = selectionGeneration.current;
     const entryId = draft.entryId;
     const patch = entryPatch(draft);
@@ -1024,15 +1061,15 @@ function App() {
                 </section>
                 <section className="editor-section">
                   <h3>Personal details {draft.dirty && <span className="status">Unsaved changes</span>}</h3>
-                  <label className="field"><span>Custom title</span><input value={draft.customTitle} disabled={savingEntryId === draft.entryId} onChange={(event) => setDraft(updateEntryDraft(draft, { customTitle: event.target.value }))} placeholder="Use source title when empty" /></label>
-                  <label className="field"><span>Note</span><textarea rows={4} value={draft.note} disabled={savingEntryId === draft.entryId} onChange={(event) => setDraft(updateEntryDraft(draft, { note: event.target.value }))} /></label>
+                  <label className="field"><span>Custom title</span><input value={draft.customTitle} disabled={personalDetailsDisabled} onChange={(event) => setDraft(updateEntryDraft(draft, { customTitle: event.target.value }))} placeholder="Use source title when empty" /></label>
+                  <label className="field"><span>Note</span><textarea rows={4} value={draft.note} disabled={personalDetailsDisabled} onChange={(event) => setDraft(updateEntryDraft(draft, { note: event.target.value }))} /></label>
                   <div className="field"><span>Tags</span><div className="chips">
-                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).eh.map((tag) => <span className="tag-chip" key={`eh:${tag}`}>{tag}<button disabled={savingEntryId === draft.entryId} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: [...draft.hiddenTags, tag] }))}>Hide</button></span>)}
-                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).local.map((tag) => <span className="tag-chip" key={`local:${tag}`}>{tag}<button aria-label={`Remove ${tag}`} disabled={savingEntryId === draft.entryId} onClick={() => setDraft(updateEntryDraft(draft, { localTags: draft.localTags.filter((item) => item !== tag) }))}>×</button></span>)}
-                    {draft.hiddenTags.map((tag) => <span className="tag-chip hidden-tag" key={`hidden:${tag}`}>{tag}<button disabled={savingEntryId === draft.entryId} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: draft.hiddenTags.filter((item) => item !== tag) }))}>Restore</button></span>)}
+                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).eh.map((tag) => <span className="tag-chip" key={`eh:${tag}`}>{tag}<button disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: [...draft.hiddenTags, tag] }))}>Hide</button></span>)}
+                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).local.map((tag) => <span className="tag-chip" key={`local:${tag}`}>{tag}<button aria-label={`Remove ${tag}`} disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { localTags: draft.localTags.filter((item) => item !== tag) }))}>×</button></span>)}
+                    {draft.hiddenTags.map((tag) => <span className="tag-chip hidden-tag" key={`hidden:${tag}`}>{tag}<button disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: draft.hiddenTags.filter((item) => item !== tag) }))}>Restore</button></span>)}
                   </div></div>
-                  <div className="row"><input list="tag-suggestions" aria-label="Add personal tag" placeholder="Add personal tag" value={editTag} disabled={savingEntryId === draft.entryId} onChange={(event) => setEditTag(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) return; if (event.key === 'Enter' && editTag.trim()) { event.preventDefault(); const tag = editTag.trim(); if (!draft.localTags.includes(tag)) setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] })); setEditTag(''); } }} /><button disabled={savingEntryId === draft.entryId} onClick={() => { const tag = editTag.trim(); if (tag && !draft.localTags.includes(tag)) setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] })); setEditTag(''); }}>Add local tag</button></div>
-                  <div className="row"><button className="primary" disabled={!draft.dirty || savingEntryId === draft.entryId} onClick={() => void saveEntry()}>Save</button><button disabled={!draft.dirty || savingEntryId === draft.entryId} onClick={() => setDraft(entryDraft(selected))}>Discard</button></div>
+                  <div className="row"><input list="tag-suggestions" aria-label="Add personal tag" placeholder="Add personal tag" value={editTag} disabled={personalDetailsDisabled} onChange={(event) => setEditTag(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) return; if (event.key === 'Enter' && editTag.trim()) { event.preventDefault(); const tag = editTag.trim(); if (!draft.localTags.includes(tag)) setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] })); setEditTag(''); } }} /><button disabled={personalDetailsDisabled} onClick={() => { const tag = editTag.trim(); if (tag && !draft.localTags.includes(tag)) setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] })); setEditTag(''); }}>Add local tag</button></div>
+                  <div className="row"><button className="primary" disabled={!draft.dirty || personalDetailsDisabled} onClick={() => void saveEntry()}>Save</button><button disabled={!draft.dirty || personalDetailsDisabled} onClick={() => setDraft(entryDraft(selected))}>Discard</button></div>
                 </section>
                 <div className="row">
                   <select
@@ -1056,7 +1093,7 @@ function App() {
                   <p className="muted">Find an active or missing book to keep its personal details and add this file as another version.</p>
                   <div className="row"><input aria-label="Find a book to attach to" placeholder="Search books by title or filename" value={attachQuery} onChange={(event) => { setAttachQuery(event.target.value); setAttachSearched(false); setAttachTargets([]); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void findAttachTargets(); } }} /><button disabled={attachBusy || !attachQuery.trim()} onClick={() => void findAttachTargets()}>{attachBusy ? 'Searching…' : 'Find books'}</button></div>
                   {attachSearched && !attachBusy && attachTargets.length === 0 && <p className="muted" role="status">No matching active or missing books found.</p>}
-                  {!!attachTargets.length && <div className="eh-candidates" aria-label="Books to attach this file to">{attachTargets.map((target) => <div className="eh-candidate" key={target.id}><strong>{target.effectiveTitle || effectiveTitle(target)}</strong><div className="muted">{target.status} · {target.relativePath}</div><button disabled={attachBusy} onClick={() => void attachSelectedVersion(target.id)}>Attach this version</button></div>)}</div>}
+                  {!!attachTargets.length && <div className="eh-candidates" aria-label="Books to attach this file to">{attachTargets.map((target) => <div className="eh-candidate" key={target.id}><strong>{target.effectiveTitle || effectiveTitle(target)}</strong><div className="muted">{target.status} · {target.relativePath}</div><button disabled={attachBusy || ehBusy || savingEntryId === draft.entryId} onClick={() => void attachSelectedVersion(target.id)}>Attach this version</button></div>)}</div>}
                 </section>}
               </div>
             </div>
