@@ -4,9 +4,8 @@ export type VersionOpenBody = {
   versionId: string;
 };
 
-export function defaultVersionId(bookId: string, versions?: Array<{ versionId?: string; status: string; indexError?: string | null }>): string {
-  const activeVersionId = versions?.find((version) => version.status === 'active' && !version.indexError)?.versionId
-    || versions?.find((version) => version.status === 'active')?.versionId;
+export function defaultVersionId(bookId: string, versions?: Array<{ versionId?: string; status: string }>): string {
+  const activeVersionId = versions?.find((version) => version.status === 'active')?.versionId;
   return activeVersionId || versions?.[0]?.versionId || bookId;
 }
 
@@ -23,7 +22,7 @@ export function versionPath(versionId: string): string {
   return `/api/versions/${encodeURIComponent(versionId)}`;
 }
 
-export function batchEhLookup(bookId: string, versions?: Array<{ versionId?: string; status: string; indexError?: string | null }>): { versionId: string; path: string } {
+export function batchEhLookup(bookId: string, versions?: Array<{ versionId?: string; status: string }>): { versionId: string; path: string } {
   const versionId = defaultVersionId(bookId, versions);
   return { versionId, path: `${versionPath(versionId)}/eh-lookup` };
 }
