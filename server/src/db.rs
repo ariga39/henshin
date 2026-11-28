@@ -39,7 +39,7 @@ pub fn initialize(conn: &Connection) -> rusqlite::Result<()> {
         .optional()?;
     match entry_type.as_deref() {
         Some("table") => migrate_legacy(conn),
-        Some("view") => Ok(()),
+        Some("view") => migrate_current(conn),
         None => create_current_schema(conn),
         _ => Err(rusqlite::Error::InvalidQuery),
     }
@@ -65,6 +65,7 @@ fn create_current_schema(conn: &Connection) -> rusqlite::Result<()> {
             page_count INTEGER NOT NULL DEFAULT 0,
             file_size INTEGER,
             file_mtime INTEGER,
+            file_sha256 TEXT,
             cover_key TEXT,
             cover_sha1 TEXT,
             cover_hash_version INTEGER NOT NULL DEFAULT 0,
@@ -103,12 +104,25 @@ fn create_current_schema(conn: &Connection) -> rusqlite::Result<()> {
         );
         CREATE INDEX idx_open_events_book ON open_events(book_id,opened_at DESC);
         CREATE VIEW entries AS
-            SELECT b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
+            SELECT b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
             FROM books b JOIN versions v ON v.book_id=b.id;
         CREATE VIEW entry_tags AS
             SELECT b.id AS entry_id,bt.tag,bt.origin FROM book_tags bt JOIN books b ON b.id=bt.book_id
             UNION ALL
             SELECT v.book_id AS entry_id,vt.tag,'eh' AS origin FROM version_tags vt JOIN versions v ON v.id=vt.version_id;")
+}
+
+fn migrate_current(conn: &Connection) -> rusqlite::Result<()> {
+    if table_has_column(conn, "versions", "file_sha256")? {
+        return Ok(());
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("ALTER TABLE versions ADD COLUMN file_sha256 TEXT", [])?;
+    tx.execute_batch("DROP VIEW entries;
+        CREATE VIEW entries AS
+            SELECT b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
+            FROM books b JOIN versions v ON v.book_id=b.id;")?;
+    tx.commit()
 }
 
 fn migrate_legacy(conn: &Connection) -> rusqlite::Result<()> {
@@ -300,5 +314,37 @@ mod tests {
             .unwrap(),
             1
         );
+    }
+
+    #[test]
+    fn database_from_split_schema_migrates_file_fingerprint_column() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn).unwrap();
+        conn.execute_batch("DROP VIEW entries;
+            ALTER TABLE versions DROP COLUMN file_sha256;
+            CREATE VIEW entries AS
+                SELECT b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
+                FROM books b JOIN versions v ON v.book_id=b.id;").unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM pragma_table_info('versions') WHERE name='file_sha256'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        initialize(&conn).unwrap();
+        initialize(&conn).unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM pragma_table_info('versions') WHERE name='file_sha256'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        conn.prepare("SELECT file_sha256 FROM entries").unwrap();
     }
 }
