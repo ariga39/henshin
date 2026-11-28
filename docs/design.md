@@ -257,7 +257,7 @@ Plain `.zip` archives carry no embedded gallery metadata, so candidate lookup ag
 
 ### 4.6 Application Database Backup and Archiving
 
-- **What is backed up and restored**: The SQLite database (`henshin.sqlite`), containing configured server roots, indexed entries, EH metadata, personal titles/notes/tag overrides, and open history.
+- **What is backed up and restored**: The SQLite database (`henshin.sqlite`), containing configured server roots, books, file versions, EH metadata and version tags, personal titles/notes/local-hidden tags, and book opening history with its opened version.
 - **What is NOT in the database backup**:
   - Original comic files on the NAS (protected externally by NAS snapshots/backups).
   - Server secrets (`token` and any optional ExHentai credential file in `<data-dir>`): when restoring into a fresh `<data-dir>`, re-initialize/re-enter server credentials as needed.

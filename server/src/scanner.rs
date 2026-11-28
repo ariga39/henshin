@@ -292,6 +292,7 @@ fn process_one(
     Ok(true)
 }
 
+#[cfg(test)]
 fn insert_book_and_version(
     conn: &rusqlite::Connection,
     id: &str,
