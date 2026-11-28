@@ -344,7 +344,7 @@ async fn delete_root(State(s): State<Arc<AppState>>, Path(id): Path<String>) -> 
     if has_entries {
         return err(
             StatusCode::CONFLICT,
-            "root contains indexed entries; remove its entries before deleting the root",
+            "Cannot delete a root that already has indexed books. Henshin keeps populated roots to preserve your library edits and history; you can edit its label or excluded folders instead.",
         );
     }
     match conn.execute("DELETE FROM roots WHERE id=?1", [id]) {
@@ -3344,25 +3344,24 @@ mod tests {
             )
             .unwrap();
             conn.execute(
+                "INSERT INTO open_events(id,book_id,version_id,opened_at) VALUES('opened','entry','entry',1)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
                 "INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at) VALUES('other-version','entry','second','other.zip','missing','other',1,1)",
                 [],
             )
             .unwrap();
         }
         let app = router(state.clone());
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method("DELETE")
-                    .uri("/api/roots/root")
-                    .header(header::AUTHORIZATION, "Bearer secret")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let (status, refusal) = api(app.clone(), "DELETE", "/api/roots/root", None).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let message = refusal["error"].as_str().unwrap();
+        assert!(message.contains("already has indexed books"));
+        assert!(message.contains("preserve your library edits and history"));
+        assert!(message.contains("edit its label or excluded folders"));
+        assert!(!message.contains("remove its entries"));
         let (status, _) = api(app.clone(), "DELETE", "/api/roots/second", None).await;
         assert_eq!(status, StatusCode::CONFLICT);
         {
@@ -3378,6 +3377,24 @@ mod tests {
                 })
                 .unwrap(),
                 "missing"
+            );
+            assert_eq!(
+                conn.query_row(
+                    "SELECT count(*) FROM versions WHERE root_id='root' AND book_id='entry'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
+            );
+            assert_eq!(
+                conn.query_row(
+                    "SELECT count(*) FROM open_events WHERE id='opened' AND book_id='entry' AND version_id='entry'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1
             );
         }
 
