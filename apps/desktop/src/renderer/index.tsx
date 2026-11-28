@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
@@ -333,13 +333,13 @@ function App() {
     void call<{ tags: string[] }>('/api/tags').then((result) => setTagSuggestions(result.tags)).catch(() => undefined);
   }, [config.connection.url, entries.length, selectedEntryId, scanStatus]);
 
+  const hasRunningScan = scans.some((scanItem) => scanItem.status === 'running');
   useEffect(() => {
-    const hasRunningScan = scans.some((scanItem) => scanItem.status === 'running');
     if (!hasRunningScan) return;
 
-    const timer = setInterval(() => void refresh(), 1300);
+    const timer = setInterval(currentRefreshPoll(refreshCurrentRef), 1300);
     return () => clearInterval(timer);
-  }, [scans]);
+  }, [hasRunningScan]);
 
   const testConnection = async () => {
     setError('');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 test('library query preserves repeated tag filters and all list controls', () => {
@@ -29,6 +29,20 @@ test('library query can restrict results to auto-matched galleries', () => {
 test('library offset stays on a populated page and clamps when the last page empties', () => {
   assert.equal(clampLibraryOffset(100, 200, 100), 100);
   assert.equal(clampLibraryOffset(100, 100, 100), 0);
+});
+
+test('scan polling invokes the latest refresh after filter and page changes', () => {
+  const calls: string[] = [];
+  const refreshCurrentRef = { current: async () => { calls.push('status=active&offset=0'); } };
+  const poll = currentRefreshPoll(refreshCurrentRef);
+
+  poll();
+  refreshCurrentRef.current = async () => { calls.push('status=missing&offset=0'); };
+  poll();
+  refreshCurrentRef.current = async () => { calls.push('status=missing&offset=100'); };
+  poll();
+
+  assert.deepEqual(calls, ['status=active&offset=0', 'status=missing&offset=0', 'status=missing&offset=100']);
 });
 
 test('ordinary lookup uses server preferences and bound entries request alternatives', () => {
