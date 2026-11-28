@@ -71,22 +71,22 @@ pub fn start(state: Arc<AppState>, root_id: String) -> Result<ScanState, String>
     drop(scans);
     let scan_id = scan.id.clone();
     tokio::task::spawn_blocking(move || {
-        let result = run(&state, &root_id, Path::new(&root), &excludes);
+        let result = run(&state, &root_id, Path::new(&root), &excludes, &scan_id);
         if let Ok(mut scans) = state.scans.lock() {
-            if let Some(s) = scans.get_mut(&scan_id) {
+            if let Some(scan) = scans.get_mut(&scan_id) {
                 match result {
                     Ok((found, indexed, errors)) => {
-                        s.found = found;
-                        s.indexed = indexed;
-                        s.errors = errors;
-                        s.status = "completed".into();
+                        scan.found = found;
+                        scan.indexed = indexed;
+                        scan.errors = errors;
+                        scan.status = "completed".into();
                     }
                     Err(error) => {
-                        s.errors.push(error);
-                        s.status = "failed".into();
+                        scan.errors.push(error);
+                        scan.status = "failed".into();
                     }
                 }
-                s.finished_at = Some(unix_now());
+                scan.finished_at = Some(unix_now());
             }
         }
     });
@@ -98,6 +98,7 @@ fn run(
     root_id: &str,
     root: &Path,
     exclusions: &str,
+    scan_id: &str,
 ) -> Result<(usize, usize, Vec<String>), String> {
     let _permit = state
         .scan_gate
@@ -150,6 +151,10 @@ fn run(
             archives.push(item.into_path());
         }
     }
+    update_scan(state, scan_id, |scan| {
+        scan.found = archives.len();
+        scan.errors.extend(errors.iter().cloned());
+    });
     process_archives(
         state,
         root_id,
@@ -158,18 +163,32 @@ fn run(
         blocked_paths,
         &excludes,
         errors,
+        scan_id,
     )
+}
+
+fn update_scan(state: &AppState, scan_id: &str, update: impl FnOnce(&mut ScanState)) {
+    if scan_id.is_empty() {
+        return;
+    }
+    if let Ok(mut scans) = state.scans.lock() {
+        if let Some(scan) = scans.get_mut(scan_id) {
+            update(scan);
+        }
+    }
 }
 
 fn process_archives(
     state: &AppState,
     root_id: &str,
     root: &Path,
-    mut archives: Vec<PathBuf>,
+    archives: Vec<PathBuf>,
     blocked_paths: Vec<String>,
     excluded_dirs: &HashSet<String>,
     errors: Vec<String>,
+    scan_id: &str,
 ) -> Result<(usize, usize, Vec<String>), String> {
+    let mut archives = archives;
     archives.sort();
     let facts = {
         let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
@@ -196,7 +215,9 @@ fn process_archives(
         let relative = match relative_path(root, path) {
             Ok(relative) => relative,
             Err(error) => {
-                errors.push(format!("archive skipped: {error}"));
+                let error = format!("archive skipped: {error}");
+                errors.push(error.clone());
+                update_scan(state, scan_id, |scan| scan.errors.push(error));
                 continue;
             }
         };
@@ -204,7 +225,9 @@ fn process_archives(
         let metadata = match fs::metadata(path) {
             Ok(metadata) => metadata,
             Err(error) => {
-                errors.push(format!("archive skipped: {error}"));
+                let error = format!("archive skipped: {error}");
+                errors.push(error.clone());
+                update_scan(state, scan_id, |scan| scan.errors.push(error));
                 continue;
             }
         };
@@ -221,7 +244,9 @@ fn process_archives(
             _ => match sha256_file(path) {
                 Ok(hash) => hash,
                 Err(error) => {
-                    errors.push(format!("archive skipped: {error}"));
+                    let error = format!("archive skipped: {error}");
+                    errors.push(error.clone());
+                    update_scan(state, scan_id, |scan| scan.errors.push(error));
                     continue;
                 }
             },
@@ -238,10 +263,15 @@ fn process_archives(
         match process_one(state, root_id, path, relative, *size, *modified, digest) {
             Ok(changed) => {
                 if changed {
-                    indexed += 1
+                    indexed += 1;
+                    update_scan(state, scan_id, |scan| scan.indexed = indexed);
                 }
             }
-            Err(e) => errors.push(format!("archive skipped: {e}")),
+            Err(e) => {
+                let error = format!("archive skipped: {e}");
+                errors.push(error.clone());
+                update_scan(state, scan_id, |scan| scan.errors.push(error));
+            }
         }
     }
     {
@@ -566,7 +596,7 @@ mod tests {
         )
         .unwrap();
         drop(conn);
-        let (found, indexed, errors) = run(&state, "root", &root, "[]").unwrap();
+        let (found, indexed, errors) = run(&state, "root", &root, "[]", "").unwrap();
         assert_eq!((found, indexed), (1, 1));
         assert!(errors.is_empty());
         let conn = state.db.lock().unwrap();
@@ -647,7 +677,7 @@ mod tests {
             );
         }
         fs::remove_file(&book).unwrap();
-        assert!(run(&state, "root", &root, "[]").is_ok());
+        assert!(run(&state, "root", &root, "[]", "").is_ok());
         assert_eq!(
             state
                 .db
@@ -658,7 +688,7 @@ mod tests {
             "missing"
         );
         archive(&book, &[("1.png", [1, 2, 3])]);
-        assert!(run(&state, "root", &root, "[]").is_ok());
+        assert!(run(&state, "root", &root, "[]", "").is_ok());
         assert_eq!(
             state
                 .db
@@ -669,7 +699,7 @@ mod tests {
             "active"
         );
         fs::remove_dir_all(&root).unwrap();
-        assert!(run(&state, "root", &root, "[]").is_err());
+        assert!(run(&state, "root", &root, "[]", "").is_err());
         assert_eq!(
             state
                 .db
@@ -698,7 +728,7 @@ mod tests {
                 [root.to_string_lossy().as_ref()],
             )
             .unwrap();
-        let (found, indexed, _) = run(&state, "root", &root, "[\"skip\"]").unwrap();
+        let (found, indexed, _) = run(&state, "root", &root, "[\"skip\"]", "").unwrap();
         assert_eq!((found, indexed), (0, 0));
     }
 
@@ -718,6 +748,40 @@ mod tests {
     }
 
     #[test]
+    fn scan_state_counters_follow_completed_indexing_work() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        for name in ["one.zip", "two.zip", "three.zip"] {
+            archive(&root.join(name), &[("1.png", [1, 2, 3])]);
+        }
+        let (_data, state) = test_state(&root);
+        let scan_id = "scan";
+        state.scans.lock().unwrap().insert(
+            scan_id.into(),
+            ScanState {
+                id: scan_id.into(),
+                root_id: "root".into(),
+                status: "running".into(),
+                found: 0,
+                indexed: 0,
+                errors: Vec::new(),
+                started_at: unix_now(),
+                finished_at: None,
+            },
+        );
+
+        let result = run(&state, "root", &root, "[]", scan_id).unwrap();
+        assert_eq!((result.0, result.1), (3, 3));
+        {
+            let scans = state.scans.lock().unwrap();
+            let scan = &scans[scan_id];
+            assert_eq!(scan.status, "running");
+            assert_eq!((scan.found, scan.indexed), (3, 3));
+        }
+    }
+
+    #[test]
     fn same_root_rename_after_missing_preserves_identity_and_recovers_cover() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("library");
@@ -725,7 +789,7 @@ mod tests {
         let old_path = root.join("old.zip");
         archive(&old_path, &[("1.png", [9, 8, 7])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let id: String = state
             .db
             .lock()
@@ -733,7 +797,7 @@ mod tests {
             .query_row("SELECT id FROM entries", [], |row| row.get(0))
             .unwrap();
         fs::remove_file(&old_path).unwrap();
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         assert_eq!(
             state
                 .db
@@ -747,7 +811,7 @@ mod tests {
         );
         let new_path = root.join("renamed.zip");
         archive(&new_path, &[("1.png", [9, 8, 7])]);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let (new_id, path, title, status, cover): (String, String, String, String, String) = state
             .db
             .lock()
@@ -781,7 +845,7 @@ mod tests {
         let old_path = root.join("old.zip");
         archive(&old_path, &[("1.png", [4, 5, 6])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let old_id: String = state
             .db
             .lock()
@@ -789,10 +853,10 @@ mod tests {
             .query_row("SELECT id FROM entries", [], |row| row.get(0))
             .unwrap();
         fs::remove_file(old_path).unwrap();
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         archive(&root.join("copy-a.zip"), &[("1.png", [4, 5, 6])]);
         archive(&root.join("copy-b.zip"), &[("1.png", [4, 5, 6])]);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let conn = state.db.lock().unwrap();
         assert_eq!(
             conn.query_row("SELECT status FROM entries WHERE id=?1", [&old_id], |row| {
@@ -826,7 +890,7 @@ mod tests {
         let original = root.join("hidden/original.zip");
         archive(&original, &[("1.png", [4, 5, 6])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let original_id: String = state
             .db
             .lock()
@@ -848,7 +912,7 @@ mod tests {
             .unwrap();
         fs::copy(&original, root.join("copy.zip")).unwrap();
 
-        run(&state, "root", &root, r#"["hidden"]"#).unwrap();
+        run(&state, "root", &root, r#"["hidden"]"#, "").unwrap();
 
         let conn = state.db.lock().unwrap();
         let (path, status, custom_title): (String, String, Option<String>) = conn
@@ -880,7 +944,7 @@ mod tests {
         let original = root.join("original.zip");
         archive(&original, &[("1.png", [4, 5, 6])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let original_id: String = state
             .db
             .lock()
@@ -901,7 +965,7 @@ mod tests {
             )
             .unwrap();
         fs::copy(&original, root.join("third.zip")).unwrap();
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let third_id: String = state
             .db
             .lock()
@@ -913,10 +977,10 @@ mod tests {
             )
             .unwrap();
         fs::remove_file(&original).unwrap();
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         fs::copy(root.join("third.zip"), root.join("new-copy.zip")).unwrap();
 
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
 
         let conn = state.db.lock().unwrap();
         let (path, status, custom_title): (String, String, Option<String>) = conn
@@ -957,7 +1021,7 @@ mod tests {
         archive(&source, &[("1.png", [8, 3, 2])]);
         fs::copy(&source, &excluded).unwrap();
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let source_id: String = state
             .db
             .lock()
@@ -990,7 +1054,7 @@ mod tests {
         fs::remove_file(&source).unwrap();
         fs::copy(&excluded, root.join("copy.zip")).unwrap();
 
-        run(&state, "root", &root, r#"["hidden"]"#).unwrap();
+        run(&state, "root", &root, r#"["hidden"]"#, "").unwrap();
 
         let conn = state.db.lock().unwrap();
         let (source_path, source_status, source_edit): (String, String, Option<String>) = conn
@@ -1033,7 +1097,7 @@ mod tests {
         archive(&source, &[("1.png", [8, 3, 2])]);
         fs::copy(&source, &blocked).unwrap();
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let source_id: String = state
             .db
             .lock()
@@ -1074,6 +1138,7 @@ mod tests {
             vec!["blocked".into()],
             &HashSet::from(["blocked".to_string()]),
             vec!["path could not be traversed".into()],
+            "",
         )
         .unwrap();
 
@@ -1132,9 +1197,9 @@ mod tests {
         fs::create_dir(&root).unwrap();
         archive(&root.join("one.zip"), &[("1.png", [1, 7, 3])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         archive(&root.join("two.zip"), &[("1.png", [1, 7, 3])]);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let conn = state.db.lock().unwrap();
         assert_eq!(
             conn.query_row(
@@ -1160,7 +1225,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         archive(&root.join("book.zip"), &[("1.png", [2, 3, 4])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let cover_before: String = state
             .db
             .lock()
@@ -1176,7 +1241,7 @@ mod tests {
                 [],
             )
             .unwrap();
-        let (found, indexed, errors) = run(&state, "root", &root, "[]").unwrap();
+        let (found, indexed, errors) = run(&state, "root", &root, "[]", "").unwrap();
         assert_eq!((found, indexed), (1, 0));
         assert!(errors.is_empty());
         let (cover_after, hash): (String, String) = state
@@ -1198,7 +1263,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         archive(&root.join("book.zip"), &[("1.png", [2, 3, 4])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         state
             .db
             .lock()
@@ -1209,7 +1274,7 @@ mod tests {
             )
             .unwrap();
 
-        let (_, indexed, errors) = run(&state, "root", &root, "[]").unwrap();
+        let (_, indexed, errors) = run(&state, "root", &root, "[]", "").unwrap();
 
         assert_eq!(indexed, 1);
         assert!(errors.is_empty());
@@ -1235,7 +1300,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         archive(&root.join("book.zip"), &[("1.png", [2, 3, 4])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let updated_before: i64 = state
             .db
             .lock()
@@ -1244,7 +1309,7 @@ mod tests {
             .unwrap();
         SHA256_FILE_CALLS.with(|calls| calls.set(0));
 
-        let (found, indexed, errors) = run(&state, "root", &root, "[]").unwrap();
+        let (found, indexed, errors) = run(&state, "root", &root, "[]", "").unwrap();
 
         assert_eq!((found, indexed), (1, 0));
         assert!(errors.is_empty());
@@ -1268,7 +1333,7 @@ mod tests {
         fs::create_dir_all(root.join("restricted")).unwrap();
         archive(&root.join("restricted/old.zip"), &[("1.png", [7, 7, 7])]);
         let (_data, state) = test_state(&root);
-        run(&state, "root", &root, "[]").unwrap();
+        run(&state, "root", &root, "[]", "").unwrap();
         let old_id: String = state
             .db
             .lock()
@@ -1284,6 +1349,7 @@ mod tests {
             vec!["restricted".into()],
             &HashSet::new(),
             Vec::new(),
+            "",
         )
         .unwrap();
         let conn = state.db.lock().unwrap();
@@ -1346,6 +1412,7 @@ mod tests {
             Vec::new(),
             &HashSet::new(),
             Vec::new(),
+            "",
         )
         .unwrap();
         assert_eq!(found, 2);
@@ -1409,6 +1476,7 @@ mod tests {
             vec!["locked".into()],
             &HashSet::new(),
             vec!["path could not be traversed".into()],
+            "",
         )
         .unwrap();
         assert_eq!((found, indexed), (1, 1));
