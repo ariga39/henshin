@@ -620,6 +620,7 @@ dependencies = [
  "html-escape",
  "image",
  "reqwest",
+ "ring",
  "rusqlite",
  "scraper",
  "serde",
