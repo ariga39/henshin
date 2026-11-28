@@ -29,6 +29,10 @@ export function clampLibraryOffset(offset: number, total: number, pageSize: numb
   return Math.min(offset, lastPageOffset);
 }
 
+export function currentRefreshPoll(refreshCurrentRef: { current: () => Promise<void> }): () => void {
+  return () => { void refreshCurrentRef.current(); };
+}
+
 export type EntryPersonalFields = {
   customTitle: string;
   note: string;
