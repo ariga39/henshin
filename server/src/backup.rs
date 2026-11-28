@@ -119,6 +119,21 @@ pub fn restore(data_dir: &Path, input: &Path) -> io::Result<()> {
 
     let stage = data_dir.join(format!(".restore-{}.sqlite", uuid::Uuid::new_v4()));
     fs::copy(&input, &stage)?;
+    let writable = (|| {
+        let mut permissions = fs::metadata(&stage)?.permissions();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            permissions.set_mode((permissions.mode() & 0o777) | 0o200);
+        }
+        #[cfg(not(unix))]
+        permissions.set_readonly(false);
+        fs::set_permissions(&stage, permissions)
+    })();
+    if let Err(error) = writable {
+        remove_staged(&stage);
+        return Err(error);
+    }
     let validation = validate_backup(&stage).and_then(|()| initialize_database(&stage));
     if let Err(error) = validation {
         remove_staged(&stage);
@@ -643,6 +658,64 @@ mod tests {
             if archived.join(format!("henshin.sqlite{suffix}")).exists() {
                 assert!(!target.join(format!("henshin.sqlite{suffix}")).exists());
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_makes_a_read_only_backup_writable_without_changing_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let state = AppState::open(source.clone(), Some("secret".into())).unwrap();
+        add_entry(&state.db.lock().unwrap(), "restored");
+        let backup = temp.path().join("readonly.sqlite");
+        create(&source, &backup).unwrap();
+        drop(state);
+
+        fs::set_permissions(&backup, fs::Permissions::from_mode(0o444)).unwrap();
+        let original = fs::read(&backup).unwrap();
+        let target = temp.path().join("restored-data");
+        restore(&target, &backup).unwrap();
+
+        let restored = target.join("henshin.sqlite");
+        assert_ne!(
+            fs::metadata(&restored).unwrap().permissions().mode() & 0o200,
+            0
+        );
+        let state = AppState::open(target.clone(), Some("secret".into())).unwrap();
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE books SET custom_title='edited' WHERE id='entry'",
+                [],
+            )
+            .unwrap();
+        drop(state);
+        let state = AppState::open(target, Some("secret".into())).unwrap();
+        assert_eq!(
+            state
+                .db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT custom_title FROM books WHERE id='entry'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "edited"
+        );
+        assert_eq!(
+            fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+            0o444
+        );
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        for suffix in ["-wal", "-shm"] {
+            assert!(!sidecar(&backup, suffix).exists());
         }
     }
 
