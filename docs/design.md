@@ -131,6 +131,7 @@ CREATE TABLE versions (
   page_count INTEGER NOT NULL DEFAULT 0,
   file_size INTEGER,
   file_mtime INTEGER,
+  file_sha256 TEXT,                -- Streamed SHA-256 of the ZIP bytes, used for same-root rename recovery
   cover_key TEXT,                   -- Filename in <data-dir>/covers/
   cover_sha1 TEXT,                  -- SHA-1 hex digest of raw first-page image bytes (for EH f_shash lookup)
   cover_hash_version INTEGER NOT NULL DEFAULT 0, -- Version of the cover hash calculation; current version is 1
@@ -194,8 +195,10 @@ The existing `/api/entries` contract remains a flattened view of a book and its 
 - **Format scope**: Henshin indexes plain `.zip` archives directly (matching standard EH archive downloads). Additional formats (such as `.cbz` or loose image directories) are out of the initial schema and can be added later if needed.
 - **Image ordering and cover extraction**: Inside each `.zip`, filter supported image entries (`JPEG`, `PNG`, `WebP`, ignoring OS metadata entries like `__MACOSX`). Order cover-named images first, ordinary images by natural filename order, and known credit/backmatter images last; natural filename order breaks ties within each group. Count pages, compute the SHA-1 hex digest (`cover_sha1`) of the raw first ordered image bytes before resizing (for EH `f_shash` reverse lookup without a second archive read), and decode that image into a resized JPEG thumbnail (e.g., max width 400px, quality 82) stored in `<data-dir>/covers/<entry-id>-<mtime>-<size>.jpg`. Corrupt or encrypted archives are logged and skipped without aborting the rest of the scan.
 - **Incremental rescans and same-path replacement**:
-  - Unchanged `(file_size, file_mtime)` entries are skipped quickly.
+  - The scanner stores a streamed whole-file SHA-256 in `versions.file_sha256`. When both `file_size` and `file_mtime` still match a row with a stored fingerprint, it reuses that fingerprint without reopening the ZIP for hashing. New files, files whose size or modification time changed, and accessible legacy files without a fingerprint are hashed. A legacy row with unchanged file facts and an intact current-version cover cache gets its fingerprint without regenerating its cover.
+  - An unchanged file skips extraction only when its size, modification time, SHA-256, and cover hash version are current and its cached cover exists. A metadata change, missing cached cover, or old cover hash version runs normal extraction so the cover key and stored file facts remain consistent.
   - **Replacing a `.zip` at the same `(root_id, relative_path)` keeps its book and version IDs**: the rescan refreshes that version's file facts and cover while keeping book personal edits, tags, and opening history. EH binding and tags remain attached to that version. The user can trigger EH refresh or rebind manually if needed.
+  - Rename recovery runs only after root enumeration. A unique missing path and a unique new path in the same root with matching size and SHA-256 retain the existing book and version IDs at the new path. The original path remaining present, multiple matching old or new paths, an unreadable subtree, or a missing legacy row without a fingerprint is not enough evidence to match; those records stay separate. Fingerprints never match across roots. Copies therefore retain both paths as separate records.
   - Files absent during a completed scan are marked `status = 'missing'` on the version (never auto-deleted), preserving its EH metadata and the book's personal edits and opening history. If a file reappears at the same path, it returns to `active` as the same version and updates its file facts and cover.
   - A traversal error below the root is reported while readable paths continue to index. Entries under an unreadable path keep their prior status; other absent entries can be marked `missing`. If the root itself is unavailable, the scan fails without changing missing status.
 

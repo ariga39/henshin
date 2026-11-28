@@ -2604,6 +2604,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mtime_only_rescan_refreshes_cover_key_and_key_regenerates_after_cache_clear() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        let source = root.join("book.zip");
+        make_archive(&source);
+        let state = Arc::new(AppState::open(data, Some("secret".into())).unwrap());
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO roots VALUES('root','Library',?1,'[]',1)",
+                [root.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+
+        let initial = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &initial.id).await;
+        let first_key: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT cover_key FROM entries WHERE id=(SELECT id FROM entries LIMIT 1)",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let original_stamp = fs::metadata(&source)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        fs::File::open(&source)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(original_stamp + 120))
+            .unwrap();
+
+        let rescanned = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &rescanned.id).await;
+        let new_key: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT cover_key FROM entries LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_ne!(new_key, first_key);
+        fs::remove_file(state.covers_dir.join(&new_key)).unwrap();
+
+        let response = router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/covers/{new_key}"))
+                    .header(header::AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "image/jpeg");
+        let jpeg = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(jpeg.starts_with(&[0xff, 0xd8]));
+        assert!(state.covers_dir.join(new_key).is_file());
+    }
+
+    #[tokio::test]
     async fn queued_cover_miss_reads_same_path_replacement_after_scan_gate() {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("data");

@@ -416,15 +416,19 @@ fn process_one(
         .to_owned();
     let (id, old_cover, skip, needs_update) = {
         let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
-        let old=conn.query_row("SELECT id,cover_key,status,file_sha256,file_size,file_mtime FROM entries WHERE root_id=?1 AND relative_path=?2",params![root_id,relative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u64>>(4)?,r.get::<_,Option<i64>>(5)?))).optional().map_err(|e|e.to_string())?;
-        if let Some((id, key, status, old_hash, old_size, old_mtime)) = old {
+        let old=conn.query_row("SELECT id,cover_key,status,file_sha256,file_size,file_mtime,cover_hash_version FROM entries WHERE root_id=?1 AND relative_path=?2",params![root_id,relative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u64>>(4)?,r.get::<_,Option<i64>>(5)?,r.get::<_,i64>(6)?))).optional().map_err(|e|e.to_string())?;
+        if let Some((id, key, status, old_hash, old_size, old_mtime, hash_version)) = old {
             let intact = key
                 .as_ref()
                 .is_some_and(|k| state.covers_dir.join(k).is_file());
             (
                 id,
                 key,
-                old_hash.as_deref() == Some(file_sha256) && intact,
+                old_hash.as_deref() == Some(file_sha256)
+                    && old_size == Some(size)
+                    && old_mtime == Some(modified)
+                    && hash_version == 1
+                    && intact,
                 status != "active" || old_size != Some(size) || old_mtime != Some(modified),
             )
         } else {
@@ -851,6 +855,43 @@ mod tests {
             .unwrap();
         assert_eq!(cover_after, cover_before);
         assert_eq!(hash, sha256_file(&root.join("book.zip")).unwrap());
+    }
+
+    #[test]
+    fn unchanged_file_with_legacy_cover_hash_version_is_reextracted() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        archive(&root.join("book.zip"), &[("1.png", [2, 3, 4])]);
+        let (_data, state) = test_state(&root);
+        run(&state, "root", &root, "[]").unwrap();
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "UPDATE versions SET cover_hash_version=0 WHERE root_id='root'",
+                [],
+            )
+            .unwrap();
+
+        let (_, indexed, errors) = run(&state, "root", &root, "[]").unwrap();
+
+        assert_eq!(indexed, 1);
+        assert!(errors.is_empty());
+        assert_eq!(
+            state
+                .db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT cover_hash_version FROM entries LIMIT 1",
+                    [],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
