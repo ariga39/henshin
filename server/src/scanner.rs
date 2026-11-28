@@ -31,6 +31,7 @@ pub struct ScanState {
 
 #[derive(Clone)]
 struct VersionFact {
+    status: String,
     sha256: Option<String>,
     size: Option<u64>,
     mtime: Option<i64>,
@@ -193,15 +194,16 @@ fn process_archives(
     archives.sort();
     let facts = {
         let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
-        let mut stmt = conn.prepare("SELECT relative_path,file_sha256,file_size,file_mtime,index_error FROM versions WHERE root_id=?1").map_err(|error| error.to_string())?;
+        let mut stmt = conn.prepare("SELECT relative_path,status,file_sha256,file_size,file_mtime,index_error FROM versions WHERE root_id=?1").map_err(|error| error.to_string())?;
         stmt.query_map([root_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 VersionFact {
-                    sha256: row.get(1)?,
-                    size: row.get(2)?,
-                    mtime: row.get(3)?,
-                    index_error: row.get(4)?,
+                    status: row.get(1)?,
+                    sha256: row.get(2)?,
+                    size: row.get(3)?,
+                    mtime: row.get(4)?,
+                    index_error: row.get(5)?,
                 },
             ))
         })
@@ -237,10 +239,11 @@ fn process_archives(
         let modified = file_mtime(&metadata);
         let digest = match facts.get(&relative) {
             Some(fact)
-                if fact.size == Some(size)
+                if fact.status == "active"
+                    && fact.index_error.is_none()
+                    && fact.size == Some(size)
                     && fact.mtime == Some(modified)
-                    && fact.sha256.is_some()
-                    && fact.index_error.is_none() =>
+                    && fact.sha256.is_some() =>
             {
                 fact.sha256.clone().unwrap()
             }
@@ -711,10 +714,23 @@ mod tests {
         conn.execute("INSERT INTO open_events VALUES('event',?1,?1,10)", [&id])
             .unwrap();
         drop(conn);
-        fs::write(&book, b"truncated replacement").unwrap();
+        let repair = temp.path().join("repair.zip");
+        archive(
+            &repair,
+            &[
+                ("1.png", [0, 255, 0]),
+                ("2.png", [0, 0, 0]),
+                ("3.png", [50, 50, 50]),
+            ],
+        );
+        let repair_bytes = fs::read(&repair).unwrap();
+        fs::remove_file(&repair).unwrap();
+        fs::write(&book, vec![0; repair_bytes.len()]).unwrap();
         let (found, indexed, errors) = run(&state, "root", &root, "[]", "").unwrap();
         assert_eq!((found, indexed), (1, 0));
         assert_eq!(errors.len(), 1);
+        let failed_modified = fs::metadata(&book).unwrap().modified().unwrap();
+        let failed_mtime = file_mtime(&fs::metadata(&book).unwrap());
         let conn = state.db.lock().unwrap();
         let (failed_id, status, pages, size, file_sha256, cover, cover_sha1, hash_version, error, title, note, count, last_opened): (
             String, String, i64, Option<i64>, Option<String>, Option<String>, Option<String>, i64, Option<String>, String, String, i64, Option<i64>,
@@ -730,7 +746,7 @@ mod tests {
             (0, None, None, 0)
         );
         assert_eq!(file_sha256, Some(sha256_file(&book).unwrap()));
-        assert_eq!(size, Some(b"truncated replacement".len() as i64));
+        assert_eq!(size, Some(repair_bytes.len() as i64));
         assert!(error.as_deref().is_some_and(|error| !error.is_empty()));
         assert_eq!(
             (title.as_str(), note.as_str(), count, last_opened),
@@ -813,19 +829,24 @@ mod tests {
             .unwrap();
         assert_eq!((status.as_str(), index_error), ("missing", None));
         drop(conn);
-        std::thread::sleep(std::time::Duration::from_millis(1100));
-        archive(
-            &renamed,
-            &[
-                ("1.png", [0, 255, 0]),
-                ("2.png", [0, 0, 0]),
-                ("3.png", [50, 50, 50]),
-            ],
+        fs::write(&renamed, &repair_bytes).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&renamed)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(failed_modified))
+            .unwrap();
+        assert_eq!(
+            fs::metadata(&renamed).unwrap().len(),
+            repair_bytes.len() as u64
         );
+        assert_eq!(file_mtime(&fs::metadata(&renamed).unwrap()), failed_mtime);
         let repaired_sha256 = sha256_file(&renamed).unwrap();
+        SHA256_FILE_CALLS.with(|calls| calls.set(0));
         let (found, indexed, errors) = run(&state, "root", &root, "[]", "").unwrap();
         assert_eq!((found, indexed), (1, 1));
         assert!(errors.is_empty());
+        SHA256_FILE_CALLS.with(|calls| assert_eq!(calls.get(), 1));
         {
             let c = state.db.lock().unwrap();
             let (new_id, new_key, pages, title, note, gid, count, last_opened, index_error): (
