@@ -519,8 +519,8 @@ fn process_one(
             let mut conn = state.db.lock().map_err(|e| e.to_string())?;
             let tx = conn.transaction().map_err(|e| e.to_string())?;
             tx.execute(
-                "UPDATE versions SET status='active',page_count=0,file_size=?1,file_mtime=?2,file_sha256=NULL,cover_key=NULL,cover_sha1=NULL,cover_hash_version=0,index_error=?3,updated_at=?4 WHERE id=?5",
-                params![size, modified, error, now, id],
+                "UPDATE versions SET status='active',page_count=0,file_size=?1,file_mtime=?2,file_sha256=?3,cover_key=NULL,cover_sha1=NULL,cover_hash_version=0,index_error=?4,updated_at=?5 WHERE id=?6",
+                params![size, modified, file_sha256, error, now, id],
             )
             .map_err(|e| e.to_string())?;
             tx.execute(
@@ -669,7 +669,7 @@ mod tests {
         assert_eq!((found, indexed), (1, 0));
         assert_eq!(errors.len(), 1);
         let conn = state.db.lock().unwrap();
-        let (failed_id, status, pages, size, hash, cover, cover_sha1, hash_version, error, title, note, count, last_opened): (
+        let (failed_id, status, pages, size, file_sha256, cover, cover_sha1, hash_version, error, title, note, count, last_opened): (
             String, String, i64, Option<i64>, Option<String>, Option<String>, Option<String>, i64, Option<String>, String, String, i64, Option<i64>,
         ) = conn.query_row(
             "SELECT v.id,v.status,v.page_count,v.file_size,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.index_error,b.custom_title,b.note,b.open_count,b.last_opened_at FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
@@ -679,9 +679,10 @@ mod tests {
         assert_eq!(failed_id, id);
         assert_eq!(status, "active");
         assert_eq!(
-            (pages, hash, cover.clone(), cover_sha1, hash_version),
-            (0, None, None, None, 0)
+            (pages, cover.clone(), cover_sha1, hash_version),
+            (0, None, None, 0)
         );
+        assert_eq!(file_sha256, Some(sha256_file(&book).unwrap()));
         assert_eq!(size, Some(b"truncated replacement".len() as i64));
         assert!(error.as_deref().is_some_and(|error| !error.is_empty()));
         assert_eq!(
@@ -724,7 +725,36 @@ mod tests {
         );
         assert!(!state.covers_dir.join(&key).exists());
         drop(conn);
-        fs::remove_file(&book).unwrap();
+        let renamed = root.join("renamed.zip");
+        fs::rename(&book, &renamed).unwrap();
+        let (found, indexed, errors) = run(&state, "root", &root, "[]", "").unwrap();
+        assert_eq!((found, indexed, errors.len()), (1, 0, 1));
+        let conn = state.db.lock().unwrap();
+        let (found_book, found_version, path, digest, title, note, count, last_opened): (
+            String,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            String,
+            i64,
+            Option<i64>,
+        ) = conn
+            .query_row(
+                "SELECT b.id,v.id,v.relative_path,v.file_sha256,b.custom_title,b.note,b.open_count,b.last_opened_at FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
+                [&id],
+                |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?)),
+            )
+            .unwrap();
+        assert_eq!((found_book, found_version), (id.clone(), id.clone()));
+        assert_eq!(path, "renamed.zip");
+        assert_eq!(digest, file_sha256);
+        assert_eq!(
+            (title.as_deref(), note.as_str(), count, last_opened),
+            (Some("kept"), "kept", 7, Some(9))
+        );
+        drop(conn);
+        fs::remove_file(&renamed).unwrap();
         run(&state, "root", &root, "[]", "").unwrap();
         let conn = state.db.lock().unwrap();
         let (status, index_error): (String, Option<String>) = conn
@@ -738,27 +768,17 @@ mod tests {
         drop(conn);
         std::thread::sleep(std::time::Duration::from_millis(1100));
         archive(
-            &book,
+            &renamed,
             &[
                 ("1.png", [0, 255, 0]),
                 ("2.png", [0, 0, 0]),
                 ("3.png", [50, 50, 50]),
             ],
         );
-        let metadata = fs::metadata(&book).unwrap();
-        let hash = sha256_file(&book).unwrap();
-        assert!(
-            process_one(
-                &state,
-                "root",
-                &book,
-                "book.zip",
-                metadata.len(),
-                file_mtime(&metadata),
-                &hash
-            )
-            .unwrap()
-        );
+        let repaired_sha256 = sha256_file(&renamed).unwrap();
+        let (found, indexed, errors) = run(&state, "root", &root, "[]", "").unwrap();
+        assert_eq!((found, indexed), (1, 1));
+        assert!(errors.is_empty());
         {
             let c = state.db.lock().unwrap();
             let (new_id, new_key, pages, title, note, gid, count, last_opened, index_error): (
@@ -781,6 +801,19 @@ mod tests {
             assert_eq!(index_error, None);
             assert_eq!(
                 c.query_row(
+                    "SELECT id,relative_path,file_sha256 FROM versions WHERE book_id=?1",
+                    [&id],
+                    |row| Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?
+                    )),
+                )
+                .unwrap(),
+                (id.clone(), "renamed.zip".to_string(), Some(repaired_sha256))
+            );
+            assert_eq!(
+                c.query_row(
                     "SELECT count(*) FROM book_tags WHERE book_id=?1 AND origin='local'",
                     [&id],
                     |r| r.get::<_, i64>(0)
@@ -789,19 +822,6 @@ mod tests {
                 1
             );
         }
-        fs::remove_file(&book).unwrap();
-        assert!(run(&state, "root", &root, "[]", "").is_ok());
-        assert_eq!(
-            state
-                .db
-                .lock()
-                .unwrap()
-                .query_row("SELECT status FROM entries", [], |r| r.get::<_, String>(0))
-                .unwrap(),
-            "missing"
-        );
-        archive(&book, &[("1.png", [1, 2, 3])]);
-        assert!(run(&state, "root", &root, "[]", "").is_ok());
         assert_eq!(
             state
                 .db
