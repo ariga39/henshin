@@ -10,6 +10,12 @@ export type LibraryFilters = {
   ehBindSource?: 'auto';
 };
 
+export type View = 'Library' | 'Roots & Scans' | 'Settings';
+
+export function shouldRefreshOnTabChange(previousTab: View, nextTab: View, connected: boolean): boolean {
+  return connected && previousTab !== 'Library' && nextTab === 'Library';
+}
+
 export function libraryQuery(filters: LibraryFilters): string {
   const params = new URLSearchParams();
   if (filters.q.trim()) params.set('q', filters.q.trim());

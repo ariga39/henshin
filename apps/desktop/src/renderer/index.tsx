@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues, type View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
@@ -35,7 +35,6 @@ declare global {
   }
 }
 
-type View = 'Library' | 'Roots & Scans' | 'Settings';
 type Root = {
   id: string;
   label: string;
@@ -207,6 +206,12 @@ function App() {
   const batchCancelled = useRef(false);
   const batchWait = useRef<{ timer: ReturnType<typeof setTimeout>; resolve: () => void } | null>(null);
   const refreshCurrentRef = useRef<() => Promise<void>>(() => Promise.resolve());
+
+  const navigateToTab = (nextTab: View) => {
+    const refreshLibrary = shouldRefreshOnTabChange(tab, nextTab, Boolean(config.connection.url));
+    setTab(nextTab);
+    if (refreshLibrary) void refreshCurrentRef.current();
+  };
 
   const call = async <T,>(
     url: string,
@@ -865,7 +870,7 @@ function App() {
               key={view}
               className={tab === view ? 'active' : ''}
               disabled={ehBatchProgress?.running}
-              onClick={() => setTab(view)}
+              onClick={() => navigateToTab(view)}
             >
               {view}
             </button>

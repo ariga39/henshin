@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 test('library query preserves repeated tag filters and all list controls', () => {
@@ -43,6 +43,14 @@ test('scan polling invokes the latest refresh after filter and page changes', ()
   poll();
 
   assert.deepEqual(calls, ['status=active&offset=0', 'status=missing&offset=0', 'status=missing&offset=100']);
+});
+
+test('library refreshes only when returning from another tab while connected', () => {
+  assert.equal(shouldRefreshOnTabChange('Roots & Scans', 'Library', true), true);
+  assert.equal(shouldRefreshOnTabChange('Settings', 'Library', true), true);
+  assert.equal(shouldRefreshOnTabChange('Library', 'Library', true), false);
+  assert.equal(shouldRefreshOnTabChange('Library', 'Settings', true), false);
+  assert.equal(shouldRefreshOnTabChange('Settings', 'Library', false), false);
 });
 
 test('ordinary lookup uses server preferences and bound entries request alternatives', () => {
