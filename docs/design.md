@@ -252,8 +252,8 @@ Plain `.zip` archives carry no embedded gallery metadata, so candidate lookup ag
   - **Executable mode**: `child_process.spawn(reader.executable, [...reader.args, resolvedPath], { detached: true, stdio: "ignore" })` — direct argument array, never a shell command.
   - **System association mode**: Electron `shell.openPath(resolvedPath)`.
 - **Open counting**:
-  - Once the OS accepts the launch, the desktop generates a UUID `event_id` and sends `POST /api/entries/:id/open` with `{ event_id, opened_at, version_id }` for the selected file.
-  - The request uses `{ event_id, opened_at, version_id }`; the server also accepts camelCase. One-version callers may omit `version_id`; the server chooses an active version first, then the oldest version. In a single SQLite transaction, it inserts the event's `book_id` and selected `version_id` and, if the event ID is new, increments `books.open_count` and sets `books.last_opened_at` to the newer of its current value and `opened_at`. The response is `{ open_count, last_opened_at }` so the UI refreshes immediately.
+  - Once the OS accepts the launch, the desktop generates a UUID `event_id` and sends `POST /api/entries/:id/open` with `{ eventId, openedAt, versionId }` for the selected file.
+  - The server also accepts the snake_case fields `event_id`, `opened_at`, and `version_id`. One-version callers may omit `version_id`; the server chooses an active version first, then the oldest version. In a single SQLite transaction, it inserts the event's `book_id` and selected `version_id` and, if the event ID is new, increments `books.open_count` and sets `books.last_opened_at` to the newer of its current value and `opened_at`. The response is `{ open_count, last_opened_at }` so the UI refreshes immediately.
   - If the server request fails due to a transient error, the UI shows a brief non-blocking notice and does not relaunch the reader.
 
 ### 4.5 Multi-Desktop Sync
@@ -307,7 +307,7 @@ All `/api/*` routes require `Authorization: Bearer <token>` and return JSON (exc
 | `POST /api/entries/:id/open` | Record a deduplicated open event and return updated `{ open_count, last_opened_at }` |
 | `POST /api/entries/:id/eh-bind` | Manually confirm or choose an EH/ExHentai gallery URL or candidate and fetch metadata via `gdata` |
 | `POST /api/entries/:id/eh-lookup` | `mode:auto` uses saved preferences and binds the first result by default; `title` and `cover` return preview candidates only; `autoBind:false` returns auto-mode alternatives without replacing an existing binding |
-| `POST /api/entries/:id/eh-refresh` | Refresh EH source metadata for one entry (or batch via `POST /api/eh/refresh`) |
+| `POST /api/entries/:id/eh-refresh` | Refresh EH metadata for the book's representative version. For a batch, `POST /api/eh/refresh` accepts book IDs in `entryIds` and refreshes their active bound versions |
 | `POST /api/versions/:id/eh-bind` | Bind or correct a gallery for one selected version |
 | `POST /api/versions/:id/eh-lookup` | Preview or auto-match candidates for one selected version |
 | `POST /api/versions/:id/eh-refresh` | Refresh metadata for one selected version |

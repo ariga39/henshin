@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 test('library query preserves repeated tag filters and all list controls', () => {
@@ -87,6 +87,47 @@ test('manual confirmation removes auto-bound entries from the auto-only filter',
   assert.equal(shouldRemoveFromAutoFilter('auto', ['book'], 'book', 'auto'), false);
   assert.equal(shouldRemoveFromAutoFilter('', ['book'], 'book', 'manual'), false);
   assert.equal(shouldRemoveFromAutoFilter('auto', [], 'book', 'manual'), false);
+});
+
+test('auto-only filter follows the projected active version when its binding changes', () => {
+  const versions = [
+    { versionId: 'older', status: 'missing', ehBindSource: 'auto' as const },
+    { versionId: 'active', status: 'active', ehBindSource: 'auto' as const },
+  ];
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'manual'), true);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'auto'), false);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'older', 'manual'), false);
+
+  const allMissing = versions.map((version) => ({ ...version, status: 'missing' }));
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'older', 'manual'), true);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'active', 'manual'), false);
+  assert.equal(clampLibraryOffset(100, Math.max(0, 101 - 1), 100), 0);
+});
+
+test('attachment locks its source editor but a stale response cannot replace another book draft', () => {
+  assert.equal(personalEditorDisabled('A', null, 'A'), true);
+  assert.equal(personalEditorDisabled('B', null, 'A'), false);
+
+  const request = { entryId: 'A', generation: 4 };
+  const current = { entryId: 'B', generation: 5 };
+  const draft = updateEntryDraft(entryDraft({ id: 'B', note: 'Saved note' }), { note: 'Unsaved edit' });
+
+  assert.equal(isCurrentSelection(request.entryId, current.entryId, request.generation, current.generation), false);
+  assert.equal(draft.entryId, 'B');
+  assert.equal(draft.note, 'Unsaved edit');
+});
+
+test('attach guidance excludes saved source fields and tags but permits previous opens', () => {
+  const openedSource = {
+    versions: [{ versionId: 'v1' }], customTitle: null, note: '',
+    localTags: [], hiddenTags: [], openCount: 3, lastOpenedAt: 123,
+  };
+  assert.equal(canAttachSingleVersionSource(openedSource), true);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, customTitle: 'Saved title' }), false);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, note: 'Saved note' }), false);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, localTags: ['personal:tag'] }), false);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, hiddenTags: ['source:tag'] }), false);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, versions: [{}, {}] }), false);
 });
 
 test('batch lookup is sequential, waits after nonterminal failures, and skips the final wait', async () => {

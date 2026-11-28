@@ -15,6 +15,7 @@ type EntryToOpen = {
   id: string;
   rootId: string;
   relativePath: string;
+  versionId: string;
   readerId: string;
 };
 type ReaderOpenResult = {

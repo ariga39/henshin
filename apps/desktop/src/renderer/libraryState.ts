@@ -153,6 +153,48 @@ export function shouldRemoveFromAutoFilter(
   return filter === 'auto' && nextBindSource !== 'auto' && visibleEntryIds.includes(entryId);
 }
 
+export function shouldRemoveVersionFromAutoFilter(
+  filter: '' | 'auto',
+  visibleEntryIds: string[],
+  entryId: string,
+  versions: Array<{ versionId?: string; status?: string; ehBindSource?: 'auto' | 'manual' | null }>,
+  updatedVersionId: string,
+  nextBindSource: 'auto' | 'manual' | null | undefined,
+): boolean {
+  // The server's one-row-per-book projection uses the first active version,
+  // falling back to the oldest version. The list is ordered oldest-first.
+  const representativeVersion = versions.find((version) => version.status === 'active') ?? versions[0];
+  if (representativeVersion?.versionId !== updatedVersionId) return false;
+  return shouldRemoveFromAutoFilter(
+    filter,
+    visibleEntryIds,
+    entryId,
+    nextBindSource,
+  );
+}
+
+export function personalEditorDisabled(
+  entryId: string,
+  savingEntryId: string | null,
+  attachingEntryId: string | null,
+): boolean {
+  return savingEntryId === entryId || attachingEntryId === entryId;
+}
+
+export function canAttachSingleVersionSource(source: {
+  versions?: unknown[];
+  customTitle?: string | null;
+  note?: string;
+  localTags?: string[];
+  hiddenTags?: string[];
+}): boolean {
+  return source.versions?.length === 1
+    && source.customTitle == null
+    && !source.note
+    && !source.localTags?.length
+    && !source.hiddenTags?.length;
+}
+
 export type EhBatchResponse = {
   entry?: { ehError?: string | null; ehBindSource?: 'auto' | 'manual' | null };
   candidates: unknown[];

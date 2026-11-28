@@ -7,6 +7,7 @@ import { installExternalNavigationPolicy } from './externalLinks.js';
 import { request, serverApiUrl } from './api.js';
 import { resolveLocalPath } from './paths.js';
 import { launchReader } from './reader.js';
+import { versionOpenBody } from '../shared/versions.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'henshin-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 let config: DesktopConfig;
@@ -55,10 +56,7 @@ app.whenReady().then(async () => {
         `/api/entries/${encodeURIComponent(entry.id)}/open`,
         {
           method: 'POST',
-          body: JSON.stringify({
-            event_id: randomUUID(),
-            opened_at: Math.floor(Date.now() / 1000),
-          }),
+          body: JSON.stringify(versionOpenBody(entry.versionId, randomUUID(), Math.floor(Date.now() / 1000))),
         },
       );
       return {
