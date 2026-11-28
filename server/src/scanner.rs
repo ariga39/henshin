@@ -195,7 +195,7 @@ fn process_archives(
             });
             if !seen.contains(&relative) && !path_is_blocked {
                 tx.execute(
-                    "UPDATE entries SET status='missing',updated_at=?1 \
+                    "UPDATE versions SET status='missing',updated_at=?1 \
                      WHERE root_id=?2 AND relative_path=?3",
                     params![unix_now(), root_id, relative],
                 )
@@ -269,8 +269,20 @@ fn process_one(
     }
     let cover = cover::extract(path, &state.covers_dir, &id, modified, size)?;
     let now = unix_now();
-    let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
-    conn.execute("INSERT INTO entries(id,root_id,relative_path,status,title,page_count,file_size,file_mtime,cover_key,cover_sha1,cover_hash_version,created_at,updated_at) VALUES(?1,?2,?3,'active',?4,?5,?6,?7,?8,?9,1,?10,?10) ON CONFLICT(root_id,relative_path) DO UPDATE SET status='active',title=excluded.title,page_count=excluded.page_count,file_size=excluded.file_size,file_mtime=excluded.file_mtime,cover_key=excluded.cover_key,cover_sha1=excluded.cover_sha1,cover_hash_version=1,updated_at=excluded.updated_at",params![id,root_id,relative,title,cover.pages as i64,size,modified,cover.key,cover.sha1,now]).map_err(|e|e.to_string())?;
+    let mut conn = state.db.lock().map_err(|_| "database lock poisoned")?;
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute(
+        "INSERT OR IGNORE INTO books(id,created_at,updated_at) VALUES(?1,?2,?2)",
+        params![id, now],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,page_count,file_size,file_mtime,cover_key,cover_sha1,cover_hash_version,created_at,updated_at) VALUES(?1,?1,?2,?3,'active',?4,?5,?6,?7,?8,?9,1,?10,?10) ON CONFLICT(root_id,relative_path) DO UPDATE SET status='active',title=excluded.title,page_count=excluded.page_count,file_size=excluded.file_size,file_mtime=excluded.file_mtime,cover_key=excluded.cover_key,cover_sha1=excluded.cover_sha1,cover_hash_version=1,updated_at=excluded.updated_at",params![id,root_id,relative,title,cover.pages as i64,size,modified,cover.key,cover.sha1,now]).map_err(|e|e.to_string())?;
+    tx.execute(
+        "UPDATE books SET updated_at=?1 WHERE id=?2",
+        params![now, id],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
     drop(conn);
     if let Some(old) = old_cover {
         if old != cover.key {
@@ -278,6 +290,26 @@ fn process_one(
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+fn insert_book_and_version(
+    conn: &rusqlite::Connection,
+    id: &str,
+    root_id: &str,
+    relative_path: &str,
+    status: &str,
+    title: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO books(id,created_at,updated_at) VALUES(?1,0,0)",
+        [id],
+    )?;
+    conn.execute(
+        "INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at) VALUES(?1,?1,?2,?3,?4,?5,0,0)",
+        params![id, root_id, relative_path, status, title],
+    )?;
+    Ok(())
 }
 
 pub fn unix_now() -> i64 {
@@ -343,9 +375,14 @@ mod tests {
         let mut raw = Vec::new();
         z.by_name("2.png").unwrap().read_to_end(&mut raw).unwrap();
         assert_eq!(hash, hex::encode(sha1::Sha1::digest(&raw)));
-        conn.execute("UPDATE entries SET custom_title='kept',note='kept',eh_gid='g',eh_token='t',eh_domain='e-hentai.org',open_count=7,last_opened_at=9 WHERE id=?1",[&id]).unwrap();
+        conn.execute("UPDATE books SET custom_title='kept',note='kept',open_count=7,last_opened_at=9 WHERE id=?1",[&id]).unwrap();
         conn.execute(
-            "INSERT INTO entry_tags VALUES(?1,'artist:kept','local')",
+            "UPDATE versions SET eh_gid='g',eh_token='t',eh_domain='e-hentai.org' WHERE book_id=?1",
+            [&id],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO book_tags VALUES(?1,'artist:kept','local')",
             [&id],
         )
         .unwrap();
@@ -467,18 +504,9 @@ mod tests {
                 [root.to_string_lossy().as_ref()],
             )
             .unwrap();
-            conn.execute(
-                "INSERT INTO entries(id,root_id,relative_path,status,title,created_at,updated_at) \
-                 VALUES('legacy','root','legacy-�.zip','active','legacy',0,0)",
-                [],
-            )
-            .unwrap();
-            conn.execute(
-                "INSERT INTO entries(id,root_id,relative_path,status,title,created_at,updated_at) \
-                 VALUES('gone','root','gone.zip','active','gone',0,0)",
-                [],
-            )
-            .unwrap();
+            insert_book_and_version(&conn, "legacy", "root", "legacy-�.zip", "active", "legacy")
+                .unwrap();
+            insert_book_and_version(&conn, "gone", "root", "gone.zip", "active", "gone").unwrap();
         }
 
         let (found, indexed, errors) = process_archives(
@@ -538,12 +566,9 @@ mod tests {
                 [root.to_string_lossy().as_ref()],
             )
             .unwrap();
-            conn.execute_batch(
-                "INSERT INTO entries(id,root_id,relative_path,status,title,created_at,updated_at) VALUES
-                 ('gone','root','gone.zip','active','gone',0,0),
-                 ('blocked','root','locked/old.zip','active','old',0,0);",
-            )
-            .unwrap();
+            insert_book_and_version(&conn, "gone", "root", "gone.zip", "active", "gone").unwrap();
+            insert_book_and_version(&conn, "blocked", "root", "locked/old.zip", "active", "old")
+                .unwrap();
         }
 
         let (found, indexed, errors) = process_archives(
