@@ -104,8 +104,8 @@ fn create_current_schema(conn: &Connection) -> rusqlite::Result<()> {
         );
         CREATE INDEX idx_open_events_book ON open_events(book_id,opened_at DESC);
         CREATE VIEW entries AS
-            SELECT b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
-            FROM books b JOIN versions v ON v.book_id=b.id;
+            SELECT b.id,v.root_id,v.relative_path,CASE WHEN EXISTS(SELECT 1 FROM versions available WHERE available.book_id=b.id AND available.status='active') THEN 'active' ELSE 'missing' END AS status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
+            FROM books b JOIN versions v ON v.id=(SELECT first.id FROM versions first WHERE first.book_id=b.id ORDER BY first.created_at,first.id LIMIT 1);
         CREATE VIEW entry_tags AS
             SELECT b.id AS entry_id,bt.tag,bt.origin FROM book_tags bt JOIN books b ON b.id=bt.book_id
             UNION ALL
@@ -113,15 +113,14 @@ fn create_current_schema(conn: &Connection) -> rusqlite::Result<()> {
 }
 
 fn migrate_current(conn: &Connection) -> rusqlite::Result<()> {
-    if table_has_column(conn, "versions", "file_sha256")? {
-        return Ok(());
-    }
     let tx = conn.unchecked_transaction()?;
-    tx.execute("ALTER TABLE versions ADD COLUMN file_sha256 TEXT", [])?;
+    if !table_has_column(&tx, "versions", "file_sha256")? {
+        tx.execute("ALTER TABLE versions ADD COLUMN file_sha256 TEXT", [])?;
+    }
     tx.execute_batch("DROP VIEW entries;
         CREATE VIEW entries AS
-            SELECT b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
-            FROM books b JOIN versions v ON v.book_id=b.id;")?;
+            SELECT b.id,v.root_id,v.relative_path,CASE WHEN EXISTS(SELECT 1 FROM versions available WHERE available.book_id=b.id AND available.status='active') THEN 'active' ELSE 'missing' END AS status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
+            FROM books b JOIN versions v ON v.id=(SELECT first.id FROM versions first WHERE first.book_id=b.id ORDER BY first.created_at,first.id LIMIT 1);")?;
     tx.commit()
 }
 

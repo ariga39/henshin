@@ -249,7 +249,7 @@ fn process_archives(
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         let mut stmt = tx
             .prepare(
-                "SELECT relative_path,cover_key FROM entries \
+                "SELECT relative_path,cover_key FROM versions \
                  WHERE root_id=?1 AND status='active'",
             )
             .map_err(|e| e.to_string())?;
@@ -438,7 +438,7 @@ fn process_one(
         .to_owned();
     let (id, old_cover, skip, needs_update) = {
         let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
-        let old=conn.query_row("SELECT id,cover_key,status,file_sha256,file_size,file_mtime,cover_hash_version FROM entries WHERE root_id=?1 AND relative_path=?2",params![root_id,relative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u64>>(4)?,r.get::<_,Option<i64>>(5)?,r.get::<_,i64>(6)?))).optional().map_err(|e|e.to_string())?;
+        let old=conn.query_row("SELECT id,cover_key,status,file_sha256,file_size,file_mtime,cover_hash_version FROM versions WHERE root_id=?1 AND relative_path=?2",params![root_id,relative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u64>>(4)?,r.get::<_,Option<i64>>(5)?,r.get::<_,i64>(6)?))).optional().map_err(|e|e.to_string())?;
         if let Some((id, key, status, old_hash, old_size, old_mtime, hash_version)) = old {
             let intact = key
                 .as_ref()

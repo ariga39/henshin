@@ -172,7 +172,9 @@ CREATE TABLE open_events (
 );
 ```
 
-The existing `/api/entries` contract remains a flattened view of a book and its current indexed version. The current scanner creates one book and one version for a newly discovered path. Version ownership is non-unique, so a book can hold multiple versions without changing the schema. Upgrading a legacy entry preserves its ID as the book ID and initial version ID; each legacy opening event retains its event ID and maps the old entry ID to both `book_id` and `version_id`. The migration is one SQLite transaction and startup recognizes the normalized schema on subsequent launches.
+The scanner creates one book and one version for a newly discovered path. `GET /api/entries` returns one flattened row per book for compatibility; `GET /api/entries/:id` retains those fields and adds a `versions` array with each file's facts and EH metadata. The flattened row uses the oldest indexed version. A book is active if any version is active, and missing-book search checks every version filename and the book's saved tags. The optional `rootId` filter matches a book with a version in that root. Upgrading a legacy entry preserves its ID as the book ID and initial version ID; each legacy opening event retains its event ID and maps the old entry ID to both `book_id` and `version_id`. The migration is one SQLite transaction and startup recognizes the normalized schema on subsequent launches.
+
+An independently scanned version can be attached with `POST /api/entries/:bookId/versions` and `{ "versionId": "..." }`. The source version retains its path, availability, cover, page count, and EH fields. Book edits remain on the target book. A source book with custom edits, tags, or multiple versions returns `409`; source opening events, count, and latest-opened time transfer to the target so a version opened for a quick check can still be attached. No file is moved or modified. The same operation restores an all-missing book when the newly attached version is active.
 
 ### Three-Layer Metadata Precedence
 
@@ -190,7 +192,7 @@ The existing `/api/entries` contract remains a flattened view of a book and its 
 
 ### 4.1 Read-Only Scanning and Cover Generation
 
-- **Root registration and removal**: The user enters a directory path visible to the server plus a label (and optional excluded subdirectories such as NAS system folders like `@eaDir` or `#recycle`). The server verifies the directory exists, is readable, does not overlap `<data-dir>`, and does not nest inside or enclose another configured root. A root can be removed only when it has no indexed entries; deleting a non-empty root returns `409 Conflict` so library history cannot be erased accidentally. Root removal never touches files on disk.
+- **Root registration and removal**: The user enters a directory path visible to the server plus a label (and optional excluded subdirectories such as NAS system folders like `@eaDir` or `#recycle`). The server verifies the directory exists, is readable, does not overlap `<data-dir>`, and does not nest inside or enclose another configured root. A root can be removed only when no version, including a missing version, references it; deleting a non-empty root returns `409 Conflict` so library history cannot be erased accidentally. Root removal never touches files on disk.
 - **Server-owned scanning**: `POST /api/roots/:id/scan` starts a background scan task on the server (one active scan per root) and returns immediately. Closing a desktop window or disconnecting never cancels the scan; reconnecting simply queries `GET /api/scans` and `GET /api/entries`.
 - **Format scope**: Henshin indexes plain `.zip` archives directly (matching standard EH archive downloads). Additional formats (such as `.cbz` or loose image directories) are out of the initial schema and can be added later if needed.
 - **Image ordering and cover extraction**: Inside each `.zip`, filter supported image entries (`JPEG`, `PNG`, `WebP`, ignoring OS metadata entries like `__MACOSX`). Order cover-named images first, ordinary images by natural filename order, and known credit/backmatter images last; natural filename order breaks ties within each group. Count pages, compute the SHA-1 hex digest (`cover_sha1`) of the raw first ordered image bytes before resizing (for EH `f_shash` reverse lookup without a second archive read), and decode that image into a resized JPEG thumbnail (e.g., max width 400px, quality 82) stored in `<data-dir>/covers/<entry-id>-<mtime>-<size>.jpg`. Corrupt or encrypted archives are logged and skipped without aborting the rest of the scan.
@@ -248,8 +250,8 @@ Plain `.zip` archives carry no embedded gallery metadata, so candidate lookup ag
   - **Executable mode**: `child_process.spawn(reader.executable, [...reader.args, resolvedPath], { detached: true, stdio: "ignore" })` — direct argument array, never a shell command.
   - **System association mode**: Electron `shell.openPath(resolvedPath)`.
 - **Open counting**:
-  - Once the OS accepts the launch, the desktop generates a UUID `event_id` and sends `POST /api/entries/:id/open` with `{ event_id, opened_at }`.
-  - The request uses `{ event_id, opened_at }`; the server also accepts the earlier camelCase spelling `{ eventId, openedAt }`. In a single SQLite transaction, it inserts the event's `book_id` and `version_id` and, if the event ID is new, increments `books.open_count` and sets `books.last_opened_at` to the newer of its current value and `opened_at`. The response is `{ open_count, last_opened_at }` so the UI refreshes immediately.
+  - Once the OS accepts the launch, the desktop generates a UUID `event_id` and sends `POST /api/entries/:id/open` with `{ event_id, opened_at, version_id }` for the selected file.
+  - The request uses `{ event_id, opened_at, version_id }`; the server also accepts camelCase. One-version callers may omit `version_id`; the server chooses an active version first, then the oldest version. In a single SQLite transaction, it inserts the event's `book_id` and selected `version_id` and, if the event ID is new, increments `books.open_count` and sets `books.last_opened_at` to the newer of its current value and `opened_at`. The response is `{ open_count, last_opened_at }` so the UI refreshes immediately.
   - If the server request fails due to a transient error, the UI shows a brief non-blocking notice and does not relaunch the reader.
 
 ### 4.5 Multi-Desktop Sync
@@ -298,11 +300,15 @@ All `/api/*` routes require `Authorization: Bearer <token>` and return JSON (exc
 | `GET /api/scans` | Read current/recent scan progress and errors |
 | `GET /api/entries` | Search (`q`), filter (`includeTags`, `excludeTags`, `rootId`, `status`, `ehBindSource`), sort, and paginate |
 | `GET /api/entries/:id` | Get full entry details including effective tags and overrides |
+| `POST /api/entries/:id/versions` | Attach an independently indexed version by `versionId`; preserve file metadata and safely transfer source opening history |
 | `PATCH /api/entries/:id` | Update `custom_title`, `note`, or local/hidden tags |
 | `POST /api/entries/:id/open` | Record a deduplicated open event and return updated `{ open_count, last_opened_at }` |
 | `POST /api/entries/:id/eh-bind` | Manually confirm or choose an EH/ExHentai gallery URL or candidate and fetch metadata via `gdata` |
 | `POST /api/entries/:id/eh-lookup` | `mode:auto` uses saved preferences and binds the first result by default; `title` and `cover` return preview candidates only; `autoBind:false` returns auto-mode alternatives without replacing an existing binding |
 | `POST /api/entries/:id/eh-refresh` | Refresh EH source metadata for one entry (or batch via `POST /api/eh/refresh`) |
+| `POST /api/versions/:id/eh-bind` | Bind or correct a gallery for one selected version |
+| `POST /api/versions/:id/eh-lookup` | Preview or auto-match candidates for one selected version |
+| `POST /api/versions/:id/eh-refresh` | Refresh metadata for one selected version |
 | `GET /api/settings/eh` | Read server-saved EH lookup preferences and credential status (never returns raw cookies) |
 | `PUT /api/settings/eh` | Save EH lookup preferences or clear server-side cookies (`0600` file in `<data-dir>`) |
 | `GET /api/tags` | List distinct effective tags (for filter autocomplete) |
