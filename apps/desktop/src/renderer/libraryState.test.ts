@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 test('library query preserves repeated tag filters and all list controls', () => {
@@ -111,6 +111,19 @@ test('attachment locks its source editor but a stale response cannot replace ano
   assert.equal(isCurrentSelection(request.entryId, current.entryId, request.generation, current.generation), false);
   assert.equal(draft.entryId, 'B');
   assert.equal(draft.note, 'Unsaved edit');
+});
+
+test('attach guidance excludes saved source fields and tags but permits previous opens', () => {
+  const openedSource = {
+    versions: [{ versionId: 'v1' }], customTitle: null, note: '',
+    localTags: [], hiddenTags: [], openCount: 3, lastOpenedAt: 123,
+  };
+  assert.equal(canAttachSingleVersionSource(openedSource), true);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, customTitle: 'Saved title' }), false);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, note: 'Saved note' }), false);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, localTags: ['personal:tag'] }), false);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, hiddenTags: ['source:tag'] }), false);
+  assert.equal(canAttachSingleVersionSource({ ...openedSource, versions: [{}, {}] }), false);
 });
 
 test('batch lookup is sequential, waits after nonterminal failures, and skips the final wait', async () => {

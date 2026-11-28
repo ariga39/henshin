@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
@@ -1090,10 +1090,12 @@ function App() {
                 </div>
                 {selected.versions?.length === 1 && <section className="editor-section">
                   <h3>Attach this file to another book</h3>
-                  <p className="muted">Find an active or missing book to keep its personal details and add this file as another version.</p>
-                  <div className="row"><input aria-label="Find a book to attach to" placeholder="Search books by title or filename" value={attachQuery} onChange={(event) => { setAttachQuery(event.target.value); setAttachSearched(false); setAttachTargets([]); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void findAttachTargets(); } }} /><button disabled={attachBusy || !attachQuery.trim()} onClick={() => void findAttachTargets()}>{attachBusy ? 'Searching…' : 'Find books'}</button></div>
-                  {attachSearched && !attachBusy && attachTargets.length === 0 && <p className="muted" role="status">No matching active or missing books found.</p>}
-                  {!!attachTargets.length && <div className="eh-candidates" aria-label="Books to attach this file to">{attachTargets.map((target) => <div className="eh-candidate" key={target.id}><strong>{target.effectiveTitle || effectiveTitle(target)}</strong><div className="muted">{target.status} · {target.relativePath}</div><button disabled={attachBusy || ehBusy || savingEntryId === draft.entryId} onClick={() => void attachSelectedVersion(target.id)}>Attach this version</button></div>)}</div>}
+                  {canAttachSingleVersionSource(selected) ? <>
+                    <p className="muted">Find an active or missing book to add this file as another version. A source with a saved custom title, note, or personal tag cannot be attached; previous opens are retained.</p>
+                    <div className="row"><input aria-label="Find a book to attach to" placeholder="Search books by title or filename" value={attachQuery} onChange={(event) => { setAttachQuery(event.target.value); setAttachSearched(false); setAttachTargets([]); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void findAttachTargets(); } }} /><button disabled={attachBusy || !attachQuery.trim()} onClick={() => void findAttachTargets()}>{attachBusy ? 'Searching…' : 'Find books'}</button></div>
+                    {attachSearched && !attachBusy && attachTargets.length === 0 && <p className="muted" role="status">No matching active or missing books found.</p>}
+                    {!!attachTargets.length && <div className="eh-candidates" aria-label="Books to attach this file to">{attachTargets.map((target) => <div className="eh-candidate" key={target.id}><strong>{target.effectiveTitle || effectiveTitle(target)}</strong><div className="muted">{target.status} · {target.relativePath}</div><button disabled={attachBusy || ehBusy || savingEntryId === draft.entryId} onClick={() => void attachSelectedVersion(target.id)}>Attach this version</button></div>)}</div>}
+                  </> : <p className="muted">Clear this book’s saved custom title, note, and personal tags before attaching its file to another book. Previous opens are retained.</p>}
                 </section>}
               </div>
             </div>

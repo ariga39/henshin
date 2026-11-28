@@ -179,6 +179,20 @@ export function personalEditorDisabled(
   return savingEntryId === entryId || attachingEntryId === entryId;
 }
 
+export function canAttachSingleVersionSource(source: {
+  versions?: unknown[];
+  customTitle?: string | null;
+  note?: string;
+  localTags?: string[];
+  hiddenTags?: string[];
+}): boolean {
+  return source.versions?.length === 1
+    && source.customTitle == null
+    && !source.note
+    && !source.localTags?.length
+    && !source.hiddenTags?.length;
+}
+
 export type EhBatchResponse = {
   entry?: { ehError?: string | null; ehBindSource?: 'auto' | 'manual' | null };
   candidates: unknown[];
