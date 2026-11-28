@@ -11,6 +11,11 @@ use std::{
 };
 use walkdir::WalkDir;
 
+#[cfg(test)]
+std::thread_local! {
+    static SHA256_FILE_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanState {
@@ -279,6 +284,8 @@ fn file_mtime(metadata: &fs::Metadata) -> i64 {
 }
 
 fn sha256_file(path: &Path) -> Result<String, String> {
+    #[cfg(test)]
+    SHA256_FILE_CALLS.with(|calls| calls.set(calls.get() + 1));
     let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
     let mut buffer = [0u8; 64 * 1024];
@@ -407,24 +414,31 @@ fn process_one(
         .and_then(|s| s.to_str())
         .ok_or("archive filename is not UTF-8")?
         .to_owned();
-    let (id, old_cover, skip) = {
+    let (id, old_cover, skip, needs_update) = {
         let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
-        let old=conn.query_row("SELECT id,cover_key,status,file_sha256 FROM entries WHERE root_id=?1 AND relative_path=?2",params![root_id,relative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?))).optional().map_err(|e|e.to_string())?;
-        if let Some((id, key, _status, old_hash)) = old {
+        let old=conn.query_row("SELECT id,cover_key,status,file_sha256,file_size,file_mtime FROM entries WHERE root_id=?1 AND relative_path=?2",params![root_id,relative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u64>>(4)?,r.get::<_,Option<i64>>(5)?))).optional().map_err(|e|e.to_string())?;
+        if let Some((id, key, status, old_hash, old_size, old_mtime)) = old {
             let intact = key
                 .as_ref()
                 .is_some_and(|k| state.covers_dir.join(k).is_file());
-            (id, key, old_hash.as_deref() == Some(file_sha256) && intact)
+            (
+                id,
+                key,
+                old_hash.as_deref() == Some(file_sha256) && intact,
+                status != "active" || old_size != Some(size) || old_mtime != Some(modified),
+            )
         } else {
-            (uuid::Uuid::new_v4().to_string(), None, false)
+            (uuid::Uuid::new_v4().to_string(), None, false, false)
         }
     };
     if skip {
-        let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
-        conn.execute(
-            "UPDATE versions SET status='active',file_size=?1,file_mtime=?2,file_sha256=?3 WHERE root_id=?4 AND relative_path=?5",
-            params![size, modified, file_sha256, root_id, relative],
-        ).map_err(|error| error.to_string())?;
+        if needs_update {
+            let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
+            conn.execute(
+                "UPDATE versions SET status='active',file_size=?1,file_mtime=?2,file_sha256=?3 WHERE root_id=?4 AND relative_path=?5",
+                params![size, modified, file_sha256, root_id, relative],
+            ).map_err(|error| error.to_string())?;
+        }
         return Ok(false);
     }
     let cover = cover::extract(path, &state.covers_dir, &id, modified, size)?;
@@ -521,20 +535,9 @@ mod tests {
         )
         .unwrap();
         drop(conn);
-        let metadata = fs::metadata(&book).unwrap();
-        let hash = sha256_file(&book).unwrap();
-        assert!(
-            process_one(
-                &state,
-                "root",
-                &book,
-                "book.zip",
-                metadata.len(),
-                file_mtime(&metadata),
-                &hash
-            )
-            .unwrap()
-        );
+        let (found, indexed, errors) = run(&state, "root", &root, "[]").unwrap();
+        assert_eq!((found, indexed), (1, 1));
+        assert!(errors.is_empty());
         let conn = state.db.lock().unwrap();
         let (id, key, hash, pages): (String, String, String, i64) = conn
             .query_row(
@@ -848,6 +851,39 @@ mod tests {
             .unwrap();
         assert_eq!(cover_after, cover_before);
         assert_eq!(hash, sha256_file(&root.join("book.zip")).unwrap());
+    }
+
+    #[test]
+    fn unchanged_rescan_uses_cached_fingerprint_without_opening_zip_for_hashing() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        archive(&root.join("book.zip"), &[("1.png", [2, 3, 4])]);
+        let (_data, state) = test_state(&root);
+        run(&state, "root", &root, "[]").unwrap();
+        let updated_before: i64 = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT updated_at FROM entries", [], |row| row.get(0))
+            .unwrap();
+        SHA256_FILE_CALLS.with(|calls| calls.set(0));
+
+        let (found, indexed, errors) = run(&state, "root", &root, "[]").unwrap();
+
+        assert_eq!((found, indexed), (1, 0));
+        assert!(errors.is_empty());
+        SHA256_FILE_CALLS.with(|calls| assert_eq!(calls.get(), 0));
+        assert_eq!(
+            state
+                .db
+                .lock()
+                .unwrap()
+                .query_row("SELECT updated_at FROM entries", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            updated_before
+        );
     }
 
     #[test]
