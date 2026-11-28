@@ -305,9 +305,6 @@ async fn update_root(
     let Ok(Some((old_label, path, old_exclusions))) = existing else {
         return err(StatusCode::NOT_FOUND, "root not found");
     };
-    if let Err(e) = roots::validate(&path, &s.data_dir, &conn, Some(&id)) {
-        return err(StatusCode::BAD_REQUEST, e);
-    }
     let label = input.label.unwrap_or(old_label);
     let exclusions = input
         .exclusions
@@ -3403,6 +3400,49 @@ mod tests {
         assert_eq!(status, StatusCode::NO_CONTENT);
         assert!(collection.is_dir());
         assert!(second_collection.is_dir());
+    }
+
+    #[tokio::test]
+    async fn renaming_root_succeeds_while_its_path_is_offline() {
+        let temp = tempfile::tempdir().unwrap();
+        let collection = temp.path().join("collection");
+        fs::create_dir(&collection).unwrap();
+        let collection_path = collection.to_string_lossy().into_owned();
+        let state =
+            Arc::new(AppState::open(temp.path().join("data"), Some("secret".into())).unwrap());
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO roots VALUES('root','Library',?1,'[]',0)",
+                [&collection_path],
+            )
+            .unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "Book");
+        }
+        fs::remove_dir(&collection).unwrap();
+
+        let app = router(state);
+        let (status, updated) = api(
+            app.clone(),
+            "PATCH",
+            "/api/roots/root",
+            Some(r#"{"label":"Offline NAS"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(updated["label"], "Offline NAS");
+        assert_eq!(updated["serverPath"], collection_path);
+
+        let (status, roots) = api(app.clone(), "GET", "/api/roots", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(roots["roots"][0]["label"], "Offline NAS");
+        assert_eq!(roots["roots"][0]["serverPath"], collection_path);
+
+        let (status, entries) = api(app, "GET", "/api/entries", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(entries["total"], 1);
+        assert_eq!(entries["entries"][0]["id"], "entry");
+        assert_eq!(entries["entries"][0]["rootId"], "root");
     }
 
     #[tokio::test]
