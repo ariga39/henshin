@@ -69,6 +69,7 @@ fn create_current_schema(conn: &Connection) -> rusqlite::Result<()> {
             cover_key TEXT,
             cover_sha1 TEXT,
             cover_hash_version INTEGER NOT NULL DEFAULT 0,
+            index_error TEXT,
             eh_gid TEXT,
             eh_token TEXT,
             eh_domain TEXT,
@@ -104,7 +105,7 @@ fn create_current_schema(conn: &Connection) -> rusqlite::Result<()> {
         );
         CREATE INDEX idx_open_events_book ON open_events(book_id,opened_at DESC);
         CREATE VIEW entries AS
-            SELECT b.id,v.root_id,v.relative_path,CASE WHEN EXISTS(SELECT 1 FROM versions available WHERE available.book_id=b.id AND available.status='active') THEN 'active' ELSE 'missing' END AS status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
+            SELECT b.id,v.root_id,v.relative_path,CASE WHEN EXISTS(SELECT 1 FROM versions available WHERE available.book_id=b.id AND available.status='active') THEN 'active' ELSE 'missing' END AS status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at,COALESCE(v.index_error,(SELECT bad.index_error FROM versions bad WHERE bad.book_id=b.id AND bad.status='active' AND bad.index_error IS NOT NULL ORDER BY bad.created_at,bad.id LIMIT 1)) AS index_error
             FROM books b JOIN versions v ON v.id=(SELECT first.id FROM versions first WHERE first.book_id=b.id ORDER BY (first.status='active') DESC,first.created_at,first.id LIMIT 1);
         CREATE VIEW entry_tags AS
             SELECT b.id AS entry_id,bt.tag,bt.origin FROM book_tags bt JOIN books b ON b.id=bt.book_id
@@ -117,9 +118,12 @@ fn migrate_current(conn: &Connection) -> rusqlite::Result<()> {
     if !table_has_column(&tx, "versions", "file_sha256")? {
         tx.execute("ALTER TABLE versions ADD COLUMN file_sha256 TEXT", [])?;
     }
+    if !table_has_column(&tx, "versions", "index_error")? {
+        tx.execute("ALTER TABLE versions ADD COLUMN index_error TEXT", [])?;
+    }
     tx.execute_batch("DROP VIEW entries;
         CREATE VIEW entries AS
-            SELECT b.id,v.root_id,v.relative_path,CASE WHEN EXISTS(SELECT 1 FROM versions available WHERE available.book_id=b.id AND available.status='active') THEN 'active' ELSE 'missing' END AS status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
+            SELECT b.id,v.root_id,v.relative_path,CASE WHEN EXISTS(SELECT 1 FROM versions available WHERE available.book_id=b.id AND available.status='active') THEN 'active' ELSE 'missing' END AS status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.file_sha256,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at,COALESCE(v.index_error,(SELECT bad.index_error FROM versions bad WHERE bad.book_id=b.id AND bad.status='active' AND bad.index_error IS NOT NULL ORDER BY bad.created_at,bad.id LIMIT 1)) AS index_error
             FROM books b JOIN versions v ON v.id=(SELECT first.id FROM versions first WHERE first.book_id=b.id ORDER BY (first.status='active') DESC,first.created_at,first.id LIMIT 1);")?;
     tx.commit()
 }
@@ -321,6 +325,7 @@ mod tests {
         initialize(&conn).unwrap();
         conn.execute_batch("DROP VIEW entries;
             ALTER TABLE versions DROP COLUMN file_sha256;
+            ALTER TABLE versions DROP COLUMN index_error;
             CREATE VIEW entries AS
                 SELECT b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
                 FROM books b JOIN versions v ON v.book_id=b.id;").unwrap();
@@ -358,6 +363,15 @@ mod tests {
                 "SELECT count(*) FROM pragma_table_info('versions') WHERE name='file_sha256'",
                 [],
                 |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM pragma_table_info('versions') WHERE name='index_error'",
+                [],
+                |r| r.get::<_, i64>(0)
             )
             .unwrap(),
             1

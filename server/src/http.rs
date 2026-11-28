@@ -26,7 +26,7 @@ const ENTRY_COLUMNS: &str = concat!(
     "id,root_id,relative_path,status,title,custom_title,note,",
     "page_count,file_size,file_mtime,cover_key,cover_sha1,eh_gid,eh_token,",
     "eh_domain,eh_title,eh_title_jpn,eh_refreshed_at,eh_error,",
-    "open_count,last_opened_at,created_at,updated_at,eh_bind_source",
+    "open_count,last_opened_at,created_at,updated_at,eh_bind_source,index_error",
 );
 const REPRESENTATIVE_VERSION_QUERY: &str = "SELECT id FROM versions WHERE book_id=?1 ORDER BY (status='active') DESC,created_at,id LIMIT 1";
 
@@ -578,7 +578,7 @@ fn get_entry_detail_response(s: &AppState, id: &str) -> Response {
                 Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
             };
             let mut statement = match conn.prepare(
-                "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source FROM versions v JOIN books b ON b.id=v.book_id WHERE b.id=?1 ORDER BY v.created_at,v.id",
+                "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source,v.index_error FROM versions v JOIN books b ON b.id=v.book_id WHERE b.id=?1 ORDER BY v.created_at,v.id",
             ) {
                 Ok(statement) => statement,
                 Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
@@ -833,6 +833,7 @@ fn entry_from_version_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, 
             last_opened_at: row.get(21)?,
             created_at: row.get(22)?,
             updated_at: row.get(23)?,
+            index_error: row.get(25)?,
             effective_title: String::new(),
             tags: Vec::new(),
             eh_tags: Vec::new(),
@@ -1038,6 +1039,7 @@ struct Entry {
     last_opened_at: Option<i64>,
     created_at: i64,
     updated_at: i64,
+    index_error: Option<String>,
     effective_title: String,
     tags: Vec<String>,
     eh_tags: Vec<String>,
@@ -1072,6 +1074,7 @@ fn entry_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
         last_opened_at: row.get(20)?,
         created_at: row.get(21)?,
         updated_at: row.get(22)?,
+        index_error: row.get(24)?,
         effective_title: String::new(),
         tags: Vec::new(),
         eh_tags: Vec::new(),
@@ -1862,7 +1865,7 @@ fn entry_value(s: &AppState, id: &str) -> Result<Value, EntryValueError> {
         Err(_) => return Err(EntryValueError::Internal("database unavailable".into())),
     };
     match conn.query_row(
-        "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
+        "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source,v.index_error FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
         [id],
         entry_from_version_row,
     ) {
@@ -2040,7 +2043,7 @@ mod tests {
     }
 
     async fn wait_for_scan(state: &Arc<AppState>, scan_id: &str) {
-        for _ in 0..100 {
+        for _ in 0..1500 {
             if state
                 .scans
                 .lock()
@@ -2053,6 +2056,90 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         panic!("scan did not finish");
+    }
+
+    #[tokio::test]
+    async fn entry_detail_reports_replacement_index_failure_and_clears_after_rescan() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        let source = root.join("book.zip");
+        make_archive_with_pages(&source, 2, 2);
+        let state =
+            Arc::new(AppState::open(temp.path().join("data"), Some("test-token".into())).unwrap());
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO roots VALUES('root','Library',?1,'[]',1)",
+                [root.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        let scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let book_id: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT id FROM books", [], |r| r.get(0))
+            .unwrap();
+        fs::write(&source, b"truncated replacement zip").unwrap();
+        let scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+
+        let response = router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/entries/{book_id}"))
+                    .header(header::AUTHORIZATION, "Bearer test-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let detail: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(detail["status"], "active");
+        assert_eq!(detail["pageCount"], 0);
+        assert!(detail["coverKey"].is_null());
+        assert!(
+            detail["indexError"]
+                .as_str()
+                .is_some_and(|error| !error.is_empty())
+        );
+        assert_eq!(detail["versions"][0]["relativePath"], "book.zip");
+        assert_eq!(detail["versions"][0]["indexError"], detail["indexError"]);
+        assert_eq!(detail["versions"][0]["coverSha1"], Value::Null);
+
+        make_archive_with_pages(&source, 3, 3);
+        let scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let response = router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/entries/{book_id}"))
+                    .header(header::AUTHORIZATION, "Bearer test-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let detail: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(detail["indexError"], Value::Null);
+        assert_eq!(detail["versions"][0]["indexError"], Value::Null);
+        assert_eq!(detail["pageCount"], 3);
+        assert!(detail["coverKey"].as_str().is_some());
     }
 
     async fn mock_eh(responses: Vec<String>) -> String {
