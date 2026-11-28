@@ -157,17 +157,19 @@ export function shouldRemoveVersionFromAutoFilter(
   filter: '' | 'auto',
   visibleEntryIds: string[],
   entryId: string,
-  versions: Array<{ versionId?: string; ehBindSource?: 'auto' | 'manual' | null }>,
+  versions: Array<{ versionId?: string; status?: string; ehBindSource?: 'auto' | 'manual' | null }>,
   updatedVersionId: string,
   nextBindSource: 'auto' | 'manual' | null | undefined,
 ): boolean {
-  const anotherVersionIsAutoMatched = versions.some((version) =>
-    version.versionId !== updatedVersionId && version.ehBindSource === 'auto');
+  // The server's one-row-per-book projection uses the first active version,
+  // falling back to the oldest version. The list is ordered oldest-first.
+  const representativeVersion = versions.find((version) => version.status === 'active') ?? versions[0];
+  if (representativeVersion?.versionId !== updatedVersionId) return false;
   return shouldRemoveFromAutoFilter(
     filter,
     visibleEntryIds,
     entryId,
-    anotherVersionIsAutoMatched ? 'auto' : nextBindSource,
+    nextBindSource,
   );
 }
 

@@ -89,14 +89,18 @@ test('manual confirmation removes auto-bound entries from the auto-only filter',
   assert.equal(shouldRemoveFromAutoFilter('auto', [], 'book', 'manual'), false);
 });
 
-test('manual binding keeps a book in the auto-only filter while another version remains auto-matched', () => {
+test('auto-only filter follows the projected active version when its binding changes', () => {
   const versions = [
-    { versionId: 'v1', ehBindSource: 'auto' as const },
-    { versionId: 'v2', ehBindSource: 'auto' as const },
+    { versionId: 'older', status: 'missing', ehBindSource: 'auto' as const },
+    { versionId: 'active', status: 'active', ehBindSource: 'auto' as const },
   ];
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'v1', 'manual'), false);
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'v2', 'manual'), false);
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions.slice(0, 1), 'v1', 'manual'), true);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'manual'), true);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'auto'), false);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'older', 'manual'), false);
+
+  const allMissing = versions.map((version) => ({ ...version, status: 'missing' }));
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'older', 'manual'), true);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'active', 'manual'), false);
   assert.equal(clampLibraryOffset(100, Math.max(0, 101 - 1), 100), 0);
 });
 
