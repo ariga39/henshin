@@ -722,7 +722,7 @@ async fn patch_entry(
     }
     if custom_present {
         if let Err(e) = tx.execute(
-            "UPDATE entries SET custom_title=?1 WHERE id=?2",
+            "UPDATE books SET custom_title=?1 WHERE id=?2",
             params![custom.flatten(), id],
         ) {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
@@ -730,7 +730,7 @@ async fn patch_entry(
     }
     if let Some(note) = note {
         if let Err(e) = tx.execute(
-            "UPDATE entries SET note=?1 WHERE id=?2",
+            "UPDATE books SET note=?1 WHERE id=?2",
             params![note.as_str().unwrap(), id],
         ) {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
@@ -739,14 +739,14 @@ async fn patch_entry(
     for (origin, tags) in [("local", local), ("hidden", hidden)] {
         if let Some(tags) = tags {
             if let Err(e) = tx.execute(
-                "DELETE FROM entry_tags WHERE entry_id=?1 AND origin=?2",
+                "DELETE FROM book_tags WHERE book_id=?1 AND origin=?2",
                 params![id, origin],
             ) {
                 return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             }
             for tag in tags {
                 if let Err(e) = tx.execute(
-                    "INSERT INTO entry_tags(entry_id,tag,origin) VALUES(?1,?2,?3)",
+                    "INSERT INTO book_tags(book_id,tag,origin) VALUES(?1,?2,?3)",
                     params![id, tag, origin],
                 ) {
                     return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
@@ -755,7 +755,7 @@ async fn patch_entry(
         }
     }
     if let Err(e) = tx.execute(
-        "UPDATE entries SET updated_at=?1 WHERE id=?2",
+        "UPDATE books SET updated_at=?1 WHERE id=?2",
         params![now(), id],
     ) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
@@ -881,7 +881,7 @@ async fn open_entry(
         return err(StatusCode::NOT_FOUND, "entry not found");
     }
     let inserted = match tx.execute(
-        "INSERT OR IGNORE INTO open_events(id,entry_id,opened_at) VALUES(?1,?2,?3)",
+        "INSERT OR IGNORE INTO open_events(id,book_id,version_id,opened_at) SELECT ?1,?2,id,?3 FROM versions WHERE book_id=?2",
         params![input.event_id, id, input.opened_at],
     ) {
         Ok(n) => n,
@@ -889,7 +889,7 @@ async fn open_entry(
     };
     if inserted > 0 {
         if let Err(e) = tx.execute(
-            "UPDATE entries SET \
+            "UPDATE books SET \
              open_count=open_count+1, \
              last_opened_at=CASE \
                  WHEN last_opened_at IS NULL OR last_opened_at<?1 THEN ?1 \
@@ -1114,10 +1114,10 @@ async fn eh_lookup(
                                 return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
                             }
                         };
-                        let changed = match tx.execute("UPDATE entries SET eh_gid=?2,eh_token=?3,eh_domain=?4,eh_bind_source='auto',eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,updated_at=?5 WHERE id=?1 AND eh_gid IS NULL AND eh_bind_source IS NULL",params![id,gallery.gid,gallery.token,gallery.domain,now()]) { Ok(changed) => changed, Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR,error.to_string()) };
+                        let changed = match tx.execute("UPDATE versions SET eh_gid=?2,eh_token=?3,eh_domain=?4,eh_bind_source='auto',eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,updated_at=?5 WHERE book_id=?1 AND eh_gid IS NULL AND eh_bind_source IS NULL",params![id,gallery.gid,gallery.token,gallery.domain,now()]) { Ok(changed) => changed, Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR,error.to_string()) };
                         if changed > 0 {
                             if let Err(error) = tx.execute(
-                                "DELETE FROM entry_tags WHERE entry_id=?1 AND origin='eh'",
+                                "DELETE FROM version_tags WHERE version_id=(SELECT id FROM versions WHERE book_id=?1)",
                                 [&id],
                             ) {
                                 return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
@@ -1282,16 +1282,16 @@ async fn eh_bind(
                 Some(&gallery.domain),
             )
         {
-            if let Err(e) = tx.execute("UPDATE entries SET eh_gid=?2,eh_token=?3,eh_domain=?4,eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,eh_bind_source='manual',updated_at=?5 WHERE id=?1", params![id,gallery.gid,gallery.token,gallery.domain,now()]) { return err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()); }
+            if let Err(e) = tx.execute("UPDATE versions SET eh_gid=?2,eh_token=?3,eh_domain=?4,eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,eh_bind_source='manual',updated_at=?5 WHERE book_id=?1", params![id,gallery.gid,gallery.token,gallery.domain,now()]) { return err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()); }
             if let Err(e) = tx.execute(
-                "DELETE FROM entry_tags WHERE entry_id=?1 AND origin='eh'",
+                "DELETE FROM version_tags WHERE version_id=(SELECT id FROM versions WHERE book_id=?1)",
                 [&id],
             ) {
                 return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             }
         }
         if let Err(e) = tx.execute(
-            "UPDATE entries SET eh_bind_source='manual',updated_at=?2 WHERE id=?1",
+            "UPDATE versions SET eh_bind_source='manual',updated_at=?2 WHERE book_id=?1",
             params![id, now()],
         ) {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
@@ -1530,16 +1530,16 @@ fn save_eh_result_data(
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     match result {
         Ok(metadata) => {
-            let changed=tx.execute("UPDATE entries SET eh_title=?5,eh_title_jpn=?6,eh_refreshed_at=?7,eh_error=NULL,updated_at=?7 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,metadata.title,metadata.title_jpn,now()]).map_err(|e|e.to_string())?;
+            let changed=tx.execute("UPDATE versions SET eh_title=?5,eh_title_jpn=?6,eh_refreshed_at=?7,eh_error=NULL,updated_at=?7 WHERE book_id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,metadata.title,metadata.title_jpn,now()]).map_err(|e|e.to_string())?;
             if changed > 0 {
                 tx.execute(
-                    "DELETE FROM entry_tags WHERE entry_id=?1 AND origin='eh'",
+                    "DELETE FROM version_tags WHERE version_id=(SELECT id FROM versions WHERE book_id=?1)",
                     [id],
                 )
                 .map_err(|e| e.to_string())?;
                 for tag in metadata.tags {
                     tx.execute(
-                        "INSERT OR IGNORE INTO entry_tags(entry_id,tag,origin) VALUES(?1,?2,'eh')",
+                        "INSERT OR IGNORE INTO version_tags(version_id,tag) SELECT id,?2 FROM versions WHERE book_id=?1",
                         params![id, tag],
                     )
                     .map_err(|e| e.to_string())?;
@@ -1550,9 +1550,9 @@ fn save_eh_result_data(
         }
         Err(message) => {
             if preserve_on_error {
-                tx.execute("UPDATE entries SET eh_error=?5,updated_at=?6 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
+                tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE book_id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
             } else {
-                tx.execute("UPDATE entries SET eh_error=?5,updated_at=?6 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
+                tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE book_id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
             }
             tx.commit().map_err(|e| e.to_string())?;
             Ok(Some(message))
@@ -1886,6 +1886,15 @@ mod tests {
         )
     }
 
+    fn seed_entry(conn: &rusqlite::Connection, id: &str, root: &str, path: &str, title: &str) {
+        conn.execute(
+            "INSERT INTO books(id,created_at,updated_at) VALUES(?1,0,0)",
+            [id],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at) VALUES(?1,?1,?2,?3,'active',?4,0,0)", rusqlite::params![id,root,path,title]).unwrap();
+    }
+
     #[tokio::test]
     async fn batch_waits_after_each_completed_book_even_when_metadata_fails() {
         use tokio::net::TcpListener;
@@ -1959,7 +1968,10 @@ mod tests {
             let conn = state.db.lock().unwrap();
             conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
                 .unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,eh_gid,eh_token,eh_domain,eh_bind_source,status,created_at,updated_at) VALUES('one','root','one.zip','One','1','aa','e-hentai.org','manual','active',0,0),('two','root','two.zip','Two','2','bb','e-hentai.org','auto','active',0,0)",[]).unwrap();
+            seed_entry(&conn, "one", "root", "one.zip", "One");
+            seed_entry(&conn, "two", "root", "two.zip", "Two");
+            conn.execute("UPDATE versions SET eh_gid='1',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='manual' WHERE book_id='one'", []).unwrap();
+            conn.execute("UPDATE versions SET eh_gid='2',eh_token='bb',eh_domain='e-hentai.org',eh_bind_source='auto' WHERE book_id='two'", []).unwrap();
         }
         let (status, result) = api(
             router(Arc::new(state)),
@@ -2010,8 +2022,9 @@ mod tests {
             let conn = state.db.lock().unwrap();
             conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
                 .unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,custom_title,note,created_at,updated_at) VALUES('entry','root','book.zip','Book','Personal title','Personal note',0,0)", []).unwrap();
-            conn.execute("INSERT INTO entry_tags VALUES('entry','local:keep','local'),('entry','artist:one','hidden')", []).unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "Book");
+            conn.execute("UPDATE books SET custom_title='Personal title',note='Personal note' WHERE id='entry'", []).unwrap();
+            conn.execute("INSERT INTO book_tags VALUES('entry','local:keep','local'),('entry','artist:one','hidden')", []).unwrap();
         }
         let app = router(Arc::new(state));
         let (status, bound) = api(
@@ -2161,7 +2174,9 @@ mod tests {
                 [library.to_string_lossy().as_ref()],
             )
             .unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,created_at,updated_at) VALUES('gid','root','missing.zip','[circle] Work [123]',0,0),('title','root','missing2.zip','Plain title',0,0),('preview','root','missing3.zip','Preview',0,0)",[]).unwrap();
+            seed_entry(&conn, "gid", "root", "missing.zip", "[circle] Work [123]");
+            seed_entry(&conn, "title", "root", "missing2.zip", "Plain title");
+            seed_entry(&conn, "preview", "root", "missing3.zip", "Preview");
         }
         let app = router(Arc::new(state));
         let (status, gid_match) = api(
@@ -2253,13 +2268,10 @@ mod tests {
             let conn = state.db.lock().unwrap();
             conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
                 .unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,created_at,updated_at) VALUES('entry','root','book.zip','Book',0,0)",[]).unwrap();
-            conn.execute(
-                "INSERT INTO entry_tags VALUES('entry','artist:old','eh')",
-                [],
-            )
-            .unwrap();
-            conn.execute_batch("CREATE TRIGGER refuse_eh_tag_delete BEFORE DELETE ON entry_tags WHEN OLD.entry_id='entry' AND OLD.origin='eh' BEGIN SELECT RAISE(ABORT,'tag delete blocked'); END;").unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "Book");
+            conn.execute("INSERT INTO version_tags VALUES('entry','artist:old')", [])
+                .unwrap();
+            conn.execute_batch("CREATE TRIGGER refuse_eh_tag_delete BEFORE DELETE ON version_tags WHEN OLD.version_id='entry' BEGIN SELECT RAISE(ABORT,'tag delete blocked'); END;").unwrap();
         }
         let state = Arc::new(state);
 
@@ -2298,13 +2310,11 @@ mod tests {
             let conn = state.db.lock().unwrap();
             conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
                 .unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,eh_gid,eh_token,eh_domain,eh_bind_source,eh_title,eh_title_jpn,created_at,updated_at) VALUES('entry','root','book.zip','Book','9','deadbeef00','e-hentai.org','manual','Old title','旧',0,0)",[]).unwrap();
-            conn.execute(
-                "INSERT INTO entry_tags VALUES('entry','artist:old','eh')",
-                [],
-            )
-            .unwrap();
-            conn.execute_batch("CREATE TRIGGER refuse_eh_title_update BEFORE UPDATE OF eh_title ON entries WHEN OLD.id='entry' BEGIN SELECT RAISE(ABORT,'metadata write blocked'); END;").unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "Book");
+            conn.execute("UPDATE versions SET eh_gid='9',eh_token='deadbeef00',eh_domain='e-hentai.org',eh_bind_source='manual',eh_title='Old title',eh_title_jpn='旧' WHERE book_id='entry'", []).unwrap();
+            conn.execute("INSERT INTO version_tags VALUES('entry','artist:old')", [])
+                .unwrap();
+            conn.execute_batch("CREATE TRIGGER refuse_eh_title_update BEFORE UPDATE OF eh_title ON versions WHEN OLD.book_id='entry' BEGIN SELECT RAISE(ABORT,'metadata write blocked'); END;").unwrap();
         }
         let state = Arc::new(state);
 
@@ -2346,12 +2356,13 @@ mod tests {
             .unwrap()
             .execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
             .unwrap();
-        state
-            .db
-            .lock()
-            .unwrap()
-            .execute("INSERT INTO entries(id,root_id,relative_path,title,created_at,updated_at) VALUES('entry','root','book.zip','Book',0,0)",[])
-            .unwrap();
+        seed_entry(
+            &state.db.lock().unwrap(),
+            "entry",
+            "root",
+            "book.zip",
+            "Book",
+        );
         let state = Arc::new(state);
 
         let (status, result) = api(
@@ -2417,20 +2428,18 @@ mod tests {
             .unwrap()
             .execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
             .unwrap();
+        seed_entry(
+            &state.db.lock().unwrap(),
+            "entry",
+            "root",
+            "book.zip",
+            "Book",
+        );
         state
             .db
             .lock()
             .unwrap()
-            .execute(
-                "INSERT INTO entries(id,root_id,relative_path,title,created_at,updated_at) VALUES('entry','root','book.zip','Book',0,0)",
-                [],
-            )
-            .unwrap();
-        state
-            .db
-            .lock()
-            .unwrap()
-            .execute_batch("DROP TABLE entry_tags")
+            .execute_batch("DROP VIEW entry_tags")
             .unwrap();
 
         let tag_error = get_entry_response(&state, "entry");
@@ -2568,7 +2577,12 @@ mod tests {
                 [root.to_string_lossy().as_ref()],
             )
             .unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,file_size,file_mtime,cover_key,created_at,updated_at) VALUES('entry','root','book.zip','book',?1,?2,?3,1,1)", rusqlite::params![size, stamp, key]).unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "book");
+            conn.execute(
+                "UPDATE versions SET file_size=?1,file_mtime=?2,cover_key=?3 WHERE book_id='entry'",
+                rusqlite::params![size, stamp, key],
+            )
+            .unwrap();
         }
         let response = router(state)
             .oneshot(
@@ -2622,7 +2636,7 @@ mod tests {
             .lock()
             .unwrap()
             .execute(
-                "UPDATE entries SET custom_title='keep this entry' WHERE id=?1",
+                "UPDATE books SET custom_title='keep this entry' WHERE id=?1",
                 [&entry_id],
             )
             .unwrap();
@@ -2839,11 +2853,10 @@ mod tests {
                 params![offline_root.to_string_lossy(), live_root.to_string_lossy()],
             )
             .unwrap();
-            conn.execute(
-                "INSERT INTO entries(id,root_id,relative_path,title,file_size,file_mtime,cover_sha1,cover_hash_version,created_at,updated_at) VALUES('offline-entry','offline','missing.zip','Offline',100,1,?1,1,0,0),('changed-entry','live','book.zip','Changed',1,0,?1,1,0,0)",
-                [&cached_hash],
-            )
-            .unwrap();
+            seed_entry(&conn, "offline-entry", "offline", "missing.zip", "Offline");
+            seed_entry(&conn, "changed-entry", "live", "book.zip", "Changed");
+            conn.execute("UPDATE versions SET status='missing',file_size=100,file_mtime=1,cover_sha1=?1,cover_hash_version=1 WHERE book_id='offline-entry'", [&cached_hash]).unwrap();
+            conn.execute("UPDATE versions SET file_size=1,file_mtime=0,cover_sha1=?1,cover_hash_version=1 WHERE book_id='changed-entry'", [&cached_hash]).unwrap();
         }
         fs::rename(&offline_root, moved_root).unwrap();
         let state = Arc::new(state);
@@ -2882,14 +2895,9 @@ mod tests {
             let conn = state.db.lock().unwrap();
             conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
                 .unwrap();
-            conn.execute(
-                "INSERT INTO entries(id,root_id,relative_path,title,created_at,updated_at) \
-                 VALUES('entry','root','book.zip','book',0,0)",
-                [],
-            )
-            .unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "book");
         }
-        let app = router(state);
+        let app = router(state.clone());
 
         let (status, first) =
             post_open(app.clone(), r#"{"event_id":"first","opened_at":30}"#).await;
@@ -2911,6 +2919,16 @@ mod tests {
         let (_, duplicate) = post_open(app, r#"{"eventId":"first","openedAt":50}"#).await;
         assert_eq!(duplicate["open_count"], 3);
         assert_eq!(duplicate["last_opened_at"], 40);
+        let conn = state.db.lock().unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT book_id,version_id FROM open_events WHERE id='first'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            )
+            .unwrap(),
+            ("entry".to_owned(), "entry".to_owned())
+        );
     }
 
     #[tokio::test]
@@ -2927,9 +2945,9 @@ mod tests {
                 [collection.to_string_lossy().as_ref()],
             )
             .unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "book");
             conn.execute(
-                "INSERT INTO entries(id,root_id,relative_path,status,title,created_at,updated_at) \
-                 VALUES('entry','root','book.zip','missing','book',0,0)",
+                "UPDATE versions SET status='missing' WHERE book_id='entry'",
                 [],
             )
             .unwrap();
@@ -2968,7 +2986,7 @@ mod tests {
             .db
             .lock()
             .unwrap()
-            .execute("DELETE FROM entries WHERE id='entry'", [])
+            .execute("DELETE FROM books WHERE id='entry'", [])
             .unwrap();
         let response = app
             .oneshot(
@@ -2994,15 +3012,36 @@ mod tests {
             let conn = state.db.lock().unwrap();
             conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
                 .unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,eh_title,eh_title_jpn,open_count,last_opened_at,created_at,updated_at) VALUES(?1,'root',?2,?3,?4,?5,?6,?7,?8,?8)", params!["a", "parent/ＡＢＣ.zip", "stored", "猫 EN", "猫の本", 4, 10, 1]).unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,eh_title,eh_title_jpn,open_count,created_at,updated_at) VALUES(?1,'root',?2,?3,'English','',?4,?5,?5)", params!["b", "other/同人作品.zip", "同人作品", 4, 1]).unwrap();
-            conn.execute("INSERT INTO entries(id,root_id,relative_path,title,open_count,last_opened_at,created_at,updated_at) VALUES(?1,'root',?2,?3,?4,?5,?6,?6)", params!["c", "artist/under_%'\".zip", "ｶﾞ作品", 9, 20, 3]).unwrap();
-            conn.execute("INSERT INTO entry_tags VALUES('a','artist:alice','eh'),('a','language:japanese','local'),('a','female:sole female','eh'),('b','artist:alice','eh'),('b','uploader:MixedCase','eh')", []).unwrap();
+            seed_entry(&conn, "a", "root", "parent/ＡＢＣ.zip", "stored");
             conn.execute(
-                "INSERT INTO entry_tags VALUES('a','female:sole female','hidden')",
+                "UPDATE versions SET eh_title='猫 EN',eh_title_jpn='猫の本' WHERE book_id='a'",
                 [],
             )
             .unwrap();
+            conn.execute(
+                "UPDATE books SET open_count=4,last_opened_at=10,created_at=1 WHERE id='a'",
+                [],
+            )
+            .unwrap();
+            seed_entry(&conn, "b", "root", "other/同人作品.zip", "同人作品");
+            conn.execute(
+                "UPDATE versions SET eh_title='English',eh_title_jpn='' WHERE book_id='b'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE books SET open_count=4,created_at=1 WHERE id='b'",
+                [],
+            )
+            .unwrap();
+            seed_entry(&conn, "c", "root", "artist/under_%'\".zip", "ｶﾞ作品");
+            conn.execute(
+                "UPDATE books SET open_count=9,last_opened_at=20,created_at=3 WHERE id='c'",
+                [],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO version_tags VALUES('a','artist:alice'),('a','female:sole female'),('b','artist:alice'),('b','uploader:MixedCase')", []).unwrap();
+            conn.execute("INSERT INTO book_tags VALUES('a','language:japanese','local'),('a','female:sole female','hidden')", []).unwrap();
         }
         let app = router(state.clone());
         for (q, id) in [

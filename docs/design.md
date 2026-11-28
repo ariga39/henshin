@@ -109,15 +109,25 @@ CREATE TABLE roots (
   created_at INTEGER NOT NULL
 );
 
--- Indexed ZIP archives with file facts, EH source fields, personal overrides, and open stats
-CREATE TABLE entries (
+-- Personal record shared by a book's file versions
+CREATE TABLE books (
   id TEXT PRIMARY KEY,
-  root_id TEXT NOT NULL REFERENCES roots(id),
+  custom_title TEXT,                -- Personal title override (NULL = use EH/default title)
+  note TEXT NOT NULL DEFAULT '',    -- Personal note
+  open_count INTEGER NOT NULL DEFAULT 0,
+  last_opened_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
+-- One ZIP file associated with a book. File facts and EH state belong here.
+CREATE TABLE versions (
+  id TEXT PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  root_id TEXT NOT NULL REFERENCES roots(id) ON DELETE CASCADE,
   relative_path TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'missing')),
   title TEXT NOT NULL,              -- Derived from filename
-  custom_title TEXT,                -- Personal title override (NULL = use EH/default title)
-  note TEXT NOT NULL DEFAULT '',    -- Personal note
   page_count INTEGER NOT NULL DEFAULT 0,
   file_size INTEGER,
   file_mtime INTEGER,
@@ -132,38 +142,42 @@ CREATE TABLE entries (
   eh_title_jpn TEXT,
   eh_refreshed_at INTEGER,
   eh_error TEXT,
-  open_count INTEGER NOT NULL DEFAULT 0,
-  last_opened_at INTEGER,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
   UNIQUE(root_id, relative_path)
 );
 
--- Canonical tags separated by origin so EH refreshes never clobber personal edits
-CREATE TABLE entry_tags (
-  entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+-- Personal tag additions and hidden tags belong to the book.
+CREATE TABLE book_tags (
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   tag TEXT NOT NULL,                -- Canonical 'namespace:name', e.g. 'language:chinese'
-  origin TEXT NOT NULL CHECK (origin IN ('eh', 'local', 'hidden')),
-  PRIMARY KEY (entry_id, tag, origin)
+  origin TEXT NOT NULL CHECK (origin IN ('local', 'hidden')),
+  PRIMARY KEY (book_id, tag, origin)
 );
 
-CREATE INDEX idx_entry_tags_tag ON entry_tags(tag, origin, entry_id);
+-- EH tags describe one particular version's bound gallery.
+CREATE TABLE version_tags (
+  version_id TEXT NOT NULL REFERENCES versions(id) ON DELETE CASCADE,
+  tag TEXT NOT NULL,
+  PRIMARY KEY (version_id, tag)
+);
 
--- Deduplicated open events across devices
+-- Deduplicated open events belong to the book and retain the opened version.
 CREATE TABLE open_events (
   id TEXT PRIMARY KEY,              -- Client-generated UUID per launch
-  entry_id TEXT NOT NULL REFERENCES entries(id) ON DELETE CASCADE,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  version_id TEXT NOT NULL REFERENCES versions(id) ON DELETE CASCADE,
   opened_at INTEGER NOT NULL
 );
-
-CREATE INDEX idx_open_events_entry ON open_events(entry_id, opened_at DESC);
 ```
+
+The existing `/api/entries` contract remains a flattened view of a book and its current indexed version. The current scanner creates one book and one version for a newly discovered path. Version ownership is non-unique, so a book can hold multiple versions without changing the schema. Upgrading a legacy entry preserves its ID as the book ID and initial version ID; each legacy opening event retains its event ID and maps the old entry ID to both `book_id` and `version_id`. The migration is one SQLite transaction and startup recognizes the normalized schema on subsequent launches.
 
 ### Three-Layer Metadata Precedence
 
-1. **File facts**: `relative_path`, `page_count`, `file_size`, `file_mtime`, `title` (from filename).
-2. **EH source metadata**: `eh_title`, `eh_title_jpn`, and `entry_tags` with `origin = 'eh'`.
-3. **Personal overrides**: `custom_title`, `note`, and `entry_tags` with `origin = 'local'` or `origin = 'hidden'`.
+1. **Version facts**: `relative_path`, availability, `page_count`, `file_size`, `file_mtime`, `title` (from filename), cover data, and EH binding plus metadata.
+2. **EH source metadata**: `eh_title`, `eh_title_jpn`, and tags in `version_tags`.
+3. **Book preferences**: `custom_title`, `note`, and `book_tags` with `origin = 'local'` or `origin = 'hidden'`.
 
 - **Effective display title**: `custom_title` if set, else the preference-derived EH title, else the filename `title`. With `preferOriginalTitle` enabled, the EH title prefers non-empty `eh_title_jpn` then `eh_title`; by default, it prefers non-empty `eh_title` then `eh_title_jpn`.
 - Entry responses expose the preference-derived EH source title as `ehDisplayTitle` and the final personal/source/filename title as `effectiveTitle`. The desktop uses those fields in entry details and library cards.
@@ -181,8 +195,8 @@ CREATE INDEX idx_open_events_entry ON open_events(entry_id, opened_at DESC);
 - **Image ordering and cover extraction**: Inside each `.zip`, filter supported image entries (`JPEG`, `PNG`, `WebP`, ignoring OS metadata entries like `__MACOSX`). Order cover-named images first, ordinary images by natural filename order, and known credit/backmatter images last; natural filename order breaks ties within each group. Count pages, compute the SHA-1 hex digest (`cover_sha1`) of the raw first ordered image bytes before resizing (for EH `f_shash` reverse lookup without a second archive read), and decode that image into a resized JPEG thumbnail (e.g., max width 400px, quality 82) stored in `<data-dir>/covers/<entry-id>-<mtime>-<size>.jpg`. Corrupt or encrypted archives are logged and skipped without aborting the rest of the scan.
 - **Incremental rescans and same-path replacement**:
   - Unchanged `(file_size, file_mtime)` entries are skipped quickly.
-  - **Replacing a `.zip` at the same `(root_id, relative_path)` is treated as the same book**: the rescan refreshes file facts (`page_count`, `file_size`, `file_mtime`, `cover_key`, `cover_sha1`) while keeping the existing entry `id`, `custom_title`, `note`, EH binding/metadata, personal tag overrides, and `open_count` / `last_opened_at`. The user can trigger EH refresh or rebind manually if needed.
-  - Files absent during a completed scan are marked `status = 'missing'` (never auto-deleted), preserving their EH metadata, notes, and open history. If a file reappears at the same path (including a replacement `.zip`), it returns to `active` as the same book and updates its file facts and cover.
+  - **Replacing a `.zip` at the same `(root_id, relative_path)` keeps its book and version IDs**: the rescan refreshes that version's file facts and cover while keeping book personal edits, tags, and opening history. EH binding and tags remain attached to that version. The user can trigger EH refresh or rebind manually if needed.
+  - Files absent during a completed scan are marked `status = 'missing'` on the version (never auto-deleted), preserving its EH metadata and the book's personal edits and opening history. If a file reappears at the same path, it returns to `active` as the same version and updates its file facts and cover.
   - A traversal error below the root is reported while readable paths continue to index. Entries under an unreadable path keep their prior status; other absent entries can be marked `missing`. If the root itself is unavailable, the scan fails without changing missing status.
 
 ### 4.2 E-Hentai / ExHentai Lookup, Metadata, and Tag Sync
@@ -232,7 +246,7 @@ Plain `.zip` archives carry no embedded gallery metadata, so candidate lookup ag
   - **System association mode**: Electron `shell.openPath(resolvedPath)`.
 - **Open counting**:
   - Once the OS accepts the launch, the desktop generates a UUID `event_id` and sends `POST /api/entries/:id/open` with `{ event_id, opened_at }`.
-  - The request uses `{ event_id, opened_at }`; the server also accepts the earlier camelCase spelling `{ eventId, openedAt }`. In a single SQLite transaction, it executes `INSERT OR IGNORE INTO open_events (...)` and, if inserted, increments `entries.open_count` and sets `entries.last_opened_at` to the newer of its current value and `opened_at`. The response is `{ open_count, last_opened_at }` so the UI refreshes immediately.
+  - The request uses `{ event_id, opened_at }`; the server also accepts the earlier camelCase spelling `{ eventId, openedAt }`. In a single SQLite transaction, it inserts the event's `book_id` and `version_id` and, if the event ID is new, increments `books.open_count` and sets `books.last_opened_at` to the newer of its current value and `opened_at`. The response is `{ open_count, last_opened_at }` so the UI refreshes immediately.
   - If the server request fails due to a transient error, the UI shows a brief non-blocking notice and does not relaunch the reader.
 
 ### 4.5 Multi-Desktop Sync

@@ -275,10 +275,22 @@ fn validate_backup(path: &Path) -> io::Result<()> {
         "SELECT id,label,server_path,exclusions_json,created_at FROM roots LIMIT 0",
         "SELECT id,root_id,relative_path,status,title,custom_title,note,page_count,file_size,file_mtime,cover_key,cover_sha1,eh_gid,eh_token,eh_domain,eh_title,eh_title_jpn,eh_refreshed_at,eh_error,open_count,last_opened_at,created_at,updated_at FROM entries LIMIT 0",
         "SELECT entry_id,tag,origin FROM entry_tags LIMIT 0",
-        "SELECT id,entry_id,opened_at FROM open_events LIMIT 0",
     ] {
         connection.prepare(projection).map_err(sql_error)?;
     }
+    let has_normalized_books: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='books')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(sql_error)?;
+    let event_projection = if has_normalized_books {
+        "SELECT id,book_id,version_id,opened_at FROM open_events LIMIT 0"
+    } else {
+        "SELECT id,entry_id,opened_at FROM open_events LIMIT 0"
+    };
+    connection.prepare(event_projection).map_err(sql_error)?;
     drop(check);
     drop(connection);
     remove_staged_sidecars(path);
@@ -317,14 +329,19 @@ mod tests {
             [],
         )
         .unwrap();
-        conn.execute("INSERT INTO entries(id,root_id,relative_path,title,created_at,updated_at) VALUES('entry','root','book.zip',?1,1,1)", [title]).unwrap();
         conn.execute(
-            "INSERT INTO entry_tags VALUES('entry','artist:test','eh')",
+            "INSERT INTO books(id,created_at,updated_at) VALUES('entry',1,1)",
             [],
         )
         .unwrap();
-        conn.execute("INSERT INTO open_events VALUES('event','entry',2)", [])
+        conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,title,created_at,updated_at) VALUES('entry','entry','root','book.zip',?1,1,1)", [title]).unwrap();
+        conn.execute("INSERT INTO version_tags VALUES('entry','artist:test')", [])
             .unwrap();
+        conn.execute(
+            "INSERT INTO open_events VALUES('event','entry','entry',2)",
+            [],
+        )
+        .unwrap();
     }
 
     #[test]
@@ -340,7 +357,7 @@ mod tests {
             .db
             .lock()
             .unwrap()
-            .execute("UPDATE entries SET title='wal value' WHERE id='entry'", [])
+            .execute("UPDATE versions SET title='wal value' WHERE id='entry'", [])
             .unwrap();
         let output = temp.path().join("snapshot.sqlite");
         create(&data, &output).unwrap();
@@ -426,12 +443,92 @@ mod tests {
     }
 
     #[test]
+    fn restore_upgrades_legacy_archive_with_named_indexes_and_open_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let collection = temp.path().join("legacy-library");
+        fs::create_dir(&collection).unwrap();
+        let backup = temp.path().join("legacy.sqlite");
+        let legacy = Connection::open(&backup).unwrap();
+        legacy.execute_batch("CREATE TABLE roots(id TEXT PRIMARY KEY,label TEXT NOT NULL,server_path TEXT NOT NULL UNIQUE,exclusions_json TEXT NOT NULL DEFAULT '[]',created_at INTEGER NOT NULL);
+            CREATE TABLE entries(id TEXT PRIMARY KEY,root_id TEXT NOT NULL,relative_path TEXT NOT NULL,status TEXT NOT NULL,title TEXT NOT NULL,custom_title TEXT,note TEXT NOT NULL DEFAULT '',page_count INTEGER NOT NULL DEFAULT 0,file_size INTEGER,file_mtime INTEGER,cover_key TEXT,cover_sha1 TEXT,cover_hash_version INTEGER NOT NULL DEFAULT 0,eh_gid TEXT,eh_token TEXT,eh_domain TEXT,eh_bind_source TEXT,eh_title TEXT,eh_title_jpn TEXT,eh_refreshed_at INTEGER,eh_error TEXT,open_count INTEGER NOT NULL DEFAULT 0,last_opened_at INTEGER,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,UNIQUE(root_id,relative_path));
+            CREATE TABLE entry_tags(entry_id TEXT NOT NULL,tag TEXT NOT NULL,origin TEXT NOT NULL,PRIMARY KEY(entry_id,tag,origin));
+            CREATE INDEX idx_entry_tags_tag ON entry_tags(tag,origin,entry_id);
+            CREATE TABLE open_events(id TEXT PRIMARY KEY,entry_id TEXT NOT NULL,opened_at INTEGER NOT NULL);
+            CREATE INDEX idx_open_events_entry ON open_events(entry_id,opened_at DESC);").unwrap();
+        legacy
+            .execute(
+                "INSERT INTO roots VALUES('root','Legacy',?1,'[]',1)",
+                [collection.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        legacy.execute("INSERT INTO entries(id,root_id,relative_path,status,title,custom_title,note,open_count,last_opened_at,created_at,updated_at) VALUES('legacy-id','root','missing.zip','missing','Legacy title','Personal','Note',4,99,1,2)", []).unwrap();
+        legacy.execute("INSERT INTO entry_tags VALUES('legacy-id','artist:legacy','eh'),('legacy-id','local:keep','local')", []).unwrap();
+        legacy
+            .execute(
+                "INSERT INTO open_events VALUES('legacy-event','legacy-id',99)",
+                [],
+            )
+            .unwrap();
+        drop(legacy);
+
+        let target = temp.path().join("restored-data");
+        restore(&target, &backup).unwrap();
+        let db = Connection::open(target.join("henshin.sqlite")).unwrap();
+        let (book_id, status, title, custom, opens): (String, String, String, String, i64) = db.query_row(
+            "SELECT b.id,v.status,v.title,b.custom_title,b.open_count FROM books b JOIN versions v ON v.book_id=b.id WHERE b.id='legacy-id'",
+            [],
+            |row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?,row.get(4)?)),
+        ).unwrap();
+        assert_eq!(
+            (
+                book_id.as_str(),
+                status.as_str(),
+                title.as_str(),
+                custom.as_str(),
+                opens
+            ),
+            ("legacy-id", "missing", "Legacy title", "Personal", 4)
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT book_id,version_id,opened_at FROM open_events WHERE id='legacy-event'",
+                [],
+                |row| Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?
+                ))
+            )
+            .unwrap(),
+            ("legacy-id".into(), "legacy-id".into(), 99)
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM version_tags WHERE version_id='legacy-id'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM book_tags WHERE book_id='legacy-id'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
+
+    #[test]
     fn restore_installs_validated_copy_and_archives_old_database_files() {
         let temp = tempfile::tempdir().unwrap();
         let source = temp.path().join("source");
         let state = AppState::open(source.clone(), Some("secret".into())).unwrap();
         add_entry(&state.db.lock().unwrap(), "restored");
-        state.db.lock().unwrap().execute("UPDATE entries SET custom_title='personal',note='note',open_count=3,last_opened_at=2 WHERE id='entry'", []).unwrap();
+        state.db.lock().unwrap().execute("UPDATE books SET custom_title='personal',note='note',open_count=3,last_opened_at=2 WHERE id='entry'", []).unwrap();
         let backup = temp.path().join("archive.sqlite");
         create(&source, &backup).unwrap();
         drop(state);
