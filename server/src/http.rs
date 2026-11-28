@@ -28,6 +28,7 @@ const ENTRY_COLUMNS: &str = concat!(
     "eh_domain,eh_title,eh_title_jpn,eh_refreshed_at,eh_error,",
     "open_count,last_opened_at,created_at,updated_at,eh_bind_source",
 );
+const REPRESENTATIVE_VERSION_QUERY: &str = "SELECT id FROM versions WHERE book_id=?1 ORDER BY (status='active') DESC,created_at,id LIMIT 1";
 
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
@@ -42,11 +43,15 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/scans", get(list_scans))
         .route("/api/entries", get(list_entries))
         .route("/api/entries/{id}", get(get_entry).patch(patch_entry))
+        .route("/api/entries/{id}/versions", post(attach_version))
+        .route("/api/versions/{id}/eh-lookup", post(eh_lookup))
+        .route("/api/versions/{id}/eh-bind", post(eh_bind))
+        .route("/api/versions/{id}/eh-refresh", post(eh_refresh))
         .route("/api/tags", get(list_tags))
         .route("/api/entries/{id}/open", post(open_entry))
-        .route("/api/entries/{id}/eh-lookup", post(eh_lookup))
-        .route("/api/entries/{id}/eh-bind", post(eh_bind))
-        .route("/api/entries/{id}/eh-refresh", post(eh_refresh))
+        .route("/api/entries/{id}/eh-lookup", post(eh_lookup_book))
+        .route("/api/entries/{id}/eh-bind", post(eh_bind_book))
+        .route("/api/entries/{id}/eh-refresh", post(eh_refresh_book))
         .route("/api/eh/refresh", post(eh_refresh_batch))
         .route("/api/covers/{key}", get(get_cover))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
@@ -329,7 +334,7 @@ async fn delete_root(State(s): State<Arc<AppState>>, Path(id): Path<String>) -> 
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
     };
     let has_entries = match conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM entries WHERE root_id=?1)",
+        "SELECT EXISTS(SELECT 1 FROM versions WHERE root_id=?1)",
         [&id],
         |row| row.get::<_, bool>(0),
     ) {
@@ -476,16 +481,16 @@ async fn list_entries(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -
     let mut values = vec![SqlValue::Text(status)];
     if let Some(root) = root {
         values.push(SqlValue::Text(root));
-        clauses.push(format!("root_id=?{}", values.len()));
+        clauses.push(format!("EXISTS(SELECT 1 FROM versions filtered WHERE filtered.book_id=entries.id AND filtered.root_id=?{})", values.len()));
     }
     if let Some(source) = bind_source {
         values.push(SqlValue::Text(source));
-        clauses.push(format!("eh_bind_source=?{}", values.len()));
+        clauses.push(format!("entries.eh_bind_source=?{}", values.len()));
     }
     if !q.is_empty() {
         values.push(SqlValue::Text(q));
         let n = values.len();
-        clauses.push(format!("(instr(norm_text(COALESCE(NULLIF(custom_title,''),NULLIF(eh_title_jpn,''),NULLIF(eh_title,''),title)),?{n})>0 OR instr(norm_text(COALESCE(eh_title,'')),?{n})>0 OR instr(norm_text(COALESCE(eh_title_jpn,'')),?{n})>0 OR instr(norm_text(path_basename(relative_path)),?{n})>0)"));
+        clauses.push(format!("(instr(norm_text(COALESCE(NULLIF(custom_title,''),NULLIF(eh_title_jpn,''),NULLIF(eh_title,''),title)),?{n})>0 OR EXISTS(SELECT 1 FROM versions found WHERE found.book_id=entries.id AND (instr(norm_text(found.title),?{n})>0 OR instr(norm_text(COALESCE(found.eh_title,'')),?{n})>0 OR instr(norm_text(COALESCE(found.eh_title_jpn,'')),?{n})>0 OR instr(norm_text(path_basename(found.relative_path)),?{n})>0)))"));
     }
     for tag in include {
         values.push(SqlValue::Text(tag));
@@ -553,31 +558,70 @@ async fn list_tags(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -> R
 }
 
 async fn get_entry(State(s): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    get_entry_detail_response(&s, &id)
+}
+
+fn get_entry_detail_response(s: &AppState, id: &str) -> Response {
     let conn = match s.db.lock() {
         Ok(c) => c,
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
     };
     match conn.query_row(
         &format!("SELECT {ENTRY_COLUMNS} FROM entries WHERE id=?1"),
-        [id],
+        [&id],
         entry_from_row,
     ) {
-        Ok(mut entry) => match attach_tags(&conn, &mut entry) {
-            Ok(()) => {
-                apply_eh_title_preference(&s, &mut entry);
-                Json(entry).into_response()
+        Ok(mut entry) => {
+            if let Err(error) = attach_tags(&conn, &mut entry) {
+                return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
             }
-            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-        },
+            apply_eh_title_preference(s, &mut entry);
+            let mut value = match serde_json::to_value(entry) {
+                Ok(value) => value,
+                Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+            };
+            let mut statement = match conn.prepare(
+                "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source FROM versions v JOIN books b ON b.id=v.book_id WHERE b.id=?1 ORDER BY v.created_at,v.id",
+            ) {
+                Ok(statement) => statement,
+                Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+            };
+            let rows = match statement.query_map([&id], entry_from_version_row) {
+                Ok(rows) => match rows.collect::<rusqlite::Result<Vec<_>>>() {
+                    Ok(rows) => rows,
+                    Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+                },
+                Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+            };
+            let mut versions = Vec::new();
+            for (version_id, mut version) in rows {
+                if let Err(error) = attach_version_tags(&conn, &mut version, &version_id) {
+                    return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+                }
+                apply_eh_title_preference(s, &mut version);
+                let mut item = match serde_json::to_value(version) {
+                    Ok(item) => item,
+                    Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+                };
+                item["versionId"] = json!(version_id);
+                versions.push(item);
+            }
+            value["versions"] = json!(versions);
+            Json(value).into_response()
+        }
         Err(rusqlite::Error::QueryReturnedNoRows) => err(StatusCode::NOT_FOUND, "entry not found"),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
 
 fn attach_tags(conn: &rusqlite::Connection, entry: &mut Entry) -> rusqlite::Result<()> {
-    let mut st =
-        conn.prepare("SELECT tag,origin FROM entry_tags WHERE entry_id=?1 ORDER BY tag ASC")?;
-    for row in st.query_map([&entry.id], |r| {
+    let version_id = conn.query_row(REPRESENTATIVE_VERSION_QUERY, [&entry.id], |row| {
+        row.get::<_, String>(0)
+    })?;
+    let mut st = conn.prepare(
+        "SELECT tag,'eh' AS origin FROM version_tags WHERE version_id=?1 UNION ALL SELECT tag,origin FROM book_tags WHERE book_id=?2 ORDER BY tag ASC",
+    )?;
+    for row in st.query_map(params![version_id, entry.id], |r| {
         Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
     })? {
         let (tag, origin) = row?;
@@ -611,6 +655,196 @@ fn attach_tags(conn: &rusqlite::Connection, entry: &mut Entry) -> rusqlite::Resu
     Ok(())
 }
 
+fn attach_version_tags(
+    conn: &rusqlite::Connection,
+    entry: &mut Entry,
+    version_id: &str,
+) -> rusqlite::Result<()> {
+    entry.eh_tags = conn
+        .prepare("SELECT tag FROM version_tags WHERE version_id=?1 ORDER BY tag")?
+        .query_map([version_id], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    entry.local_tags.clear();
+    entry.hidden_tags.clear();
+    let mut statement = conn.prepare("SELECT tag,origin FROM book_tags WHERE book_id=?1")?;
+    for row in statement.query_map([&entry.id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })? {
+        let (tag, origin) = row?;
+        match origin.as_str() {
+            "local" => entry.local_tags.push(tag),
+            "hidden" => entry.hidden_tags.push(tag),
+            _ => {}
+        }
+    }
+    entry.tags = entry
+        .eh_tags
+        .iter()
+        .chain(entry.local_tags.iter())
+        .filter(|tag| {
+            !entry
+                .hidden_tags
+                .iter()
+                .any(|hidden| crate::db::normalize_text(hidden) == crate::db::normalize_text(tag))
+        })
+        .cloned()
+        .collect();
+    entry.tags.sort();
+    entry.tags.dedup();
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AttachVersionInput {
+    version_id: String,
+}
+
+async fn attach_version(
+    State(s): State<Arc<AppState>>,
+    Path(book_id): Path<String>,
+    Json(input): Json<AttachVersionInput>,
+) -> Response {
+    let mut conn = match s.db.lock() {
+        Ok(conn) => conn,
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
+    };
+    let tx = match conn.transaction() {
+        Ok(tx) => tx,
+        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let source = tx.query_row(
+        "SELECT book_id FROM versions WHERE id=?1",
+        [&input.version_id],
+        |row| row.get::<_, String>(0),
+    );
+    let source_id = match source {
+        Ok(source_id) => source_id,
+        Err(rusqlite::Error::QueryReturnedNoRows) => {
+            return err(StatusCode::NOT_FOUND, "version not found");
+        }
+        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    if source_id == book_id {
+        return err(
+            StatusCode::CONFLICT,
+            "version is already attached to this book",
+        );
+    }
+    let target_exists = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM books WHERE id=?1)",
+        [&book_id],
+        |row| row.get::<_, bool>(0),
+    );
+    if !matches!(target_exists, Ok(true)) {
+        return err(StatusCode::NOT_FOUND, "target book not found");
+    }
+    let source_state = tx.query_row(
+        "SELECT custom_title,note,open_count,last_opened_at FROM books WHERE id=?1",
+        [&source_id],
+        |row| {
+            Ok((
+                row.get::<_, Option<String>>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+            ))
+        },
+    );
+    let (custom_title, note, source_open_count, source_last_opened) = match source_state {
+        Ok(state) => state,
+        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let has_personal_tags = match tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM book_tags WHERE book_id=?1)",
+        [&source_id],
+        |row| row.get::<_, bool>(0),
+    ) {
+        Ok(value) => value,
+        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let source_version_count = match tx.query_row(
+        "SELECT count(*) FROM versions WHERE book_id=?1",
+        [&source_id],
+        |row| row.get::<_, i64>(0),
+    ) {
+        Ok(value) => value,
+        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    if custom_title.is_some() || !note.is_empty() || has_personal_tags || source_version_count != 1
+    {
+        return err(
+            StatusCode::CONFLICT,
+            "source book has personal edits or multiple versions",
+        );
+    }
+    if let Err(error) = tx.execute(
+        "UPDATE versions SET book_id=?1 WHERE id=?2 AND book_id=?3",
+        params![book_id, input.version_id, source_id],
+    ) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+    if let Err(error) = tx.execute(
+        "UPDATE open_events SET book_id=?1 WHERE version_id=?2 AND book_id=?3",
+        params![book_id, input.version_id, source_id],
+    ) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+    if let Err(error) = tx.execute(
+        "UPDATE books SET open_count=open_count+?1,last_opened_at=CASE WHEN ?2 IS NOT NULL AND (last_opened_at IS NULL OR last_opened_at<?2) THEN ?2 ELSE last_opened_at END,updated_at=?3 WHERE id=?4",
+        params![source_open_count, source_last_opened, now(), book_id],
+    ) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+    if let Err(error) = tx.execute("DELETE FROM books WHERE id=?1", [&source_id]) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+    if let Err(error) = tx.commit() {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+    drop(conn);
+    get_entry_detail_response(&s, &book_id)
+}
+
+fn entry_from_version_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<(String, Entry)> {
+    let version_id = row.get(0)?;
+    Ok((
+        version_id,
+        Entry {
+            id: row.get(1)?,
+            root_id: row.get(2)?,
+            relative_path: row.get(3)?,
+            status: row.get(4)?,
+            title: row.get(5)?,
+            custom_title: row.get(6)?,
+            note: row.get(7)?,
+            page_count: row.get(8)?,
+            file_size: row.get(9)?,
+            file_mtime: row.get(10)?,
+            cover_key: row.get(11)?,
+            cover_sha1: row.get(12)?,
+            eh_gid: row.get(13)?,
+            eh_token: row.get(14)?,
+            eh_domain: row.get(15)?,
+            eh_title: row.get(16)?,
+            eh_title_jpn: row.get(17)?,
+            eh_display_title: None,
+            eh_bind_source: row.get(24)?,
+            eh_refreshed_at: row.get(18)?,
+            eh_error: row.get(19)?,
+            open_count: row.get(20)?,
+            last_opened_at: row.get(21)?,
+            created_at: row.get(22)?,
+            updated_at: row.get(23)?,
+            effective_title: String::new(),
+            tags: Vec::new(),
+            eh_tags: Vec::new(),
+            local_tags: Vec::new(),
+            hidden_tags: Vec::new(),
+        },
+    ))
+}
+
 fn apply_eh_title_preference(state: &AppState, entry: &mut Entry) {
     let prefer_original = state
         .eh_settings
@@ -634,13 +868,13 @@ fn apply_eh_title_preference(state: &AppState, entry: &mut Entry) {
                 .filter(|title| !title.is_empty()))
     }
     .cloned();
-    if entry.custom_title.as_deref().is_none_or(str::is_empty) {
-        entry.effective_title = entry
-            .eh_display_title
-            .as_deref()
-            .unwrap_or(&entry.title)
-            .to_owned();
-    }
+    entry.effective_title = entry
+        .custom_title
+        .as_deref()
+        .filter(|title| !title.is_empty())
+        .or(entry.eh_display_title.as_deref())
+        .unwrap_or(&entry.title)
+        .to_owned();
 }
 
 async fn patch_entry(
@@ -854,6 +1088,8 @@ struct OpenInput {
     event_id: String,
     #[serde(alias = "openedAt")]
     opened_at: i64,
+    #[serde(default, alias = "versionId")]
+    version_id: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -874,15 +1110,29 @@ async fn open_entry(
         Ok(t) => t,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
-    let exists = tx
-        .query_row("SELECT 1 FROM entries WHERE id=?1", [&id], |_| Ok(()))
-        .optional();
-    if !matches!(exists, Ok(Some(()))) {
-        return err(StatusCode::NOT_FOUND, "entry not found");
+    let version_id = match input.version_id {
+        Some(version_id) => version_id,
+        None => match tx.query_row(REPRESENTATIVE_VERSION_QUERY, [&id], |row| {
+            row.get::<_, String>(0)
+        }) {
+            Ok(version_id) => version_id,
+            Err(rusqlite::Error::QueryReturnedNoRows) => {
+                return err(StatusCode::NOT_FOUND, "entry not found");
+            }
+            Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        },
+    };
+    let belongs = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM versions WHERE id=?1 AND book_id=?2)",
+        params![version_id, id],
+        |row| row.get::<_, bool>(0),
+    );
+    if !matches!(belongs, Ok(true)) {
+        return err(StatusCode::NOT_FOUND, "version not found for this entry");
     }
     let inserted = match tx.execute(
-        "INSERT OR IGNORE INTO open_events(id,book_id,version_id,opened_at) SELECT ?1,?2,id,?3 FROM versions WHERE book_id=?2",
-        params![input.event_id, id, input.opened_at],
+        "INSERT OR IGNORE INTO open_events(id,book_id,version_id,opened_at) VALUES(?1,?2,?3,?4)",
+        params![input.event_id, id, version_id, input.opened_at],
     ) {
         Ok(n) => n,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -933,6 +1183,29 @@ struct EhLookupInput {
     auto_bind: Option<bool>,
 }
 
+fn representative_version_id(state: &AppState, book_id: &str) -> Result<String, Response> {
+    let conn = state
+        .db
+        .lock()
+        .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
+    conn.query_row(REPRESENTATIVE_VERSION_QUERY, [book_id], |row| row.get(0))
+        .optional()
+        .map_err(|error| err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "entry not found"))
+}
+
+async fn eh_lookup_book(
+    State(s): State<Arc<AppState>>,
+    Path(book_id): Path<String>,
+    Json(input): Json<EhLookupInput>,
+) -> Response {
+    let version_id = match representative_version_id(&s, &book_id) {
+        Ok(version_id) => version_id,
+        Err(response) => return response,
+    };
+    eh_lookup(State(s), Path(version_id), Json(input)).await
+}
+
 async fn eh_lookup(
     State(s): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -980,12 +1253,12 @@ async fn eh_lookup(
             Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
         };
         match conn.query_row(
-            "SELECT e.title,e.cover_sha1,e.cover_hash_version,e.file_size,e.file_mtime,e.root_id,e.relative_path,e.eh_gid,e.eh_token,e.eh_domain FROM entries e WHERE e.id=?1",
+            "SELECT e.title,e.cover_sha1,e.cover_hash_version,e.file_size,e.file_mtime,e.root_id,e.relative_path,e.eh_gid,e.eh_token,e.eh_domain FROM versions e WHERE e.id=?1",
             [&id],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?, r.get::<_, Option<u64>>(3)?, r.get::<_, Option<i64>>(4)?, r.get::<_, String>(5)?, r.get::<_, String>(6)?, r.get::<_, Option<String>>(7)?, r.get::<_, Option<String>>(8)?, r.get::<_, Option<String>>(9)?)),
         ) {
             Ok((title, hash, hash_version, cached_size, cached_mtime, root_id, relative, gid, token, domain)) => {
-                let artist = conn.query_row("SELECT tag FROM entry_tags WHERE entry_id=?1 AND origin IN ('eh','local') AND lower(tag) LIKE 'artist:%' ORDER BY origin='eh' DESC LIMIT 1", [&id], |r| r.get::<_,String>(0)).optional().ok().flatten();
+                let artist = conn.query_row("SELECT tag FROM version_tags WHERE version_id=?1 AND lower(tag) LIKE 'artist:%' UNION ALL SELECT tag FROM book_tags WHERE book_id=(SELECT book_id FROM versions WHERE id=?1) AND origin='local' AND lower(tag) LIKE 'artist:%' LIMIT 1", [&id], |r| r.get::<_,String>(0)).optional().ok().flatten();
                 let root_path = match conn.query_row("SELECT server_path FROM roots WHERE id=?1",[&root_id],|r|r.get::<_,String>(0)) { Ok(path) => path, Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR,error.to_string()) };
                 let mut roots_statement = match conn.prepare("SELECT server_path FROM roots WHERE id<>?1") { Ok(statement) => statement, Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR,error.to_string()) };
                 let other_roots = match roots_statement.query_map([&root_id],|r|r.get::<_,String>(0)).and_then(|rows|rows.collect::<rusqlite::Result<Vec<_>>>()) { Ok(paths) => paths.into_iter().map(std::path::PathBuf::from).collect::<Vec<_>>(), Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR,error.to_string()) };
@@ -1114,12 +1387,11 @@ async fn eh_lookup(
                                 return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
                             }
                         };
-                        let changed = match tx.execute("UPDATE versions SET eh_gid=?2,eh_token=?3,eh_domain=?4,eh_bind_source='auto',eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,updated_at=?5 WHERE book_id=?1 AND eh_gid IS NULL AND eh_bind_source IS NULL",params![id,gallery.gid,gallery.token,gallery.domain,now()]) { Ok(changed) => changed, Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR,error.to_string()) };
+                        let changed = match tx.execute("UPDATE versions SET eh_gid=?2,eh_token=?3,eh_domain=?4,eh_bind_source='auto',eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,updated_at=?5 WHERE id=?1 AND eh_gid IS NULL AND eh_bind_source IS NULL",params![id,gallery.gid,gallery.token,gallery.domain,now()]) { Ok(changed) => changed, Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR,error.to_string()) };
                         if changed > 0 {
-                            if let Err(error) = tx.execute(
-                                "DELETE FROM version_tags WHERE version_id=(SELECT id FROM versions WHERE book_id=?1)",
-                                [&id],
-                            ) {
+                            if let Err(error) =
+                                tx.execute("DELETE FROM version_tags WHERE version_id=?1", [&id])
+                            {
                                 return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
                             }
                         }
@@ -1213,6 +1485,18 @@ struct EhBindInput {
     domain: Option<String>,
 }
 
+async fn eh_bind_book(
+    State(s): State<Arc<AppState>>,
+    Path(book_id): Path<String>,
+    Json(input): Json<EhBindInput>,
+) -> Response {
+    let version_id = match representative_version_id(&s, &book_id) {
+        Ok(version_id) => version_id,
+        Err(response) => return response,
+    };
+    eh_bind(State(s), Path(version_id), Json(input)).await
+}
+
 async fn eh_bind(
     State(s): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -1258,7 +1542,7 @@ async fn eh_bind(
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         };
         let current = tx.query_row(
-            "SELECT eh_gid,eh_token,eh_domain FROM entries WHERE id=?1",
+            "SELECT eh_gid,eh_token,eh_domain FROM versions WHERE id=?1",
             [&id],
             |r| {
                 Ok((
@@ -1282,16 +1566,13 @@ async fn eh_bind(
                 Some(&gallery.domain),
             )
         {
-            if let Err(e) = tx.execute("UPDATE versions SET eh_gid=?2,eh_token=?3,eh_domain=?4,eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,eh_bind_source='manual',updated_at=?5 WHERE book_id=?1", params![id,gallery.gid,gallery.token,gallery.domain,now()]) { return err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()); }
-            if let Err(e) = tx.execute(
-                "DELETE FROM version_tags WHERE version_id=(SELECT id FROM versions WHERE book_id=?1)",
-                [&id],
-            ) {
+            if let Err(e) = tx.execute("UPDATE versions SET eh_gid=?2,eh_token=?3,eh_domain=?4,eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,eh_bind_source='manual',updated_at=?5 WHERE id=?1", params![id,gallery.gid,gallery.token,gallery.domain,now()]) { return err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()); }
+            if let Err(e) = tx.execute("DELETE FROM version_tags WHERE version_id=?1", [&id]) {
                 return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             }
         }
         if let Err(e) = tx.execute(
-            "UPDATE versions SET eh_bind_source='manual',updated_at=?2 WHERE book_id=?1",
+            "UPDATE versions SET eh_bind_source='manual',updated_at=?2 WHERE id=?1",
             params![id, now()],
         ) {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
@@ -1312,6 +1593,14 @@ async fn eh_bind(
             .next()
             .unwrap_or_else(|| Err("No metadata returned".into()));
     save_eh_result(&s, &id, &gallery, result, false)
+}
+
+async fn eh_refresh_book(State(s): State<Arc<AppState>>, Path(book_id): Path<String>) -> Response {
+    let version_id = match representative_version_id(&s, &book_id) {
+        Ok(version_id) => version_id,
+        Err(response) => return response,
+    };
+    eh_refresh(State(s), Path(version_id)).await
 }
 
 async fn eh_refresh(State(s): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
@@ -1342,7 +1631,7 @@ async fn eh_refresh_batch(
             Ok(c) => c,
             Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
         };
-        let mut stmt = match conn.prepare("SELECT id,eh_gid,eh_token,eh_domain FROM entries WHERE eh_gid IS NOT NULL AND status='active' ORDER BY id") { Ok(s)=>s,Err(e)=>return err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()) };
+        let mut stmt = match conn.prepare("SELECT v.id,v.book_id,v.eh_gid,v.eh_token,v.eh_domain FROM versions v WHERE v.eh_gid IS NOT NULL AND v.status='active' ORDER BY v.id") { Ok(s)=>s,Err(e)=>return err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()) };
         match stmt
             .query_map([], |r| {
                 Ok((
@@ -1350,14 +1639,22 @@ async fn eh_refresh_batch(
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
                 ))
             })
             .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
         {
             Ok(rows) => rows
                 .into_iter()
-                .filter(|(id, _, _, _)| input.entry_ids.as_ref().is_none_or(|ids| ids.contains(id)))
-                .map(|(id, gid, token, domain)| (id, GalleryRef { gid, token, domain }))
+                .filter(|(version_id, book_id, _, _, _)| {
+                    input
+                        .entry_ids
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(version_id) || ids.contains(book_id))
+                })
+                .map(|(version_id, book_id, gid, token, domain)| {
+                    (version_id, book_id, GalleryRef { gid, token, domain })
+                })
                 .collect::<Vec<_>>(),
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
         }
@@ -1371,22 +1668,22 @@ async fn eh_refresh_batch(
     let mut refreshed = 0;
     let mut failed = 0;
     let mut errors = Vec::new();
-    for (index, (id, gallery)) in galleries.iter().enumerate() {
+    for (index, (version_id, book_id, gallery)) in galleries.iter().enumerate() {
         let result =
             s.eh.gdata_with_options(std::slice::from_ref(gallery), eh_options.additional_tags)
                 .await
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| Err("No metadata returned".into()));
-        match save_eh_result_data(&s, id, gallery, result, true) {
+        match save_eh_result_data(&s, version_id, gallery, result, true) {
             Ok(Some(message)) => {
                 failed += 1;
-                errors.push(json!({"entryId":id,"error":message}));
+                errors.push(json!({"entryId":book_id,"versionId":version_id,"error":message}));
             }
             Ok(None) => refreshed += 1,
             Err(message) => {
                 failed += 1;
-                errors.push(json!({"entryId":id,"error":message}));
+                errors.push(json!({"entryId":book_id,"versionId":version_id,"error":message}));
             }
         }
         wait_after_batch_book(
@@ -1482,7 +1779,7 @@ fn bound_gallery(s: &AppState, id: &str) -> Result<GalleryRef, Response> {
             .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
     let binding = conn
         .query_row(
-            "SELECT eh_gid,eh_token,eh_domain FROM entries WHERE id=?1",
+            "SELECT eh_gid,eh_token,eh_domain FROM versions WHERE id=?1",
             [id],
             |r| {
                 Ok((
@@ -1530,16 +1827,13 @@ fn save_eh_result_data(
     let tx = conn.transaction().map_err(|e| e.to_string())?;
     match result {
         Ok(metadata) => {
-            let changed=tx.execute("UPDATE versions SET eh_title=?5,eh_title_jpn=?6,eh_refreshed_at=?7,eh_error=NULL,updated_at=?7 WHERE book_id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,metadata.title,metadata.title_jpn,now()]).map_err(|e|e.to_string())?;
+            let changed=tx.execute("UPDATE versions SET eh_title=?5,eh_title_jpn=?6,eh_refreshed_at=?7,eh_error=NULL,updated_at=?7 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,metadata.title,metadata.title_jpn,now()]).map_err(|e|e.to_string())?;
             if changed > 0 {
-                tx.execute(
-                    "DELETE FROM version_tags WHERE version_id=(SELECT id FROM versions WHERE book_id=?1)",
-                    [id],
-                )
-                .map_err(|e| e.to_string())?;
+                tx.execute("DELETE FROM version_tags WHERE version_id=?1", [id])
+                    .map_err(|e| e.to_string())?;
                 for tag in metadata.tags {
                     tx.execute(
-                        "INSERT OR IGNORE INTO version_tags(version_id,tag) SELECT id,?2 FROM versions WHERE book_id=?1",
+                        "INSERT OR IGNORE INTO version_tags(version_id,tag) VALUES(?1,?2)",
                         params![id, tag],
                     )
                     .map_err(|e| e.to_string())?;
@@ -1550,9 +1844,9 @@ fn save_eh_result_data(
         }
         Err(message) => {
             if preserve_on_error {
-                tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE book_id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
+                tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
             } else {
-                tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE book_id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
+                tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
             }
             tx.commit().map_err(|e| e.to_string())?;
             Ok(Some(message))
@@ -1571,16 +1865,18 @@ fn entry_value(s: &AppState, id: &str) -> Result<Value, EntryValueError> {
         Err(_) => return Err(EntryValueError::Internal("database unavailable".into())),
     };
     match conn.query_row(
-        &format!("SELECT {ENTRY_COLUMNS} FROM entries WHERE id=?1"),
+        "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
         [id],
-        entry_from_row,
+        entry_from_version_row,
     ) {
-        Ok(mut entry) => {
-            attach_tags(&conn, &mut entry)
+        Ok((version_id, mut entry)) => {
+            attach_version_tags(&conn, &mut entry, &version_id)
                 .map_err(|error| EntryValueError::Internal(error.to_string()))?;
             apply_eh_title_preference(s, &mut entry);
-            serde_json::to_value(entry)
-                .map_err(|error| EntryValueError::Internal(error.to_string()))
+            let mut value = serde_json::to_value(entry)
+                .map_err(|error| EntryValueError::Internal(error.to_string()))?;
+            value["versionId"] = json!(version_id);
+            Ok(value)
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => Err(EntryValueError::NotFound),
         Err(error) => Err(EntryValueError::Internal(error.to_string())),
@@ -1628,7 +1924,7 @@ async fn get_cover(State(s): State<Arc<AppState>>, Path(key): Path<String>) -> R
                     }
                 };
                 conn.query_row(
-                    "SELECT e.id,e.relative_path,e.file_mtime,e.file_size,r.server_path FROM entries e JOIN roots r ON r.id=e.root_id WHERE e.cover_key=?1 AND e.status='active'",
+                    "SELECT e.id,e.relative_path,e.file_mtime,e.file_size,r.server_path FROM versions e JOIN roots r ON r.id=e.root_id WHERE e.cover_key=?1 AND e.status='active'",
                     [&key],
                     |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, Option<i64>>(2)?, row.get::<_, Option<u64>>(3)?, row.get::<_, String>(4)?)),
                 ).ok()
@@ -2026,7 +2322,8 @@ mod tests {
             conn.execute("UPDATE books SET custom_title='Personal title',note='Personal note' WHERE id='entry'", []).unwrap();
             conn.execute("INSERT INTO book_tags VALUES('entry','local:keep','local'),('entry','artist:one','hidden')", []).unwrap();
         }
-        let app = router(Arc::new(state));
+        let state = Arc::new(state);
+        let app = router(state.clone());
         let (status, bound) = api(
             app.clone(),
             "POST",
@@ -2038,6 +2335,7 @@ mod tests {
         assert_eq!(bound["ehTitle"], "First");
         assert_eq!(bound["ehTags"], json!(["artist:one", "category:non-h"]));
         assert_eq!(bound["customTitle"], "Personal title");
+        assert_eq!(bound["effectiveTitle"], "Personal title");
         assert_eq!(bound["note"], "Personal note");
         assert_eq!(bound["localTags"], json!(["local:keep"]));
         assert_eq!(bound["hiddenTags"], json!(["artist:one"]));
@@ -2051,6 +2349,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(refreshed["ehTitleJpn"], "猫の本");
+        assert_eq!(refreshed["effectiveTitle"], "Personal title");
         assert_eq!(refreshed["ehTags"], json!(["artist:two", "category:non-h"]));
         assert_eq!(refreshed["hiddenTags"], json!(["artist:one"]));
         assert_eq!(refreshed["localTags"], json!(["local:keep"]));
@@ -2070,7 +2369,7 @@ mod tests {
         assert_eq!(failed_refresh["ehError"], "temporarily unavailable");
 
         let (status, rebound) = api(
-            app,
+            app.clone(),
             "POST",
             "/api/entries/entry/eh-bind",
             Some(r#"{"url":"https://e-hentai.org/g/2/bb/"}"#),
@@ -2078,6 +2377,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{rebound:?}");
         assert_eq!(rebound["ehGid"], "2");
+        assert_eq!(rebound["effectiveTitle"], "Personal title");
         assert_eq!(rebound["ehTitle"], Value::Null);
         assert_eq!(rebound["ehTitleJpn"], Value::Null);
         assert_eq!(rebound["ehTags"], json!([]));
@@ -2086,6 +2386,14 @@ mod tests {
         assert_eq!(rebound["note"], "Personal note");
         assert_eq!(rebound["localTags"], json!(["local:keep"]));
         assert_eq!(rebound["hiddenTags"], json!(["artist:one"]));
+
+        let (status, entries) = api(app.clone(), "GET", "/api/entries", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(entries["entries"][0]["effectiveTitle"], "Personal title");
+        let (status, detail) = api(app, "GET", "/api/entries/entry", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(detail["effectiveTitle"], "Personal title");
+        assert_eq!(detail["versions"][0]["effectiveTitle"], "Personal title");
     }
 
     #[tokio::test]
@@ -2439,10 +2747,10 @@ mod tests {
             .db
             .lock()
             .unwrap()
-            .execute_batch("DROP VIEW entry_tags")
+            .execute_batch("DROP TABLE version_tags")
             .unwrap();
 
-        let tag_error = get_entry_response(&state, "entry");
+        let tag_error = get_entry_detail_response(&state, "entry");
         assert_eq!(tag_error.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 
@@ -3012,7 +3320,9 @@ mod tests {
     async fn deleting_a_root_with_entries_conflicts_and_preserves_history() {
         let temp = tempfile::tempdir().unwrap();
         let collection = temp.path().join("collection");
+        let second_collection = temp.path().join("second-collection");
         std::fs::create_dir(&collection).unwrap();
+        std::fs::create_dir(&second_collection).unwrap();
         let state =
             Arc::new(AppState::open(temp.path().join("data"), Some("secret".into())).unwrap());
         {
@@ -3022,9 +3332,19 @@ mod tests {
                 [collection.to_string_lossy().as_ref()],
             )
             .unwrap();
+            conn.execute(
+                "INSERT INTO roots VALUES('second','Second',?1,'[]',0)",
+                [second_collection.to_string_lossy().as_ref()],
+            )
+            .unwrap();
             seed_entry(&conn, "entry", "root", "book.zip", "book");
             conn.execute(
                 "UPDATE versions SET status='missing' WHERE book_id='entry'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at) VALUES('other-version','entry','second','other.zip','missing','other',1,1)",
                 [],
             )
             .unwrap();
@@ -3043,12 +3363,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::CONFLICT);
+        let (status, _) = api(app.clone(), "DELETE", "/api/roots/second", None).await;
+        assert_eq!(status, StatusCode::CONFLICT);
         {
             let conn = state.db.lock().unwrap();
             assert_eq!(
                 conn.query_row("SELECT count(*) FROM roots", [], |r| r.get::<_, i64>(0))
                     .unwrap(),
-                1
+                2
             );
             assert_eq!(
                 conn.query_row("SELECT status FROM entries WHERE id='entry'", [], |r| {
@@ -3077,7 +3399,503 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        let (status, _) = api(router(state), "DELETE", "/api/roots/second", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
         assert!(collection.is_dir());
+        assert!(second_collection.is_dir());
+    }
+
+    #[tokio::test]
+    async fn versions_attach_keep_file_state_personal_edits_and_version_open_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let old_root = temp.path().join("old");
+        let new_root = temp.path().join("new");
+        fs::create_dir(&old_root).unwrap();
+        fs::create_dir(&new_root).unwrap();
+        let archive = new_root.join("replacement-edition.zip");
+        make_archive_with_pages(&archive, 3, 3);
+        let api_base = mock_eh(vec![
+            r#"{"gmetadata":[{"gid":22,"token":"bb","title":"Edition EH","title_jpn":"版","category":"Manga","tags":["artist:edition"]}]}"#.into(),
+            r#"{"gmetadata":[{"gid":23,"token":"cc","title":"Legacy bound","tags":["artist:legacy"]}]}"#.into(),
+            r#"{"gmetadata":[{"gid":23,"token":"cc","title":"Legacy refreshed","tags":["artist:updated"]}]}"#.into(),
+            r#"{"gmetadata":[{"gid":11,"token":"aa","title":"Original refreshed","tags":["artist:original-updated"]}]}"#.into(),
+        ])
+        .await;
+        let mut state = AppState::open(data, Some("secret".into())).unwrap();
+        state.eh = EhClient::new("https://e-hentai.org", &api_base).unwrap();
+        let state = Arc::new(state);
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO roots VALUES('old','Old',?1,'[]',0)",
+                [old_root.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO roots VALUES('new','New',?1,'[]',0)",
+                [new_root.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+            seed_entry(&conn, "book", "old", "original-name.zip", "Original name");
+            conn.execute("UPDATE versions SET status='missing',page_count=5,file_size=100,eh_gid='11',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='manual',eh_title='Original EH' WHERE id='book'", []).unwrap();
+            conn.execute(
+                "INSERT INTO version_tags VALUES('book','artist:original')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE books SET custom_title='Personal',note='Kept note' WHERE id='book'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_tags VALUES('book','series:kept','local')",
+                [],
+            )
+            .unwrap();
+        }
+        let scan = crate::scanner::start(state.clone(), "new".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let version_id: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM versions WHERE root_id='new' AND relative_path='replacement-edition.zip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let app = router(state.clone());
+        let (status, missing_search) = api(
+            app.clone(),
+            "GET",
+            "/api/entries?status=missing&q=original%20name&includeTags=series%3Akept",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(missing_search["total"], 1);
+
+        let (status, checked_open) = api(
+            app.clone(),
+            "POST",
+            &format!("/api/entries/{version_id}/open"),
+            Some(r#"{"eventId":"checked","openedAt":10}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(checked_open["open_count"], 1);
+        let (status, bound) = api(
+            app.clone(),
+            "POST",
+            &format!("/api/versions/{version_id}/eh-bind"),
+            Some(r#"{"url":"https://e-hentai.org/g/22/bb/"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(bound["ehTitle"], "Edition EH");
+
+        let (status, attached) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/versions",
+            Some(&format!(r#"{{"versionId":"{version_id}"}}"#)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(attached["id"], "book");
+        assert_eq!(attached["customTitle"], "Personal");
+        assert_eq!(attached["note"], "Kept note");
+        assert_eq!(attached["localTags"], json!(["series:kept"]));
+        assert_eq!(attached["status"], "active");
+        assert_eq!(attached["versions"].as_array().unwrap().len(), 2);
+        let original = attached["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|version| version["versionId"] == "book")
+            .unwrap();
+        let edition = attached["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|version| version["versionId"] == version_id)
+            .unwrap();
+        assert_eq!(original["status"], "missing");
+        assert_eq!(original["pageCount"], 5);
+        assert_eq!(original["ehTitle"], "Original EH");
+        assert_eq!(original["ehTags"], json!(["artist:original"]));
+        assert_eq!(edition["status"], "active");
+        assert_eq!(edition["pageCount"], 3);
+        assert_eq!(edition["ehTitle"], "Edition EH");
+        assert_eq!(
+            edition["ehTags"],
+            json!(["artist:edition", "category:manga"])
+        );
+        assert_eq!(attached["rootId"], "new");
+        assert_eq!(attached["relativePath"], "replacement-edition.zip");
+        assert_eq!(attached["pageCount"], 3);
+        assert_eq!(attached["ehGid"], "22");
+        assert_eq!(attached["ehTitle"], "Edition EH");
+        assert_eq!(
+            attached["ehTags"],
+            json!(["artist:edition", "category:manga"])
+        );
+
+        let (status, found_by_root) =
+            api(app.clone(), "GET", "/api/entries?rootId=new", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(found_by_root["total"], 1);
+        assert_eq!(found_by_root["entries"][0]["id"], "book");
+        assert_eq!(found_by_root["entries"][0]["rootId"], "new");
+        assert_eq!(
+            found_by_root["entries"][0]["relativePath"],
+            "replacement-edition.zip"
+        );
+        assert_eq!(found_by_root["entries"][0]["coverKey"], edition["coverKey"]);
+        assert_eq!(found_by_root["entries"][0]["ehGid"], "22");
+        assert_eq!(
+            found_by_root["entries"][0]["ehTags"],
+            json!(["artist:edition", "category:manga"])
+        );
+
+        let (status, default_open) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/open",
+            Some(r#"{"eventId":"default-open","openedAt":20}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(default_open["open_count"], 2);
+        let (status, duplicate_open) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/open",
+            Some(&format!(
+                r#"{{"eventId":"default-open","openedAt":30,"versionId":"book"}}"#
+            )),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(duplicate_open["open_count"], 2);
+        let opened_version: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT version_id FROM open_events WHERE id='default-open'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(opened_version, version_id);
+
+        let (status, legacy_bound) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/eh-bind",
+            Some(r#"{"url":"https://e-hentai.org/g/23/cc/"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(legacy_bound["versionId"], version_id);
+        assert_eq!(legacy_bound["ehTitle"], "Legacy bound");
+
+        let (status, refreshed) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/eh-refresh",
+            Some("{}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(refreshed["versionId"], version_id);
+        assert_eq!(refreshed["status"], "active");
+        assert_eq!(refreshed["ehTitle"], "Legacy refreshed");
+
+        let (status, original_refreshed) = api(
+            app.clone(),
+            "POST",
+            "/api/versions/book/eh-refresh",
+            Some("{}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(original_refreshed["versionId"], "book");
+        assert_eq!(original_refreshed["status"], "missing");
+        assert_eq!(original_refreshed["ehTitle"], "Original refreshed");
+        let (status, detail) = api(app.clone(), "GET", "/api/entries/book", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let original_after = detail["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|version| version["versionId"] == "book")
+            .unwrap();
+        let edition_after = detail["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|version| version["versionId"] == version_id)
+            .unwrap();
+        assert_eq!(original_after["ehTitle"], "Original refreshed");
+        assert_eq!(original_after["ehTags"], json!(["artist:original-updated"]));
+        assert_eq!(edition_after["ehTitle"], "Legacy refreshed");
+        assert_eq!(edition_after["ehTags"], json!(["artist:updated"]));
+
+        let cover_key = edition_after["coverKey"].as_str().unwrap();
+        fs::remove_file(state.covers_dir.join(cover_key)).unwrap();
+        let (status, _) = api(
+            app.clone(),
+            "GET",
+            &format!("/api/covers/{cover_key}"),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(state.covers_dir.join(cover_key).is_file());
+
+        let (status, _) = api(app.clone(), "DELETE", "/api/roots/new", None).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let old_size = fs::metadata(&archive).unwrap().len();
+        make_archive_with_pages(&archive, 8, 4);
+        let scan = crate::scanner::start(state.clone(), "new".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let (parent_book, pages, size, eh_title): (String, i64, i64, Option<String>) = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT book_id,page_count,file_size,eh_title FROM versions WHERE id=?1",
+                [&version_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(parent_book, "book");
+        assert_eq!(pages, 4);
+        assert_ne!(size as u64, old_size);
+        assert_eq!(eh_title.as_deref(), Some("Legacy refreshed"));
+        let conn = state.db.lock().unwrap();
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM books WHERE id=?1",
+                [&version_id],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            0
+        );
+        assert_eq!(
+            conn.query_row("SELECT updated_at FROM books WHERE id='book'", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+                > 0,
+            true
+        );
+        drop(conn);
+        make_archive_with_pages(&new_root.join("no-eh-version.zip"), 2, 2);
+        let scan = crate::scanner::start(state.clone(), "new".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let no_eh_version: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT id FROM versions WHERE root_id='new' AND relative_path='no-eh-version.zip'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let (status, no_eh_attach) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/versions",
+            Some(&format!(r#"{{"versionId":"{no_eh_version}"}}"#)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(no_eh_attach["versions"].as_array().unwrap().len(), 3);
+        let no_eh = no_eh_attach["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|version| version["versionId"] == no_eh_version)
+            .unwrap();
+        assert_eq!(no_eh["ehGid"], Value::Null);
+
+        {
+            let conn = state.db.lock().unwrap();
+            seed_entry(
+                &conn,
+                "edited-source",
+                "new",
+                "edited-source.zip",
+                "Edited source",
+            );
+            conn.execute(
+                "UPDATE books SET custom_title='separate personal title' WHERE id='edited-source'",
+                [],
+            )
+            .unwrap();
+        }
+        let (status, _) = api(
+            app,
+            "POST",
+            "/api/entries/book/versions",
+            Some(r#"{"versionId":"edited-source"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            state
+                .db
+                .lock()
+                .unwrap()
+                .query_row(
+                    "SELECT book_id FROM versions WHERE id='edited-source'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+            "edited-source"
+        );
+    }
+
+    #[tokio::test]
+    async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
+        let temp = tempfile::tempdir().unwrap();
+        let api_base = mock_eh(vec![
+            r#"{"gmetadata":[{"gid":1,"token":"aa","title":"First refreshed","tags":[]}]}"#.into(),
+            r#"{"gmetadata":[{"gid":2,"token":"bb","title":"Second refreshed","tags":[]}]}"#.into(),
+        ])
+        .await;
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::new("https://e-hentai.org", &api_base).unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "book", "root", "first.zip", "First");
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,eh_gid,eh_token,eh_domain,eh_bind_source,created_at,updated_at) VALUES('second','book','root','second.zip','active','Second','2','bb','e-hentai.org','manual',1,1)", []).unwrap();
+            conn.execute("UPDATE versions SET eh_gid='1',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='manual' WHERE id='book'", []).unwrap();
+        }
+        let app = router(Arc::new(state));
+        let (status, result) = api(
+            app,
+            "POST",
+            "/api/eh/refresh",
+            Some(r#"{"entryIds":["book"]}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result["total"], 2);
+        assert_eq!(result["refreshed"], 2);
+    }
+
+    #[tokio::test]
+    async fn legacy_lookup_uses_active_book_representative_and_version_lookup_is_scoped() {
+        let temp = tempfile::tempdir().unwrap();
+        let (api_base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 4).await;
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::new(&api_base, &api_base).unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(
+                &conn,
+                "book",
+                "root",
+                "missing-original.zip",
+                "Missing original",
+            );
+            conn.execute(
+                "UPDATE versions SET status='missing',eh_gid='11',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='auto',eh_title='Original EH' WHERE id='book'",
+                [],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,eh_gid,eh_token,eh_domain,eh_bind_source,eh_title,created_at,updated_at) VALUES('active-version','book','root','active-edition.zip','active','Active edition','22','bb','e-hentai.org','manual','Active EH',5,5)", []).unwrap();
+            conn.execute("INSERT INTO version_tags VALUES('book','artist:original'),('active-version','artist:active')", []).unwrap();
+        }
+        let state = Arc::new(state);
+        let app = router(state.clone());
+        let (status, legacy) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/eh-lookup",
+            Some(r#"{"mode":"title"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(legacy["query"], "Active edition");
+
+        let (status, explicit) = api(
+            app.clone(),
+            "POST",
+            "/api/versions/book/eh-lookup",
+            Some(r#"{"mode":"title"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(explicit["query"], "Missing original");
+
+        let (status, explicit_auto) = api(
+            app.clone(),
+            "POST",
+            "/api/versions/book/eh-lookup",
+            Some(r#"{"mode":"auto","autoBind":false}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(explicit_auto["entry"]["versionId"], "book");
+        assert_eq!(explicit_auto["entry"]["status"], "missing");
+
+        let (status, auto_filtered) =
+            api(app.clone(), "GET", "/api/entries?ehBindSource=auto", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(auto_filtered["total"], 0);
+
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute(
+                "UPDATE versions SET eh_bind_source='auto' WHERE id='active-version'",
+                [],
+            )
+            .unwrap();
+        }
+        let (status, auto_filtered) =
+            api(app.clone(), "GET", "/api/entries?ehBindSource=auto", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(auto_filtered["total"], 1);
+        assert_eq!(auto_filtered["entries"][0]["ehBindSource"], "auto");
+
+        let (status, cross_version_tag) = api(
+            app.clone(),
+            "GET",
+            "/api/entries?includeTags=artist%3Aoriginal",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cross_version_tag["total"], 1);
+
+        let (status, confirmed) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/eh-bind",
+            Some(r#"{"url":"https://e-hentai.org/g/22/bb/"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(confirmed["ehBindSource"], "manual");
+        let (status, auto_filtered) = api(app, "GET", "/api/entries?ehBindSource=auto", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(auto_filtered["total"], 0);
+        assert_eq!(mock.await.unwrap().len(), 4);
     }
 
     #[tokio::test]

@@ -249,7 +249,7 @@ fn process_archives(
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         let mut stmt = tx
             .prepare(
-                "SELECT relative_path,cover_key FROM entries \
+                "SELECT relative_path,cover_key FROM versions \
                  WHERE root_id=?1 AND status='active'",
             )
             .map_err(|e| e.to_string())?;
@@ -436,15 +436,16 @@ fn process_one(
         .and_then(|s| s.to_str())
         .ok_or("archive filename is not UTF-8")?
         .to_owned();
-    let (id, old_cover, skip, needs_update) = {
+    let (id, book_id, old_cover, skip, needs_update, is_new) = {
         let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
-        let old=conn.query_row("SELECT id,cover_key,status,file_sha256,file_size,file_mtime,cover_hash_version FROM entries WHERE root_id=?1 AND relative_path=?2",params![root_id,relative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u64>>(4)?,r.get::<_,Option<i64>>(5)?,r.get::<_,i64>(6)?))).optional().map_err(|e|e.to_string())?;
-        if let Some((id, key, status, old_hash, old_size, old_mtime, hash_version)) = old {
+        let old=conn.query_row("SELECT id,cover_key,status,file_sha256,file_size,file_mtime,cover_hash_version,book_id FROM versions WHERE root_id=?1 AND relative_path=?2",params![root_id,relative],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?,r.get::<_,Option<String>>(3)?,r.get::<_,Option<u64>>(4)?,r.get::<_,Option<i64>>(5)?,r.get::<_,i64>(6)?,r.get::<_,String>(7)?))).optional().map_err(|e|e.to_string())?;
+        if let Some((id, key, status, old_hash, old_size, old_mtime, hash_version, book_id)) = old {
             let intact = key
                 .as_ref()
                 .is_some_and(|k| state.covers_dir.join(k).is_file());
             (
                 id,
+                book_id,
                 key,
                 old_hash.as_deref() == Some(file_sha256)
                     && old_size == Some(size)
@@ -452,9 +453,11 @@ fn process_one(
                     && hash_version == 1
                     && intact,
                 status != "active" || old_size != Some(size) || old_mtime != Some(modified),
+                false,
             )
         } else {
-            (uuid::Uuid::new_v4().to_string(), None, false, false)
+            let id = uuid::Uuid::new_v4().to_string();
+            (id.clone(), id, None, false, false, true)
         }
     };
     if skip {
@@ -471,14 +474,16 @@ fn process_one(
     let now = unix_now();
     let mut conn = state.db.lock().map_err(|_| "database lock poisoned")?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
-    tx.execute(
-        "INSERT OR IGNORE INTO books(id,created_at,updated_at) VALUES(?1,?2,?2)",
-        params![id, now],
-    )
-    .map_err(|e| e.to_string())?;
+    if is_new {
+        tx.execute(
+            "INSERT INTO books(id,created_at,updated_at) VALUES(?1,?2,?2)",
+            params![book_id, now],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     tx.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,page_count,file_size,file_mtime,file_sha256,cover_key,cover_sha1,cover_hash_version,created_at,updated_at) VALUES(?1,?1,?2,?3,'active',?4,?5,?6,?7,?8,?9,?10,1,?11,?11) ON CONFLICT(root_id,relative_path) DO UPDATE SET status='active',title=excluded.title,page_count=excluded.page_count,file_size=excluded.file_size,file_mtime=excluded.file_mtime,file_sha256=excluded.file_sha256,cover_key=excluded.cover_key,cover_sha1=excluded.cover_sha1,cover_hash_version=1,updated_at=excluded.updated_at",params![id,root_id,relative,title,cover.pages as i64,size,modified,file_sha256,cover.key,cover.sha1,now]).map_err(|e|e.to_string())?;
     tx.execute(
-        "UPDATE books SET updated_at=?1 WHERE id=?2",
+        "UPDATE books SET updated_at=?1 WHERE id=(SELECT book_id FROM versions WHERE id=?2)",
         params![now, id],
     )
     .map_err(|e| e.to_string())?;
