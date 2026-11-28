@@ -485,7 +485,7 @@ async fn list_entries(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -
     }
     if let Some(source) = bind_source {
         values.push(SqlValue::Text(source));
-        clauses.push(format!("EXISTS(SELECT 1 FROM versions filtered WHERE filtered.book_id=entries.id AND filtered.eh_bind_source=?{})", values.len()));
+        clauses.push(format!("entries.eh_bind_source=?{}", values.len()));
     }
     if !q.is_empty() {
         values.push(SqlValue::Text(q));
@@ -868,13 +868,13 @@ fn apply_eh_title_preference(state: &AppState, entry: &mut Entry) {
                 .filter(|title| !title.is_empty()))
     }
     .cloned();
-    if entry.custom_title.as_deref().is_none_or(str::is_empty) {
-        entry.effective_title = entry
-            .eh_display_title
-            .as_deref()
-            .unwrap_or(&entry.title)
-            .to_owned();
-    }
+    entry.effective_title = entry
+        .custom_title
+        .as_deref()
+        .filter(|title| !title.is_empty())
+        .or(entry.eh_display_title.as_deref())
+        .unwrap_or(&entry.title)
+        .to_owned();
 }
 
 async fn patch_entry(
@@ -2322,7 +2322,8 @@ mod tests {
             conn.execute("UPDATE books SET custom_title='Personal title',note='Personal note' WHERE id='entry'", []).unwrap();
             conn.execute("INSERT INTO book_tags VALUES('entry','local:keep','local'),('entry','artist:one','hidden')", []).unwrap();
         }
-        let app = router(Arc::new(state));
+        let state = Arc::new(state);
+        let app = router(state.clone());
         let (status, bound) = api(
             app.clone(),
             "POST",
@@ -2334,6 +2335,7 @@ mod tests {
         assert_eq!(bound["ehTitle"], "First");
         assert_eq!(bound["ehTags"], json!(["artist:one", "category:non-h"]));
         assert_eq!(bound["customTitle"], "Personal title");
+        assert_eq!(bound["effectiveTitle"], "Personal title");
         assert_eq!(bound["note"], "Personal note");
         assert_eq!(bound["localTags"], json!(["local:keep"]));
         assert_eq!(bound["hiddenTags"], json!(["artist:one"]));
@@ -2347,6 +2349,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(refreshed["ehTitleJpn"], "猫の本");
+        assert_eq!(refreshed["effectiveTitle"], "Personal title");
         assert_eq!(refreshed["ehTags"], json!(["artist:two", "category:non-h"]));
         assert_eq!(refreshed["hiddenTags"], json!(["artist:one"]));
         assert_eq!(refreshed["localTags"], json!(["local:keep"]));
@@ -2366,7 +2369,7 @@ mod tests {
         assert_eq!(failed_refresh["ehError"], "temporarily unavailable");
 
         let (status, rebound) = api(
-            app,
+            app.clone(),
             "POST",
             "/api/entries/entry/eh-bind",
             Some(r#"{"url":"https://e-hentai.org/g/2/bb/"}"#),
@@ -2374,6 +2377,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{rebound:?}");
         assert_eq!(rebound["ehGid"], "2");
+        assert_eq!(rebound["effectiveTitle"], "Personal title");
         assert_eq!(rebound["ehTitle"], Value::Null);
         assert_eq!(rebound["ehTitleJpn"], Value::Null);
         assert_eq!(rebound["ehTags"], json!([]));
@@ -2382,6 +2386,14 @@ mod tests {
         assert_eq!(rebound["note"], "Personal note");
         assert_eq!(rebound["localTags"], json!(["local:keep"]));
         assert_eq!(rebound["hiddenTags"], json!(["artist:one"]));
+
+        let (status, entries) = api(app.clone(), "GET", "/api/entries", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(entries["entries"][0]["effectiveTitle"], "Personal title");
+        let (status, detail) = api(app, "GET", "/api/entries/entry", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(detail["effectiveTitle"], "Personal title");
+        assert_eq!(detail["versions"][0]["effectiveTitle"], "Personal title");
     }
 
     #[tokio::test]
@@ -3787,7 +3799,7 @@ mod tests {
     #[tokio::test]
     async fn legacy_lookup_uses_active_book_representative_and_version_lookup_is_scoped() {
         let temp = tempfile::tempdir().unwrap();
-        let (api_base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 3).await;
+        let (api_base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 4).await;
         let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
         state.eh = EhClient::new(&api_base, &api_base).unwrap();
         {
@@ -3802,14 +3814,15 @@ mod tests {
                 "Missing original",
             );
             conn.execute(
-                "UPDATE versions SET status='missing',eh_gid='11',eh_token='aa',eh_domain='e-hentai.org',eh_title='Original EH' WHERE id='book'",
+                "UPDATE versions SET status='missing',eh_gid='11',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='auto',eh_title='Original EH' WHERE id='book'",
                 [],
             )
             .unwrap();
-            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,eh_gid,eh_token,eh_domain,eh_title,created_at,updated_at) VALUES('active-version','book','root','active-edition.zip','active','Active edition','22','bb','e-hentai.org','Active EH',5,5)", []).unwrap();
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,eh_gid,eh_token,eh_domain,eh_bind_source,eh_title,created_at,updated_at) VALUES('active-version','book','root','active-edition.zip','active','Active edition','22','bb','e-hentai.org','manual','Active EH',5,5)", []).unwrap();
             conn.execute("INSERT INTO version_tags VALUES('book','artist:original'),('active-version','artist:active')", []).unwrap();
         }
-        let app = router(Arc::new(state));
+        let state = Arc::new(state);
+        let app = router(state.clone());
         let (status, legacy) = api(
             app.clone(),
             "POST",
@@ -3831,7 +3844,7 @@ mod tests {
         assert_eq!(explicit["query"], "Missing original");
 
         let (status, explicit_auto) = api(
-            app,
+            app.clone(),
             "POST",
             "/api/versions/book/eh-lookup",
             Some(r#"{"mode":"auto","autoBind":false}"#),
@@ -3840,7 +3853,49 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(explicit_auto["entry"]["versionId"], "book");
         assert_eq!(explicit_auto["entry"]["status"], "missing");
-        assert_eq!(mock.await.unwrap().len(), 3);
+
+        let (status, auto_filtered) =
+            api(app.clone(), "GET", "/api/entries?ehBindSource=auto", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(auto_filtered["total"], 0);
+
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute(
+                "UPDATE versions SET eh_bind_source='auto' WHERE id='active-version'",
+                [],
+            )
+            .unwrap();
+        }
+        let (status, auto_filtered) =
+            api(app.clone(), "GET", "/api/entries?ehBindSource=auto", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(auto_filtered["total"], 1);
+        assert_eq!(auto_filtered["entries"][0]["ehBindSource"], "auto");
+
+        let (status, cross_version_tag) = api(
+            app.clone(),
+            "GET",
+            "/api/entries?includeTags=artist%3Aoriginal",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cross_version_tag["total"], 1);
+
+        let (status, confirmed) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/book/eh-bind",
+            Some(r#"{"url":"https://e-hentai.org/g/22/bb/"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(confirmed["ehBindSource"], "manual");
+        let (status, auto_filtered) = api(app, "GET", "/api/entries?ehBindSource=auto", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(auto_filtered["total"], 0);
+        assert_eq!(mock.await.unwrap().len(), 4);
     }
 
     #[tokio::test]
