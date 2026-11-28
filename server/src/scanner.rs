@@ -192,13 +192,11 @@ fn process_archives(
     let mut files = Vec::new();
     let mut hashes = HashMap::new();
     let mut errors = errors;
-    let mut fingerprint_comparison_complete = blocked_paths.is_empty();
     for path in &archives {
         let relative = match relative_path(root, path) {
             Ok(relative) => relative,
             Err(error) => {
                 errors.push(format!("archive skipped: {error}"));
-                fingerprint_comparison_complete = false;
                 continue;
             }
         };
@@ -207,7 +205,6 @@ fn process_archives(
             Ok(metadata) => metadata,
             Err(error) => {
                 errors.push(format!("archive skipped: {error}"));
-                fingerprint_comparison_complete = false;
                 continue;
             }
         };
@@ -225,7 +222,6 @@ fn process_archives(
                 Ok(hash) => hash,
                 Err(error) => {
                     errors.push(format!("archive skipped: {error}"));
-                    fingerprint_comparison_complete = false;
                     continue;
                 }
             },
@@ -234,16 +230,9 @@ fn process_archives(
         files.push((path.clone(), relative, size, modified, digest));
     }
     backfill_hashes(state, root_id, &hashes, &facts)?;
-    recognize_renames(
-        state,
-        root_id,
-        &seen,
-        &blocked_paths,
-        excluded_dirs,
-        fingerprint_comparison_complete,
-        &files,
-        &facts,
-    )?;
+    if errors.is_empty() && blocked_paths.is_empty() {
+        recognize_renames(state, root_id, &seen, excluded_dirs, &files, &facts)?;
+    }
     let mut indexed = 0;
     for (path, relative, size, modified, digest) in &files {
         match process_one(state, root_id, path, relative, *size, *modified, digest) {
@@ -352,28 +341,16 @@ fn recognize_renames(
     state: &AppState,
     root_id: &str,
     seen: &HashSet<String>,
-    blocked_paths: &[String],
     excluded_dirs: &HashSet<String>,
-    fingerprint_comparison_complete: bool,
     files: &[(PathBuf, String, u64, i64, String)],
     facts: &HashMap<String, VersionFact>,
 ) -> Result<(), String> {
-    if !fingerprint_comparison_complete {
-        return Ok(());
-    }
     let mut old_counts: HashMap<(String, u64), Vec<Option<String>>> = HashMap::new();
     let mut candidates: HashMap<(String, u64), Vec<String>> = HashMap::new();
     for (path, fact) in facts {
-        let path_is_blocked = blocked_paths.iter().any(|prefix| {
-            path == prefix
-                || path
-                    .strip_prefix(prefix)
-                    .is_some_and(|rest| rest.starts_with('/'))
-        });
         if !seen.contains(path) {
             if let (Some(hash), Some(size)) = (&fact.sha256, fact.size) {
-                let source = (!path_is_blocked && !under_excluded_directory(path, excluded_dirs))
-                    .then(|| path.clone());
+                let source = (!under_excluded_directory(path, excluded_dirs)).then(|| path.clone());
                 old_counts
                     .entry((hash.clone(), size))
                     .or_default()
