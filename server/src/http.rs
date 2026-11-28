@@ -2641,7 +2641,9 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        fs::File::open(&source)
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
             .unwrap()
             .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(original_stamp + 120))
             .unwrap();
