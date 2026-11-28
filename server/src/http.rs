@@ -1865,7 +1865,7 @@ fn entry_value(s: &AppState, id: &str) -> Result<Value, EntryValueError> {
         Err(_) => return Err(EntryValueError::Internal("database unavailable".into())),
     };
     match conn.query_row(
-        "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
+        "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source,v.index_error FROM versions v JOIN books b ON b.id=v.book_id WHERE v.id=?1",
         [id],
         entry_from_version_row,
     ) {
