@@ -37,15 +37,16 @@ export function LibraryEmptyState({ connected, offset }: { connected: boolean; o
   </div>;
 }
 
-export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect }: {
+export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect, coverSrc }: {
   entry: LibraryListEntry; selected: boolean; disabled: boolean;
   onToggle: () => void; onSelect: () => void;
+  coverSrc?: string;
 }) {
   return <article className="card" onClick={onSelect}>
     <label className="card-selection" onClick={(event) => event.stopPropagation()}>
       <input type="checkbox" aria-label={`Select ${entry.effectiveTitle || effectiveTitle(entry)}`} checked={selected} disabled={disabled} onChange={onToggle} /> Select
     </label>
-    {entry.coverKey ? <img src={`henshin-cover://${encodeURIComponent(entry.coverKey)}`} alt="" /> : <div className="cover-placeholder" aria-hidden="true">No cover</div>}
+    {entry.coverKey ? <img src={coverSrc ?? `henshin-cover://${encodeURIComponent(entry.coverKey)}`} alt="" /> : <div className="cover-placeholder" aria-hidden="true">No cover</div>}
     <div className="meta">
       <h3>{entry.effectiveTitle || effectiveTitle(entry)}</h3>
       {entry.ehBindSource === 'auto' && <span className="status">Auto-matched</span>}
