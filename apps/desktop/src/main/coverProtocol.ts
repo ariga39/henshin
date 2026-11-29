@@ -27,8 +27,17 @@ export function createCoverRequestHandler(
     if (!connection.url || !connection.token) { return new Response('Not configured', { status: 401 }); }
     try {
       const coverUrl = serverApiUrl(connection.url, `/api/covers/${encodeURIComponent(key)}`);
-      const response = await fetchCover(coverUrl, { headers: { Authorization: `Bearer ${connection.token}` } });
-      return new Response(response.body, { status: response.status, headers: { 'Content-Type': response.headers.get('content-type') ?? 'image/jpeg' } });
-    } catch { return new Response('Could not reach the Henshin server', { status: 503 }); }
+      const response = await fetchCover(coverUrl, {
+        headers: { Authorization: `Bearer ${connection.token}` },
+        signal: AbortSignal.timeout(15_000),
+      });
+      const body = await response.arrayBuffer();
+      return new Response(body, { status: response.status, headers: { 'Content-Type': response.headers.get('content-type') ?? 'image/jpeg' } });
+    } catch (error) {
+      const message = error instanceof DOMException && error.name === 'TimeoutError'
+        ? 'The cover request timed out. Check the Henshin server and try again.'
+        : 'Could not reach the Henshin server.';
+      return new Response(message, { status: 503 });
+    }
   };
 }

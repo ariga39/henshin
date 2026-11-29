@@ -26,11 +26,16 @@ export function ScanProgressFeature({ serverOrigin }: { serverOrigin: string }) 
   return <Card className="mb-[18px]">
     <CardHeader><CardTitle>Recent scans</CardTitle></CardHeader>
     <CardContent>
+      {!serverOrigin && <p className="text-xs leading-[normal] text-muted-foreground">Connect to the server to load scan status.</p>}
+      {Boolean(serverOrigin) && rootsQuery.isPending && <p role="status" className="text-xs leading-[normal] text-muted-foreground">Loading roots…</p>}
+      {rootsQuery.isError && <p role="alert" className="text-xs leading-[normal] text-destructive">Could not load roots: {errorMessage(rootsQuery.error)}</p>}
+      {Boolean(serverOrigin) && scansQuery.isPending && <p role="status" className="text-xs leading-[normal] text-muted-foreground">Loading scans…</p>}
+      {scansQuery.isError && <p role="alert" className="text-xs leading-[normal] text-destructive">Could not load scans: {errorMessage(scansQuery.error)}</p>}
       {roots.map((root) => <div className="flex flex-wrap items-center gap-[10px]" key={root.id}>
         <strong>{root.label}</strong>
         <Button type="button" variant="outline" onClick={() => { setError(''); startMutation.mutate(root); }}>Scan now</Button>
       </div>)}
-      {scans.length === 0 ? <p className="text-xs leading-[normal] text-muted-foreground">No scans yet.</p> : scans.map((scan) => <div className="border-t border-[#eee] py-3" key={scan.id}>
+      {Boolean(serverOrigin) && !scansQuery.isPending && !scansQuery.isError && scans.length === 0 ? <p className="text-xs leading-[normal] text-muted-foreground">No scans yet.</p> : scans.map((scan) => <div className="border-t border-[#eee] py-3" key={scan.id}>
         <strong>{roots.find((root) => root.id === scan.rootId)?.label ?? scan.rootId}</strong>{' '}
         <Badge>{scan.status}</Badge>
         <div className="text-xs leading-[normal] text-muted-foreground">Found {scan.found} · Indexed {scan.indexed} · Errors {errorsCount(scan.errors)}</div>

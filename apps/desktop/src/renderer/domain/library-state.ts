@@ -60,9 +60,13 @@ export function clampLibraryOffset(offset: number, total: number, pageSize: numb
   return Math.min(offset, lastPageOffset);
 }
 
-export function scanObservation(previouslyRunning: boolean, scans: Array<{ status: string }>) {
+export function scanObservation(previouslyRunning: boolean, previousProgress: string, scans: Array<{ id: string; status: string; indexed: number }>) {
   const running = scans.some((scan) => scan.status === 'running');
-  return { running, tick: running, settled: previouslyRunning && !running };
+  const progress = scans.reduce<Array<string>>((items, scan) => {
+    if (scan.status === 'running') { items.push(`${scan.id}:${scan.indexed}`); }
+    return items;
+  }, []).join(',');
+  return { running, progress, tick: running && progress !== previousProgress, settled: previouslyRunning && !running };
 }
 
 export type EntryPersonalFields = {

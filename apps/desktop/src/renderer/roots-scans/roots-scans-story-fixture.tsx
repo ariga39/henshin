@@ -42,10 +42,28 @@ function QueryFixture({ children, scenario }: PropsWithChildren<{ scenario: stri
     store.set(rootEditDraftAtom, scenario === 'Editing offline root'
       ? { id: sampleRoot.id, label: 'Comics at home', exclusions: '.incoming, extras' }
       : null);
+    const rootsKey = rootsQueryOptions(origin).queryKey;
+    const scansKey = scansQueryOptions(origin).queryKey;
     const roots = scenario === 'Empty' ? [] : [sampleRoot];
     const scans = scenario === 'Failed scan' ? [failedScan] : [runningScan];
-    queryClient.setQueryData(rootsQueryOptions(origin).queryKey, roots);
-    queryClient.setQueryData(scansQueryOptions(origin).queryKey, scans);
+    queryClient.setQueryData(rootsKey, roots);
+    queryClient.setQueryData(scansKey, scans);
+    if (scenario === 'Loading roots') {
+      const query = queryClient.getQueryCache().find({ queryKey: rootsKey });
+      query?.setState({ ...query.state, status: 'pending', fetchStatus: 'fetching', data: undefined, dataUpdatedAt: 0, error: null });
+    }
+    if (scenario === 'Root request failed') {
+      const query = queryClient.getQueryCache().find({ queryKey: rootsKey });
+      query?.setState({ ...query.state, status: 'error', fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, error: new Error('HTTP 401: Check the bearer token.') });
+    }
+    if (scenario === 'Loading scans') {
+      const query = queryClient.getQueryCache().find({ queryKey: scansKey });
+      query?.setState({ ...query.state, status: 'pending', fetchStatus: 'fetching', data: undefined, dataUpdatedAt: 0, error: null });
+    }
+    if (scenario === 'Scan request failed') {
+      const query = queryClient.getQueryCache().find({ queryKey: scansKey });
+      query?.setState({ ...query.state, status: 'error', fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, error: new Error('Could not reach the Henshin server.') });
+    }
     return { queryClient, store };
   }, [scenario]);
 

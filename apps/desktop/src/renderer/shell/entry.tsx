@@ -57,7 +57,7 @@ function App() {
   })();
   const connection = {
     serverOrigin,
-    connected: Boolean(config.connection.url),
+    connected: Boolean(serverOrigin && config.connection.tokenConfigured),
     tokenConfigured: Boolean(config.connection.tokenConfigured),
   };
   const navigateToTab = (nextPath: typeof views[number]['path']) => {
