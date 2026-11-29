@@ -63,13 +63,13 @@ function App() {
 
   return (
     <ServerConnectionContext.Provider value={connection}>
-      <div className="shell">
+      <div className="mx-auto max-w-[1440px] px-8 py-6 [@media(max-width:720px)]:p-4">
         <LibraryScanRefresh serverOrigin={serverOrigin} connected={connection.connected} />
-        <header className="header">
-          <div className="brand">Henshin</div>
-          <nav className="nav">
+        <header className="flex items-center justify-between border-b border-[#e3dfd8] pb-[18px]">
+          <div className="text-[21px] font-bold tracking-[-.04em]">Henshin</div>
+          <nav className="flex gap-[7px]">
             {views.map(({ label, path }) => (
-              <button type="button" key={label} className={tab === label ? 'active' : ''} disabled={batchNavigationLocked} onClick={() => navigateToTab(path)}>
+              <button type="button" key={label} className={`cursor-pointer rounded-lg border border-transparent bg-transparent px-[13px] py-[9px] text-base font-normal text-[#69655f] focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50 ${tab === label ? 'bg-[#e9e5dd] text-[#23211f]' : ''}`} disabled={batchNavigationLocked} onClick={() => navigateToTab(path)}>
                 {label}
               </button>
             ))}
@@ -77,9 +77,9 @@ function App() {
         </header>
 
         {(error || notice) && (
-          <div className={`notice ${error ? 'error' : 'success'}`}>
-            {error || notice}
-            <button type="button" style={{ float: 'right', padding: '2px 7px' }} onClick={() => { setError(''); setNotice(''); }}>Dismiss</button>
+          <div className={`my-3 flex items-start justify-between gap-3 rounded-lg px-[14px] py-3 ${error ? 'bg-[#f8e8e5] text-[#812c26]' : 'bg-[#e6f1e8] text-[#285c35]'}`}>
+            <span>{error || notice}</span>
+            <button type="button" className="shrink-0 cursor-pointer rounded-lg border border-input bg-white px-[7px] py-[2px] text-foreground focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { setError(''); setNotice(''); }}>Dismiss</button>
           </div>
         )}
 
