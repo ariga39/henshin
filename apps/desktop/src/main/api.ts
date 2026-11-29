@@ -27,22 +27,33 @@ export function serverApiUrl(serverUrl: string, endpoint: string): URL {
 }
 
 export async function request<T>(connection: Connection, endpoint: string, init: RequestInit = {}): Promise<T> {
-  if (!connection.url || !connection.token) throw new ApiError('Set the server URL and bearer token in Settings first.');
+  if (!connection.url || !connection.token) {
+    throw new ApiError('Set the server URL and bearer token in Settings first.');
+  }
   const url = serverApiUrl(connection.url, endpoint);
   const credentialWrite = url.pathname === '/api/settings/eh' && init.method?.toUpperCase() === 'PUT';
   let response: Response;
   try {
-    response = await fetch(url, {
-      ...init,
-      ...(credentialWrite ? { redirect: 'error' } : {}),
-      headers: { ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...init.headers, Authorization: `Bearer ${connection.token}` },
-    });
+    const headers = new Headers(init.headers);
+    if (init.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    headers.set('Authorization', `Bearer ${connection.token}`);
+    const requestInit: RequestInit = { ...init, headers };
+    if (credentialWrite) {
+      requestInit.redirect = 'error';
+    }
+    response = await fetch(url, requestInit);
   } catch {
     throw new ApiError('Could not reach the Henshin server. Check that it is running and the URL is correct.');
   }
   if (!response.ok) {
     let detail = '';
-    try { detail = (await response.json() as { error?: string }).error ?? ''; } catch { /* use status message */ }
+    try {
+      // The server error response follows the API's existing { error?: string } contract.
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- preserve the existing trusted API shape
+      detail = (await response.json() as { error?: string }).error ?? '';
+    } catch { /* use status message */ }
     const message = response.status === 401
       ? `HTTP 401: ${detail || 'The server rejected the bearer token. Check it in Settings.'}`
       : detail || (
@@ -52,6 +63,12 @@ export async function request<T>(connection: Connection, endpoint: string, init:
       );
     throw new ApiError(message, response.status);
   }
-  if (response.status === 204) return undefined as T;
+  if (response.status === 204) {
+    // Endpoint callers define T from the API response contract; 204 endpoints have no body.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- preserve the existing caller contract
+    return undefined as T;
+  }
+  // Endpoint callers define T from the server API contract; decoding remains at this boundary.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- preserve the existing caller contract
   return await response.json() as T;
 }

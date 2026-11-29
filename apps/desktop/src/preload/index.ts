@@ -4,12 +4,12 @@ import type { ReaderProfile } from '../main/config.js';
 type ConfigView = {
   connection: { url: string; tokenConfigured: boolean };
   mappings: Record<string, string>;
-  readers: ReaderProfile[];
+  readers: Array<ReaderProfile>;
 };
 type ConfigInput = {
   connection: { url: string; token?: string; tokenConfigured?: boolean };
   mappings: Record<string, string>;
-  readers: ReaderProfile[];
+  readers: Array<ReaderProfile>;
 };
 type EntryToOpen = {
   id: string;
@@ -35,7 +35,7 @@ contextBridge.exposeInMainWorld('henshin', {
     ipcRenderer.invoke('dialog:executable'),
   mapRoot: (rootId: string, folder: string): Promise<Record<string, string>> =>
     ipcRenderer.invoke('root:map', rootId, folder),
-  saveReaders: (readers: ReaderProfile[]): Promise<ReaderProfile[]> =>
+  saveReaders: (readers: Array<ReaderProfile>): Promise<Array<ReaderProfile>> =>
     ipcRenderer.invoke('reader:save', readers),
   openEntry: (entry: EntryToOpen): Promise<ReaderOpenResult> =>
     ipcRenderer.invoke('entry:open', entry),

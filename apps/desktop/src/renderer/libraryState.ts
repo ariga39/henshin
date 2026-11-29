@@ -1,7 +1,7 @@
 export type LibraryFilters = {
   q: string;
-  includeTags: string[];
-  excludeTags: string[];
+  includeTags: Array<string>;
+  excludeTags: Array<string>;
   rootId: string;
   status: string;
   sort: string;
@@ -18,15 +18,25 @@ export function shouldRefreshOnTabChange(previousTab: View, nextTab: View, conne
 
 export function libraryQuery(filters: LibraryFilters): string {
   const params = new URLSearchParams();
-  if (filters.q.trim()) params.set('q', filters.q.trim());
-  for (const tag of filters.includeTags) params.append('includeTags', tag);
-  for (const tag of filters.excludeTags) params.append('excludeTags', tag);
-  if (filters.rootId) params.set('rootId', filters.rootId);
+  if (filters.q.trim()) {
+    params.set('q', filters.q.trim());
+  }
+  for (const tag of filters.includeTags) {
+    params.append('includeTags', tag);
+  }
+  for (const tag of filters.excludeTags) {
+    params.append('excludeTags', tag);
+  }
+  if (filters.rootId) {
+    params.set('rootId', filters.rootId);
+  }
   params.set('status', filters.status);
   params.set('sort', filters.sort);
   params.set('limit', String(filters.limit));
   params.set('offset', String(filters.offset));
-  if (filters.ehBindSource) params.set('ehBindSource', filters.ehBindSource);
+  if (filters.ehBindSource) {
+    params.set('ehBindSource', filters.ehBindSource);
+  }
   return params.toString();
 }
 
@@ -42,8 +52,8 @@ export function currentRefreshPoll(refreshCurrentRef: { current: () => Promise<v
 export type EntryPersonalFields = {
   customTitle: string;
   note: string;
-  localTags: string[];
-  hiddenTags: string[];
+  localTags: Array<string>;
+  hiddenTags: Array<string>;
 };
 
 export type EntryDraft = EntryPersonalFields & {
@@ -77,23 +87,34 @@ export function entryPath(entryId: string): string {
   return `/api/entries/${encodeURIComponent(entryId)}`;
 }
 
+export type EhLookupBody = { mode: 'auto' | 'title' | 'cover'; autoBind?: false; query?: string; site?: string; includeExpunged?: boolean };
+export type EhBatchLookupBody = { mode: 'auto'; autoBind: true };
+export type TagOrigins = { eh: Array<string>; local: Array<string> };
+
 export function ehLookupBody(
   mode: 'auto' | 'title' | 'cover',
   query: string,
   site: string,
   hasBinding: boolean,
   includeExpunged?: boolean,
-): { mode: 'auto' | 'title' | 'cover'; autoBind?: false; query?: string; site?: string; includeExpunged?: boolean } {
-  return {
-    mode,
-    ...(hasBinding ? { autoBind: false as const } : {}),
-    ...(mode === 'title' && query.trim() ? { query: query.trim() } : {}),
-    ...(mode !== 'auto' && site ? { site } : {}),
-    ...(mode === 'title' && includeExpunged !== undefined ? { includeExpunged } : {}),
-  };
+): EhLookupBody {
+  const body: EhLookupBody = { mode };
+  if (hasBinding) {
+    body.autoBind = false;
+  }
+  if (mode === 'title' && query.trim()) {
+    body.query = query.trim();
+  }
+  if (mode !== 'auto' && site) {
+    body.site = site;
+  }
+  if (mode === 'title' && includeExpunged !== undefined) {
+    body.includeExpunged = includeExpunged;
+  }
+  return body;
 }
 
-export function ehBatchLookupBody(): { mode: 'auto'; autoBind: true } {
+export function ehBatchLookupBody(): EhBatchLookupBody {
   return { mode: 'auto', autoBind: true };
 }
 
@@ -115,18 +136,41 @@ export function ehSettingsUpdateBody(
   clearCredentials = false,
   cookieHeader = '',
 ): Partial<EhSettingsValues> & { clearCredentials?: true; cookieHeader?: string } {
-  if (clearCredentials) return { clearCredentials: true };
-  const changes: Partial<EhSettingsValues> = {};
-  if (draft.site !== baseline.site) changes.site = draft.site;
-  if (draft.language !== baseline.language) changes.language = draft.language;
-  if (draft.useThumbnails !== baseline.useThumbnails) changes.useThumbnails = draft.useThumbnails;
-  if (draft.searchGid !== baseline.searchGid) changes.searchGid = draft.searchGid;
-  if (draft.preferOriginalTitle !== baseline.preferOriginalTitle) changes.preferOriginalTitle = draft.preferOriginalTitle;
-  if (draft.additionalTags !== baseline.additionalTags) changes.additionalTags = draft.additionalTags;
-  if (draft.includeExpunged !== baseline.includeExpunged) changes.includeExpunged = draft.includeExpunged;
-  if (draft.interval !== baseline.interval) changes.interval = draft.interval;
-  if (draft.sendCookiesToEHentai !== baseline.sendCookiesToEHentai) changes.sendCookiesToEHentai = draft.sendCookiesToEHentai;
-  return { ...changes, ...(cookieHeader ? { cookieHeader } : {}) };
+  if (clearCredentials) {
+    return { clearCredentials: true };
+  }
+  const changes: Partial<EhSettingsValues> & { cookieHeader?: string } = {};
+  if (draft.site !== baseline.site) {
+    changes.site = draft.site;
+  }
+  if (draft.language !== baseline.language) {
+    changes.language = draft.language;
+  }
+  if (draft.useThumbnails !== baseline.useThumbnails) {
+    changes.useThumbnails = draft.useThumbnails;
+  }
+  if (draft.searchGid !== baseline.searchGid) {
+    changes.searchGid = draft.searchGid;
+  }
+  if (draft.preferOriginalTitle !== baseline.preferOriginalTitle) {
+    changes.preferOriginalTitle = draft.preferOriginalTitle;
+  }
+  if (draft.additionalTags !== baseline.additionalTags) {
+    changes.additionalTags = draft.additionalTags;
+  }
+  if (draft.includeExpunged !== baseline.includeExpunged) {
+    changes.includeExpunged = draft.includeExpunged;
+  }
+  if (draft.interval !== baseline.interval) {
+    changes.interval = draft.interval;
+  }
+  if (draft.sendCookiesToEHentai !== baseline.sendCookiesToEHentai) {
+    changes.sendCookiesToEHentai = draft.sendCookiesToEHentai;
+  }
+  if (cookieHeader) {
+    changes.cookieHeader = cookieHeader;
+  }
+  return changes;
 }
 
 export function rebaseEhSettingsDraft<T extends EhSettingsValues>(
@@ -148,7 +192,9 @@ export function rebaseEhSettingsDraft<T extends EhSettingsValues>(
 }
 
 export function ehLookupMessage(autoBound: boolean | undefined, candidateCount: number): string {
-  if (candidateCount === 0) return 'No matching galleries found.';
+  if (candidateCount === 0) {
+    return 'No matching galleries found.';
+  }
   return autoBound === true
     ? 'Auto-matched the first candidate. Confirm it or choose another gallery.'
     : '';
@@ -156,7 +202,7 @@ export function ehLookupMessage(autoBound: boolean | undefined, candidateCount: 
 
 export function shouldRemoveFromAutoFilter(
   filter: '' | 'auto',
-  visibleEntryIds: string[],
+  visibleEntryIds: Array<string>,
   entryId: string,
   nextBindSource: 'auto' | 'manual' | null | undefined,
 ): boolean {
@@ -165,7 +211,7 @@ export function shouldRemoveFromAutoFilter(
 
 export function shouldRemoveVersionFromAutoFilter(
   filter: '' | 'auto',
-  visibleEntryIds: string[],
+  visibleEntryIds: Array<string>,
   entryId: string,
   versions: Array<{ versionId?: string; status?: string; ehBindSource?: 'auto' | 'manual' | null }>,
   updatedVersionId: string,
@@ -174,7 +220,9 @@ export function shouldRemoveVersionFromAutoFilter(
   // The server's one-row-per-book projection uses the first active version,
   // falling back to the oldest version. The list is ordered oldest-first.
   const representativeVersion = versions.find((version) => version.status === 'active') ?? versions[0];
-  if (representativeVersion?.versionId !== updatedVersionId) return false;
+  if (representativeVersion?.versionId !== updatedVersionId) {
+    return false;
+  }
   return shouldRemoveFromAutoFilter(
     filter,
     visibleEntryIds,
@@ -192,14 +240,14 @@ export function personalEditorDisabled(
 }
 
 export function canAttachSingleVersionSource(source: {
-  versions?: unknown[];
+  versions?: Array<unknown>;
   customTitle?: string | null;
   note?: string;
-  localTags?: string[];
-  hiddenTags?: string[];
+  localTags?: Array<string>;
+  hiddenTags?: Array<string>;
 }): boolean {
   return source.versions?.length === 1
-    && source.customTitle == null
+    && (source.customTitle === null || source.customTitle === undefined)
     && !source.note
     && !source.localTags?.length
     && !source.hiddenTags?.length;
@@ -207,7 +255,7 @@ export function canAttachSingleVersionSource(source: {
 
 export type EhBatchResponse = {
   entry?: { ehError?: string | null; ehBindSource?: 'auto' | 'manual' | null };
-  candidates: unknown[];
+  candidates: Array<unknown>;
   autoBound?: boolean;
   refreshedBinding?: boolean;
 };
@@ -242,7 +290,7 @@ export function ehBatchResultMessage(result: EhBatchResult<unknown>): string {
 }
 
 export async function runEhLookupBatch<T>(
-  items: T[],
+  items: Array<T>,
   intervalSeconds: number | (() => Promise<number>),
   lookup: (item: T) => Promise<EhBatchResponse>,
   wait: (milliseconds: number) => Promise<void>,
@@ -254,8 +302,10 @@ export async function runEhLookupBatch<T>(
   let processed = 0;
   let blocked = false;
   for (let index = 0; index < items.length; index += 1) {
-    if (isCancelled()) break;
-    const item = items[index]!;
+    if (isCancelled()) {
+      break;
+    }
+    const item = items[index];
     onStart(item, index);
     let result: EhBatchResult<T>;
     try {
@@ -265,10 +315,12 @@ export async function runEhLookupBatch<T>(
       result = {
         item,
         kind: response.autoBound ? 'matched' : response.refreshedBinding ? 'refreshed' : response.candidates.length ? 'matched' : 'no-match',
-        ...(message ? { message } : {}),
         response,
         blocked: isBlocked,
       };
+      if (message) {
+        result.message = message;
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       const isBlocked = isEhAccessOrRateBlock(message);
@@ -280,14 +332,18 @@ export async function runEhLookupBatch<T>(
       blocked = true;
       break;
     }
-    if (isCancelled() || index === items.length - 1 || interval <= 0) continue;
+    if (isCancelled() || index === items.length - 1 || interval <= 0) {
+      continue;
+    }
     await wait(interval * 1000);
-    if (isCancelled()) break;
+    if (isCancelled()) {
+      break;
+    }
   }
   return { processed, cancelled: isCancelled() && processed < items.length && !blocked, blocked };
 }
 
-const sameTags = (left: string[], right: string[]) =>
+const sameTags = (left: Array<string>, right: Array<string>) =>
   left.length === right.length && left.every((tag, index) => tag === right[index]);
 
 export function updateEntryDraft(draft: EntryDraft, changes: Partial<EntryPersonalFields>): EntryDraft {
@@ -301,10 +357,18 @@ export function updateEntryDraft(draft: EntryDraft, changes: Partial<EntryPerson
 
 export function entryPatch(draft: EntryDraft): Partial<EntryPersonalFields> {
   const patch: Partial<EntryPersonalFields> = {};
-  if (draft.customTitle !== draft.baseline.customTitle) patch.customTitle = draft.customTitle;
-  if (draft.note !== draft.baseline.note) patch.note = draft.note;
-  if (!sameTags(draft.localTags, draft.baseline.localTags)) patch.localTags = draft.localTags;
-  if (!sameTags(draft.hiddenTags, draft.baseline.hiddenTags)) patch.hiddenTags = draft.hiddenTags;
+  if (draft.customTitle !== draft.baseline.customTitle) {
+    patch.customTitle = draft.customTitle;
+  }
+  if (draft.note !== draft.baseline.note) {
+    patch.note = draft.note;
+  }
+  if (!sameTags(draft.localTags, draft.baseline.localTags)) {
+    patch.localTags = draft.localTags;
+  }
+  if (!sameTags(draft.hiddenTags, draft.baseline.hiddenTags)) {
+    patch.hiddenTags = draft.hiddenTags;
+  }
   return patch;
 }
 
@@ -312,8 +376,8 @@ export function entryDraft(entry: {
   id: string;
   customTitle?: string;
   note?: string;
-  localTags?: string[];
-  hiddenTags?: string[];
+  localTags?: Array<string>;
+  hiddenTags?: Array<string>;
 }): EntryDraft {
   const fields: EntryPersonalFields = {
     customTitle: entry.customTitle ?? '',
@@ -337,7 +401,9 @@ export function refreshEntryDraft(
   draft: EntryDraft | null,
   refreshed: Parameters<typeof entryDraft>[0],
 ): EntryDraft | null {
-  if (!draft || draft.entryId !== refreshed.id || draft.dirty) return draft;
+  if (!draft || draft.entryId !== refreshed.id || draft.dirty) {
+    return draft;
+  }
   return entryDraft(refreshed);
 }
 
@@ -352,10 +418,10 @@ export function effectiveTitle(entry: {
 }
 
 export function effectiveTagOrigins(input: {
-  ehTags: string[];
-  localTags: string[];
-  hiddenTags: string[];
-}): { eh: string[]; local: string[] } {
+  ehTags: Array<string>;
+  localTags: Array<string>;
+  hiddenTags: Array<string>;
+}): TagOrigins {
   return {
     eh: input.ehTags.filter((tag) => !input.hiddenTags.includes(tag)),
     local: input.localTags.filter((tag) => !input.hiddenTags.includes(tag)),

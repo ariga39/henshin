@@ -3,11 +3,10 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { listPackage } from '@electron/asar';
 import { build } from 'electron-builder';
 
-const appDir = path.dirname(fileURLToPath(import.meta.url));
+const appDir = import.meta.dirname;
 const repoRoot = path.resolve(appDir, '../..');
 const pkg = JSON.parse(await readFile(path.join(appDir, 'package.json'), 'utf8'));
 const platform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win' : 'linux';
@@ -15,12 +14,18 @@ const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64'
 if (!['darwin', 'win', 'linux'].includes(platform) || !['arm64', 'x64'].includes(arch)) {
   throw new Error(`Unsupported native desktop packaging target: ${platform}-${arch}`);
 }
-if (platform !== 'darwin' && arch !== 'x64') throw new Error(`Unsupported native desktop target: ${platform}-${arch}`);
+if (platform !== 'darwin' && arch !== 'x64') {
+  throw new Error(`Unsupported native desktop target: ${platform}-${arch}`);
+}
 
 function run(command, args, options = {}) {
   const result = spawnSync(command, args, { cwd: appDir, stdio: 'inherit', ...options });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(`${command} exited with status ${result.status}`);
+  if (result.error) {
+    throw result.error;
+  }
+  if (result.status !== 0) {
+    throw new Error(`${command} exited with status ${result.status}`);
+  }
 }
 
 run(process.execPath, ['build.mjs']);
@@ -50,7 +55,9 @@ try {
   } else if (platform === 'win') {
     run('tar.exe', ['-xf', artifact, '-C', unpack]);
     appPath = await findNamedFile(unpack, 'Henshin.exe');
-    if (!appPath) throw new Error('Windows archive did not contain Henshin.exe');
+    if (!appPath) {
+      throw new Error('Windows archive did not contain Henshin.exe');
+    }
     signingStatus = reportWindowsSigning(appPath);
   } else {
     run(artifact, ['--appimage-extract'], { cwd: unpack });
@@ -61,10 +68,14 @@ try {
   await writeFile(`${artifact}.signing-status.txt`, `${signingStatus}\n`);
 
   const bundledServer = await findServerFiles(unpack);
-  if (bundledServer.length) throw new Error(`Desktop artifact contains a server binary: ${bundledServer.join(', ')}`);
+  if (bundledServer.length) {
+    throw new Error(`Desktop artifact contains a server binary: ${bundledServer.join(', ')}`);
+  }
   const asarFiles = await findAsarFiles(unpack);
   const bundledInAsar = asarFiles.flatMap(file => listPackage(file).filter(name => ['henshin-server', 'henshin-server.exe'].includes(path.posix.basename(name))));
-  if (bundledInAsar.length) throw new Error(`Desktop app.asar contains a server binary: ${bundledInAsar.join(', ')}`);
+  if (bundledInAsar.length) {
+    throw new Error(`Desktop app.asar contains a server binary: ${bundledInAsar.join(', ')}`);
+  }
   const executable = platform === 'darwin' ? path.join(appPath, 'Contents/MacOS/Henshin') : appPath;
   const workingDirectory = platform === 'linux' ? path.dirname(executable) : unpack;
   await smoke(executable, userData, workingDirectory, platform);
@@ -80,8 +91,12 @@ async function findServerFiles(dir) {
   async function walk(current) {
     for (const entry of await readdir(current, { withFileTypes: true })) {
       const target = path.join(current, entry.name);
-      if (entry.isDirectory()) await walk(target);
-      else if (entry.name === 'henshin-server' || entry.name === 'henshin-server.exe') found.push(target);
+      if (entry.isDirectory()) {
+        await walk(target);
+      }
+      else if (entry.name === 'henshin-server' || entry.name === 'henshin-server.exe') {
+        found.push(target);
+      }
     }
   }
   await walk(dir);
@@ -91,10 +106,14 @@ async function findServerFiles(dir) {
 async function findNamedFile(dir, fileName) {
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     const target = path.join(dir, entry.name);
-    if (entry.isFile() && entry.name === fileName) return target;
+    if (entry.isFile() && entry.name === fileName) {
+      return target;
+    }
     if (entry.isDirectory()) {
       const found = await findNamedFile(target, fileName);
-      if (found) return found;
+      if (found) {
+        return found;
+      }
     }
   }
 }
@@ -104,8 +123,12 @@ async function findAsarFiles(dir) {
   async function walk(current) {
     for (const entry of await readdir(current, { withFileTypes: true })) {
       const target = path.join(current, entry.name);
-      if (entry.isDirectory()) await walk(target);
-      else if (entry.name === 'app.asar') found.push(target);
+      if (entry.isDirectory()) {
+        await walk(target);
+      }
+      else if (entry.name === 'app.asar') {
+        found.push(target);
+      }
     }
   }
   await walk(dir);
@@ -121,35 +144,57 @@ async function smoke(executable, userDataDir, cwd, targetPlatform) {
   });
   let startupError;
   child.once('error', error => { startupError = error; });
-  await new Promise(resolve => setTimeout(resolve, 5000));
+  await new Promise(resolve => { setTimeout(resolve, 5000); });
+  let failure;
+  let hasFailure = false;
   try {
-    if (startupError) throw startupError;
+    if (startupError) {
+      throw startupError;
+    }
     if (child.exitCode !== null || child.signalCode !== null) {
       const termination = child.signalCode ? `signal ${child.signalCode}` : `status ${child.exitCode}`;
       throw new Error(`Packaged Electron app exited during startup with ${termination}`);
     }
-  } finally {
+  } catch (error) {
+    failure = error;
+    hasFailure = true;
+  }
+  try {
     if (targetPlatform === 'win') {
       if (child.pid !== undefined) {
         const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-        if (result.error) throw result.error;
+        if (result.error) {
+          throw result.error;
+        }
         if (result.status !== 0 && child.exitCode === null && child.signalCode === null) {
           throw new Error(`Could not stop packaged Electron process tree (taskkill exited ${result.status})`);
         }
-        if (!await waitForExit(child, 5000)) throw new Error('Timed out waiting for packaged Electron process tree to exit');
+        if (!await waitForExit(child, 5000)) {
+          throw new Error('Timed out waiting for packaged Electron process tree to exit');
+        }
       }
     } else {
       child.kill('SIGTERM');
       if (!await waitForExit(child, 3000)) {
         child.kill('SIGKILL');
-        if (!await waitForExit(child, 3000)) throw new Error('Timed out waiting for packaged Electron process to exit');
+        if (!await waitForExit(child, 3000)) {
+          throw new Error('Timed out waiting for packaged Electron process to exit');
+        }
       }
     }
+  } catch (error) {
+    failure = error;
+    hasFailure = true;
+  }
+  if (hasFailure) {
+    throw failure;
   }
 }
 
 function waitForExit(child, timeoutMs) {
-  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  if (child.exitCode !== null || child.signalCode !== null) {
+    return Promise.resolve(true);
+  }
   return new Promise(resolve => {
     const onExit = () => {
       clearTimeout(timeout);
@@ -181,7 +226,9 @@ function reportWindowsSigning(executable) {
     encoding: 'utf8',
     env: { ...process.env, HENSHIN_SIGNING_PATH: executable },
   });
-  if (result.status !== 0) throw new Error(`Authenticode inspection failed: ${result.stderr}`);
+  if (result.status !== 0) {
+    throw new Error(`Authenticode inspection failed: ${result.stderr}`);
+  }
   const status = `Windows Authenticode status: ${result.stdout.trim()} (inspected with Get-AuthenticodeSignature).`;
   process.stdout.write(`Signing status: ${status}\n`);
   return status;

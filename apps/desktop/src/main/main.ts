@@ -2,7 +2,9 @@ import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { connectionForSave, emptyConfig, readConfig, writeConfig, type DesktopConfig } from './config.js';
+import { connectionForSave, emptyConfig, readConfig, writeConfig } from './config.js';
+import type { DesktopConfig } from './config.js';
+import type { ReaderProfile } from './config.js';
 import { installExternalNavigationPolicy } from './externalLinks.js';
 import { request, serverApiUrl } from './api.js';
 import { resolveLocalPath } from './paths.js';
@@ -15,20 +17,28 @@ const persist = async () => writeConfig(app.getPath('userData'), config);
 const createWindow = () => {
   const window = new BrowserWindow({ width: 1240, height: 820, minWidth: 850, minHeight: 600, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   const appUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
-  installExternalNavigationPolicy(window.webContents, appUrl, url => shell.openExternal(url));
+  installExternalNavigationPolicy(window.webContents, appUrl, url => {
+    void shell.openExternal(url);
+  });
   void window.loadFile(path.join(__dirname, 'index.html'));
 };
 
-app.whenReady().then(async () => {
+async function startApplication() {
+  await app.whenReady();
   try { config = await readConfig(app.getPath('userData')); }
   catch (error) {
     config = emptyConfig();
-    await dialog.showMessageBox({ type: 'error', title: 'Henshin configuration could not be read', message: (error as Error).message, detail: 'The app will open with empty settings. Save the connection and local settings to replace the damaged configuration.' });
+    const message = error instanceof Error ? error.message : String(error);
+    await dialog.showMessageBox({ type: 'error', title: 'Henshin configuration could not be read', message, detail: 'The app will open with empty settings. Save the connection and local settings to replace the damaged configuration.' });
   }
   protocol.handle('henshin-cover', async (requestUrl) => {
     const key = new URL(requestUrl.url).hostname;
-    if (!key || key.includes('/') || key.includes('\\') || key.includes('..')) return new Response('Invalid cover key', { status: 400 });
-    if (!config.connection.url || !config.connection.token) return new Response('Not configured', { status: 401 });
+    if (!key || key.includes('/') || key.includes('\\') || key.includes('..')) {
+      return new Response('Invalid cover key', { status: 400 });
+    }
+    if (!config.connection.url || !config.connection.token) {
+      return new Response('Not configured', { status: 401 });
+    }
     try {
       const coverUrl = serverApiUrl(config.connection.url, `/api/covers/${encodeURIComponent(key)}`);
       const response = await fetch(coverUrl, { headers: { Authorization: `Bearer ${config.connection.token}` } });
@@ -37,14 +47,28 @@ app.whenReady().then(async () => {
   });
   ipcMain.handle('config:get', () => ({ connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers }));
   ipcMain.handle('config:save', async (_event, value: DesktopConfig) => { config = { ...value, connection: connectionForSave(config.connection, value.connection), mappings: value.mappings, readers: value.readers }; await persist(); return { connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers }; });
-  ipcMain.handle('api:request', async (_event, endpoint: string, method = 'GET', body?: unknown) => request(config.connection, endpoint, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }));
+  ipcMain.handle('api:request', async (_event, endpoint: string, method: string = 'GET', body?: unknown) => {
+    const init: RequestInit = { method };
+    if (body !== undefined) {
+      init.body = JSON.stringify(body);
+    }
+    return request(config.connection, endpoint, init);
+  });
   ipcMain.handle('dialog:directory', async () => (await dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths[0] ?? null);
   ipcMain.handle('dialog:executable', async () => (await dialog.showOpenDialog({ properties: ['openFile'] })).filePaths[0] ?? null);
   ipcMain.handle('root:map', async (_event, rootId: string, folder: string) => { config.mappings[rootId] = folder; await persist(); return config.mappings; });
-  ipcMain.handle('reader:save', async (_event, readers) => { config.readers = readers; await persist(); return config.readers; });
-  ipcMain.handle('entry:open', async (_event, entry) => {
+  ipcMain.handle('reader:save', async (_event, readers: Array<ReaderProfile>) => { config.readers = readers; await persist(); return config.readers; });
+  ipcMain.handle('entry:open', async (_event, entry: {
+    id: string;
+    readerId?: string;
+    rootId: string;
+    relativePath: string;
+    versionId: string;
+  }) => {
     const reader = config.readers.find(candidate => candidate.id === entry.readerId) ?? config.readers.find(candidate => candidate.isDefault);
-    if (!reader) throw new Error('Add or select a reader in Settings first.');
+    if (!reader) {
+      throw new Error('Add or select a reader in Settings first.');
+    }
     const file = await resolveLocalPath(config.mappings, entry.rootId, entry.relativePath);
     await launchReader(reader, file, filePath => shell.openPath(filePath));
     try {
@@ -65,11 +89,19 @@ app.whenReady().then(async () => {
           lastOpenedAt: stats.last_opened_at,
         },
       };
-    } catch (error) { return { warning: `Reader opened, but the server did not record this open: ${(error as Error).message}` }; }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { warning: `Reader opened, but the server did not record this open: ${message}` };
+    }
   });
   createWindow();
-});
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+}
+void startApplication();
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') {
+  app.quit();
+} });
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) createWindow();
+  if (BrowserWindow.getAllWindows().length === 0) {
+    createWindow();
+  }
 });

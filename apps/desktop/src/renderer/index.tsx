@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft, type EhBatchResult, type EntryDraft, type EhSettingsValues, type View } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import type { EhBatchResult, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
@@ -14,13 +15,13 @@ declare global {
           tokenConfigured?: boolean;
         };
         mappings: Record<string, string>;
-        readers: Reader[];
+        readers: Array<Reader>;
       }): Promise<Config>;
       request<T>(url: string, method?: string, body?: unknown): Promise<T>;
       chooseDirectory(): Promise<string | null>;
       chooseExecutable(): Promise<string | null>;
       mapRoot(id: string, folder: string): Promise<Record<string, string>>;
-      saveReaders(readers: Reader[]): Promise<Reader[]>;
+      saveReaders(readers: Array<Reader>): Promise<Array<Reader>>;
       openEntry(entry: {
         id: string;
         rootId: string;
@@ -39,7 +40,7 @@ type Root = {
   id: string;
   label: string;
   serverPath: string;
-  exclusions: string[];
+  exclusions: Array<string>;
 };
 type Entry = {
   id: string;
@@ -57,10 +58,10 @@ type Entry = {
   note?: string;
   effectiveTitle?: string;
   ehDisplayTitle?: string;
-  tags?: string[];
-  ehTags?: string[];
-  localTags?: string[];
-  hiddenTags?: string[];
+  tags?: Array<string>;
+  ehTags?: Array<string>;
+  localTags?: Array<string>;
+  hiddenTags?: Array<string>;
   ehGid?: string;
   ehToken?: string;
   ehDomain?: string;
@@ -70,7 +71,7 @@ type Entry = {
   coverSha1?: string | null;
   indexError?: string | null;
   versionId?: string;
-  versions?: Entry[];
+  versions?: Array<Entry>;
 };
 
 type EhCandidate = { gid: string; token: string; domain: string; url: string; title: string };
@@ -92,13 +93,13 @@ type Reader = {
   name: string;
   mode: 'executable' | 'system';
   executable?: string;
-  args: string[];
+  args: Array<string>;
   isDefault: boolean;
 };
 type Config = {
   connection: { url: string; tokenConfigured: boolean };
   mappings: Record<string, string>;
-  readers: Reader[];
+  readers: Array<Reader>;
 };
 type Scan = {
   id: string;
@@ -106,7 +107,7 @@ type Scan = {
   status: string;
   found: number;
   indexed: number;
-  errors: number | string[];
+  errors: number | Array<string>;
 };
 
 const defaultEhSettings: EhSettings = {
@@ -114,6 +115,12 @@ const defaultEhSettings: EhSettings = {
   searchGid: false, preferOriginalTitle: false, additionalTags: false, includeExpunged: false,
   interval: 4, sendCookiesToEHentai: false,
 };
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+  return window.henshin.request<T>(url, method, body);
+}
 
 const formatTimestamp = (seconds?: number | null) =>
   seconds ? new Date(seconds * 1000).toLocaleString() : 'Never';
@@ -133,18 +140,18 @@ function App() {
   const [connectionUrl, setConnectionUrl] = useState('');
   const [token, setToken] = useState('');
   const [health, setHealth] = useState('');
-  const [roots, setRoots] = useState<Root[]>([]);
-  const [scans, setScans] = useState<Scan[]>([]);
+  const [roots, setRoots] = useState<Array<Root>>([]);
+  const [scans, setScans] = useState<Array<Scan>>([]);
   const scanStatus = scans.map((scanItem) => `${scanItem.id}:${scanItem.status}`).join(',');
-  const [entries, setEntries] = useState<Entry[]>([]);
-  const [batchSelectedIds, setBatchSelectedIds] = useState<string[]>([]);
+  const [entries, setEntries] = useState<Array<Entry>>([]);
+  const [batchSelectedIds, setBatchSelectedIds] = useState<Array<string>>([]);
   const [ehBatchProgress, setEhBatchProgress] = useState<EhBatchProgress | null>(null);
   const [selected, setSelected] = useState<Entry | null>(null);
   const [selectedVersionId, setSelectedVersionId] = useState('');
   const selectedVersionIdRef = useRef('');
   const versionSelectionGeneration = useRef(0);
   const [attachQuery, setAttachQuery] = useState('');
-  const [attachTargets, setAttachTargets] = useState<Entry[]>([]);
+  const [attachTargets, setAttachTargets] = useState<Array<Entry>>([]);
   const [attachSearched, setAttachSearched] = useState(false);
   const [attachBusy, setAttachBusy] = useState(false);
   const selectedEntryId = selected?.id;
@@ -157,11 +164,11 @@ function App() {
   const [searchText, setSearchText] = useState('');
   const [query, setQuery] = useState('');
   const [composing, setComposing] = useState(false);
-  const [includeTags, setIncludeTags] = useState<string[]>([]);
-  const [excludeTags, setExcludeTags] = useState<string[]>([]);
+  const [includeTags, setIncludeTags] = useState<Array<string>>([]);
+  const [excludeTags, setExcludeTags] = useState<Array<string>>([]);
   const [tagInput, setTagInput] = useState('');
   const [tagMode, setTagMode] = useState<'include' | 'exclude'>('include');
-  const [tagSuggestions, setTagSuggestions] = useState<string[]>([]);
+  const [tagSuggestions, setTagSuggestions] = useState<Array<string>>([]);
   const [sort, setSort] = useState('added');
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
@@ -174,7 +181,7 @@ function App() {
   const [readerId, setReaderId] = useState('');
   const [ehQuery, setEhQuery] = useState('');
   const [ehUrl, setEhUrl] = useState('');
-  const [ehCandidates, setEhCandidates] = useState<EhCandidate[]>([]);
+  const [ehCandidates, setEhCandidates] = useState<Array<EhCandidate>>([]);
   const [ehBusy, setEhBusy] = useState(false);
   const [ehMessage, setEhMessage] = useState('');
   const [ehSettings, setEhSettings] = useState<EhSettings>(defaultEhSettings);
@@ -211,14 +218,10 @@ function App() {
   const navigateToTab = (nextTab: View) => {
     const refreshLibrary = shouldRefreshOnTabChange(tab, nextTab, Boolean(config.connection.url));
     setTab(nextTab);
-    if (refreshLibrary) void refreshCurrentRef.current();
+    if (refreshLibrary) {
+      void refreshCurrentRef.current();
+    }
   };
-
-  const call = async <T,>(
-    url: string,
-    method = 'GET',
-    body?: unknown,
-  ): Promise<T> => window.henshin.request(url, method, body);
 
   const saveConnection = async (
     nextConfig: Config,
@@ -257,14 +260,19 @@ function App() {
     const generation = ++refreshGeneration.current;
     setError('');
     try {
-      const queryString = libraryQuery({ q: query, includeTags, excludeTags, rootId: rootFilter, status, sort, limit: 100, offset: pageOffset, ...(ehBindSource ? { ehBindSource } : {}) });
+      const filters = { q: query, includeTags, excludeTags, rootId: rootFilter, status, sort, limit: 100, offset: pageOffset };
+      const queryString = libraryQuery(ehBindSource ? { ...filters, ehBindSource } : filters);
       const [rootResult, scanResult] = await Promise.all([
-        call<{ roots: Root[] }>('/api/roots'),
-        call<{ scans: Scan[] }>('/api/scans'),
+        call<{ roots: Array<Root> }>('/api/roots'),
+        call<{ scans: Array<Scan> }>('/api/scans'),
       ]);
-      if (generation !== refreshGeneration.current) return;
-      const entryResult = await call<{ entries: Entry[]; total: number }>(`/api/entries?${queryString}`);
-      if (generation !== refreshGeneration.current) return;
+      if (generation !== refreshGeneration.current) {
+        return;
+      }
+      const entryResult = await call<{ entries: Array<Entry>; total: number }>(`/api/entries?${queryString}`);
+      if (generation !== refreshGeneration.current) {
+        return;
+      }
       setRoots(rootResult.roots);
       setEntries(entryResult.entries);
       const pageEntryIds = new Set(entryResult.entries.map((entry) => entry.id));
@@ -277,23 +285,25 @@ function App() {
         let refreshedEntry: Entry;
         try {
           refreshedEntry = await call<Entry>(entryPath(selectedId));
-        } catch (caught) {
+        } catch (error_) {
           if (generation === refreshGeneration.current
             && isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) {
-            setError((caught as Error).message);
+            setError(errorMessage(error_));
           }
           return;
         }
         if (generation !== refreshGeneration.current
-          || !isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) return;
+          || !isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) {
+            return;
+          }
         if (refreshedEntry) {
           setSelected((current) => current?.id === selectedId ? refreshedEntry : current);
           setDraft((current) => refreshEntryDraft(current, refreshedEntry));
         }
       }
-    } catch (caught) {
+    } catch (error_) {
       if (generation === refreshGeneration.current) {
-        setError((caught as Error).message);
+        setError(errorMessage(error_));
       }
     }
   };
@@ -308,10 +318,13 @@ function App() {
   };
 
   useEffect(() => {
-    window.henshin.getConfig().then((savedConfig: Config) => {
+    void window.henshin.getConfig().then((savedConfig: Config) => {
       setConfig(savedConfig);
       setConnectionUrl(savedConfig.connection.url);
-      if (savedConfig.connection.url) { void refresh(); void loadEhSettings(); }
+      if (savedConfig.connection.url) {
+        void refreshCurrentRef.current();
+        void loadEhSettings();
+      }
       const defaultReader =
         savedConfig.readers.find((candidate) => candidate.isDefault) ??
         savedConfig.readers[0];
@@ -324,25 +337,33 @@ function App() {
 
   useEffect(() => {
     setBatchSelectedIds([]);
-    if (config.connection.url) void refresh();
-  }, [status, rootId, query, includeTags, excludeTags, sort, offset, ehBindSource]);
+    if (config.connection.url) {
+      void refreshCurrentRef.current();
+    }
+  }, [config.connection.url, status, rootId, query, includeTags, excludeTags, sort, offset, ehBindSource]);
 
   useEffect(() => {
-    if (composing) return;
+    if (composing) {
+      return;
+    }
     const timer = setTimeout(() => {
       if (query !== searchText.trim()) { setQuery(searchText.trim()); setOffset(0); }
     }, 200);
     return () => clearTimeout(timer);
-  }, [searchText, composing]);
+  }, [query, searchText, composing]);
 
   useEffect(() => {
-    if (!config.connection.url) return;
-    void call<{ tags: string[] }>('/api/tags').then((result) => setTagSuggestions(result.tags)).catch(() => undefined);
+    if (!config.connection.url) {
+      return;
+    }
+    void call<{ tags: Array<string> }>('/api/tags').then((result) => setTagSuggestions(result.tags)).catch(() => undefined);
   }, [config.connection.url, entries.length, selectedEntryId, scanStatus]);
 
   const hasRunningScan = scans.some((scanItem) => scanItem.status === 'running');
   useEffect(() => {
-    if (!hasRunningScan) return;
+    if (!hasRunningScan) {
+      return;
+    }
 
     const timer = setInterval(currentRefreshPoll(refreshCurrentRef), 1300);
     return () => clearInterval(timer);
@@ -351,7 +372,9 @@ function App() {
   const testConnection = async () => {
     setError('');
     const sameServer = sameServerOrigin(config.connection.url, connectionUrl);
-    if (!sameServer && !confirmDraftDiscard()) return;
+    if (!sameServer && !confirmDraftDiscard()) {
+      return;
+    }
     try {
       const savedConfig = await saveConnection(
         { ...config, connection: { ...config.connection, url: connectionUrl } },
@@ -363,12 +386,16 @@ function App() {
       setHealth(`Connected to ${result.serverId} · v${result.version}`);
       setNotice('Connection tested successfully.');
       setConfig(savedConfig);
-      if (sameServer) await refreshCurrentRef.current();
-      else await refresh('', 0);
+      if (sameServer) {
+        await refreshCurrentRef.current();
+      }
+      else {
+        await refresh('', 0);
+      }
       await loadEhSettings();
-    } catch (caught) {
+    } catch (error_) {
       setHealth('');
-      setError((caught as Error).message);
+      setError(errorMessage(error_));
     }
   };
 
@@ -385,8 +412,8 @@ function App() {
       setNewRoot({ label: '', serverPath: '', exclusions: '' });
       await refresh();
       setNotice('Root added.');
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
     }
   };
 
@@ -408,17 +435,19 @@ function App() {
         ...rebaseEhSettingsDraft(current, baseline, updated),
         credentialsConfigured: updated.credentialsConfigured,
       }));
-      if (!clearCredentials) setEhCookieHeader((current) => current === cookieHeader ? '' : current);
+      if (!clearCredentials) {
+        setEhCookieHeader((current) => current === cookieHeader ? '' : current);
+      }
       setEhSettingsMessage(clearCredentials ? 'Credentials cleared.' : 'Settings saved.');
-    } catch (caught) { setEhSettingsMessage((caught as Error).message); }
+    } catch (error_) { setEhSettingsMessage(errorMessage(error_)); }
   };
 
   const startScan = async (id: string) => {
     try {
       await call(`/api/roots/${encodeURIComponent(id)}/scan`, 'POST');
       await refresh();
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
     }
   };
 
@@ -441,8 +470,8 @@ function App() {
       setConfig({ ...config, readers });
       setReader(savedReader);
       setNotice('Reader saved on this device.');
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
     }
   };
 
@@ -463,8 +492,8 @@ function App() {
 
       setNotice('Reader launched. Open count updated.');
       await refreshCurrentRef.current();
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
     }
   };
 
@@ -486,25 +515,27 @@ function App() {
     setNotice('');
     try {
       const folder = await window.henshin.chooseDirectory();
-      if (!folder) return;
+      if (!folder) {
+        return;
+      }
 
       const mappings = await window.henshin.mapRoot(id, folder);
       setConfig({ ...config, mappings });
       setNotice('Local folder mapping saved on this device.');
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
     }
   };
 
-  const saveReaderList = async (readers: Reader[]) => {
+  const saveReaderList = async (readers: Array<Reader>) => {
     setError('');
     setNotice('');
     try {
       await window.henshin.saveReaders(readers);
       setConfig({ ...config, readers });
       setNotice('Reader settings saved on this device.');
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
     }
   };
 
@@ -512,18 +543,22 @@ function App() {
     const accepted = confirm(
       `Remove root “${root.label}” from Henshin? Files are not changed.`,
     );
-    if (!accepted) return;
+    if (!accepted) {
+      return;
+    }
 
     try {
       await call(`/api/roots/${encodeURIComponent(root.id)}`, 'DELETE');
       await refresh();
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
     }
   };
 
   const saveRootEdit = async () => {
-    if (!rootEdit) return;
+    if (!rootEdit) {
+      return;
+    }
     try {
       await call(`/api/roots/${encodeURIComponent(rootEdit.id)}`, 'PATCH', {
         label: rootEdit.label,
@@ -535,16 +570,22 @@ function App() {
       setRootEdit(null);
       await refresh();
       setNotice('Root updated.');
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
     }
   };
 
   const addFilterTag = () => {
     const tag = tagInput.trim();
-    if (!tag) return;
-    if (tagMode === 'include') setIncludeTags((tags) => tags.includes(tag) ? tags : [...tags, tag]);
-    else setExcludeTags((tags) => tags.includes(tag) ? tags : [...tags, tag]);
+    if (!tag) {
+      return;
+    }
+    if (tagMode === 'include') {
+      setIncludeTags((tags) => tags.includes(tag) ? tags : [...tags, tag]);
+    }
+    else {
+      setExcludeTags((tags) => tags.includes(tag) ? tags : [...tags, tag]);
+    }
     setOffset(0); setTagInput('');
   };
 
@@ -552,7 +593,9 @@ function App() {
     !draft?.dirty || window.confirm('Discard unsaved personal changes?');
 
   const selectEntry = async (entry: Entry) => {
-    if (!confirmDraftDiscard()) return;
+    if (!confirmDraftDiscard()) {
+      return;
+    }
     const generation = ++selectionGeneration.current;
     versionSelectionGeneration.current += 1;
     selectedVersionIdRef.current = '';
@@ -565,22 +608,26 @@ function App() {
     setSavingEntryId(null);
     try {
       const detail = await call<Entry>(entryPath(entry.id));
-      if (!isCurrentSelection(entry.id, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
+      if (!isCurrentSelection(entry.id, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
+        return;
+      }
       const firstVersionId = defaultVersionId(detail.id, detail.versions);
       versionSelectionGeneration.current += 1;
       selectedVersionIdRef.current = firstVersionId;
       setSelected(detail); setSelectedVersionId(firstVersionId); setDraft(entryDraft(detail)); setEditTag(''); setReaderId('');
       setAttachQuery(''); setAttachTargets([]);
       setAttachSearched(false);
-    } catch (caught) {
+    } catch (error_) {
       if (isCurrentSelection(entry.id, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
-        setError((caught as Error).message);
+        setError(errorMessage(error_));
       }
     }
   };
 
   const lookupEh = async (mode: 'auto' | 'title' | 'cover') => {
-    if (!selected || !selectedVersion) return;
+    if (!selected || !selectedVersion) {
+      return;
+    }
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhLookupSite('');
     setEhBusy(true); setEhMessage(''); setEhCandidates([]);
@@ -589,38 +636,53 @@ function App() {
         ? (await call<EhSettings>('/api/settings/eh')).includeExpunged
         : undefined;
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+          return;
+        }
       const body = ehLookupBody(mode, ehQuery, mode === 'auto' ? '' : ehLookupSite, Boolean(selectedVersion.ehGid && selectedVersion.ehToken), includeExpunged);
-      const result = await call<{ entry?: Entry; candidates: EhCandidate[]; autoBound?: boolean }>(`${versionPath(versionId)}/eh-lookup`, 'POST', {
+      const result = await call<{ entry?: Entry; candidates: Array<EhCandidate>; autoBound?: boolean }>(`${versionPath(versionId)}/eh-lookup`, 'POST', {
         ...body,
       });
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
-      if (result.entry) {
-        setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, result.entry!, versionId) : current);
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+          return;
+        }
+      const updatedEntry = result.entry;
+      if (updatedEntry) {
+        setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updatedEntry, versionId) : current);
       }
       setEhCandidates(result.candidates);
       setEhMessage(ehLookupMessage(result.autoBound, result.candidates.length));
-      if (result.entry) await refreshCurrentRef.current();
-    } catch (caught) {
+      if (result.entry) {
+        await refreshCurrentRef.current();
+      }
+    } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhMessage((caught as Error).message);
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+        setEhMessage(errorMessage(error_));
+      }
     } finally {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhBusy(false);
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+          setEhBusy(false);
+        }
     }
   };
 
   const waitForBatchInterval = (milliseconds: number) => new Promise<void>((resolve) => {
     const timer = setTimeout(() => {
-      if (batchWait.current?.timer === timer) batchWait.current = null;
+      if (batchWait.current?.timer === timer) {
+        batchWait.current = null;
+      }
       resolve();
     }, milliseconds);
     batchWait.current = { timer, resolve };
   });
 
   const cancelEhBatch = () => {
-    if (!batchRunning.current) return;
+    if (!batchRunning.current) {
+      return;
+    }
     batchCancelled.current = true;
     setEhBatchProgress((current) => current ? { ...current, cancelRequested: true } : current);
     const pending = batchWait.current;
@@ -632,10 +694,14 @@ function App() {
   };
 
   const runEhBatch = async () => {
-    if (batchRunning.current || batchSelectedIds.length === 0) return;
+    if (batchRunning.current || batchSelectedIds.length === 0) {
+      return;
+    }
     const selectedIds = new Set(batchSelectedIds);
     const batchEntries = entries.filter((entry) => selectedIds.has(entry.id));
-    if (batchEntries.length === 0) return;
+    if (batchEntries.length === 0) {
+      return;
+    }
     batchRunning.current = true;
     batchCancelled.current = false;
     setEhBatchProgress({ running: true, total: batchEntries.length, processed: 0, preparing: true, results: [] });
@@ -647,13 +713,14 @@ function App() {
           const detail = await call<Entry>(entryPath(entry.id));
           const batchLookup = batchEhLookup(detail.id, detail.versions);
           const versionId = batchLookup.versionId;
-          const response = await call<{ entry?: Entry; candidates: EhCandidate[]; autoBound?: boolean; refreshedBinding?: boolean }>(
+          const response = await call<{ entry?: Entry; candidates: Array<EhCandidate>; autoBound?: boolean; refreshedBinding?: boolean }>(
             batchLookup.path,
             'POST',
             ehBatchLookupBody(),
           );
-          if (response.entry) {
-            setSelected((current) => current?.id === entry.id ? mergeVersionDetails(current, response.entry!, versionId) : current);
+          const updatedEntry = response.entry;
+          if (updatedEntry) {
+            setSelected((current) => current?.id === entry.id ? mergeVersionDetails(current, updatedEntry, versionId) : current);
           }
           return response;
         },
@@ -666,7 +733,9 @@ function App() {
           processed: index,
         } : current),
         (result) => setEhBatchProgress((current) => {
-          if (!current) return current;
+          if (!current) {
+            return current;
+          }
           const title = result.item.effectiveTitle || effectiveTitle(result.item);
           return {
             ...current,
@@ -686,17 +755,17 @@ function App() {
       if (summary.processed > 0) {
         await refreshCurrentRef.current();
         try {
-          const tags = await call<{ tags: string[] }>('/api/tags');
+          const tags = await call<{ tags: Array<string> }>('/api/tags');
           setTagSuggestions(tags.tags);
         } catch { /* Batch results remain useful if tag suggestions fail to refresh. */ }
       }
-    } catch (caught) {
+    } catch (error_) {
       setEhBatchProgress((current) => current ? {
         ...current,
         running: false,
         preparing: false,
         currentTitle: undefined,
-        error: (caught as Error).message,
+        error: errorMessage(error_),
       } : current);
     } finally {
       batchRunning.current = false;
@@ -705,13 +774,17 @@ function App() {
   };
 
   const bindEh = async (binding: { url: string } | { gid: string; token: string; domain: string }) => {
-    if (!selected || !selectedVersion) return;
+    if (!selected || !selectedVersion) {
+      return;
+    }
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
       const updated = await call<Entry>(`${versionPath(versionId)}/eh-bind`, 'POST', binding);
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+          return;
+        }
       const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
         ehBindSource,
         entries.map((item) => item.id),
@@ -727,46 +800,64 @@ function App() {
       if (removedFromAutoFilter) {
         setBatchSelectedIds((ids) => ids.filter((id) => id !== entryId));
         const nextOffset = clampLibraryOffset(offset, Math.max(0, total - 1), 100);
-        if (nextOffset === offset) await refresh(rootId, nextOffset);
-        else setOffset(nextOffset);
+        if (nextOffset === offset) {
+          await refresh(rootId, nextOffset);
+        }
+        else {
+          setOffset(nextOffset);
+        }
       } else {
         await refreshCurrentRef.current();
       }
-      try { const tags = await call<{ tags: string[] }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
-    } catch (caught) {
+      try { const tags = await call<{ tags: Array<string> }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
+    } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhMessage((caught as Error).message);
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+        setEhMessage(errorMessage(error_));
+      }
     }
     finally {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhBusy(false);
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+          setEhBusy(false);
+        }
     }
   };
 
   const refreshEh = async () => {
-    if (!selected || !selectedVersion) return;
+    if (!selected || !selectedVersion) {
+      return;
+    }
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
       const updated = await call<Entry>(`${versionPath(versionId)}/eh-refresh`, 'POST', {});
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) return;
+        || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+          return;
+        }
       setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
       setEhMessage(updated.ehError || 'Metadata refreshed.');
       await refreshCurrentRef.current();
-      try { const tags = await call<{ tags: string[] }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
-    } catch (caught) {
+      try { const tags = await call<{ tags: Array<string> }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
+    } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhMessage((caught as Error).message);
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+        setEhMessage(errorMessage(error_));
+      }
     }
     finally {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
-        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) setEhBusy(false);
+        && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
+          setEhBusy(false);
+        }
     }
   };
 
   const findAttachTargets = async () => {
-    if (!selected || !attachQuery.trim()) return;
+    if (!selected || !attachQuery.trim()) {
+      return;
+    }
     const entryId = selected.id;
     const generation = selectionGeneration.current;
     setAttachBusy(true);
@@ -774,23 +865,36 @@ function App() {
     try {
       const find = async (bookStatus: 'active' | 'missing') => {
         const params = new URLSearchParams({ q: attachQuery.trim(), status: bookStatus, sort: 'title', limit: '100', offset: '0' });
-        return call<{ entries: Entry[] }>(`/api/entries?${params}`);
+        return call<{ entries: Array<Entry> }>(`/api/entries?${params}`);
       };
       const [active, missing] = await Promise.all([find('active'), find('missing')]);
-      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) return;
-      const byId = new Map([...active.entries, ...missing.entries].filter((entry) => entry.id !== selected.id).map((entry) => [entry.id, entry]));
+      if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
+        return;
+      }
+      const byId = new Map<string, Entry>();
+      for (const entry of [...active.entries, ...missing.entries]) {
+        if (entry.id !== selected.id) {
+          byId.set(entry.id, entry);
+        }
+      }
       setAttachTargets([...byId.values()]);
       setAttachSearched(true);
-    } catch (caught) {
-      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) setError((caught as Error).message);
+    } catch (error_) {
+      if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
+        setError(errorMessage(error_));
+      }
     } finally {
       setAttachBusy(false);
     }
   };
 
   const attachSelectedVersion = async (targetId: string) => {
-    if (!selected || !selectedVersion || !selectedVersion.versionId || ehBusy || savingEntryId) return;
-    if (!confirmDraftDiscard()) return;
+    if (!selected || !selectedVersion || !selectedVersion.versionId || ehBusy || savingEntryId) {
+      return;
+    }
+    if (!confirmDraftDiscard()) {
+      return;
+    }
     const sourceBookId = selected.id;
     const versionId = selectedVersion.versionId;
     const generation = selectionGeneration.current;
@@ -819,9 +923,9 @@ function App() {
       setAttachSearched(false);
       setNotice('Version attached. Its file and gallery details are now on the existing book.');
       await refreshCurrentRef.current();
-    } catch (caught) {
+    } catch (error_) {
       if (isCurrentSelection(sourceBookId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
-        setError((caught as Error).message);
+        setError(errorMessage(error_));
       }
     } finally {
       setAttachBusy(false);
@@ -830,17 +934,21 @@ function App() {
   };
 
   const saveEntry = async () => {
-    if (!selected || !draft || selected.id !== draft.entryId || savingEntryId || attachingEntryId === draft.entryId) return;
+    if (!selected || !draft || selected.id !== draft.entryId || savingEntryId || attachingEntryId === draft.entryId) {
+      return;
+    }
     const generation = selectionGeneration.current;
     const entryId = draft.entryId;
     const patch = entryPatch(draft);
-    if (Object.keys(patch).length === 0) return;
+    if (Object.keys(patch).length === 0) {
+      return;
+    }
     setSavingEntryId(entryId);
     let updated: Entry;
     try {
       updated = await call<Entry>(entryPath(entryId), 'PATCH', patch);
-    } catch (caught) {
-      setError((caught as Error).message);
+    } catch (error_) {
+      setError(errorMessage(error_));
       return;
     } finally {
       setSavingEntryId((current) => current === entryId ? null : current);
@@ -854,7 +962,7 @@ function App() {
     setNotice('Personal details saved.');
     await refreshCurrentRef.current();
     try {
-      const tags = await call<{ tags: string[] }>('/api/tags');
+      const tags = await call<{ tags: Array<string> }>('/api/tags');
       setTagSuggestions(tags.tags);
     } catch {
       // Tag suggestions are independent of saving personal details.
@@ -867,7 +975,7 @@ function App() {
         <div className="brand">Henshin</div>
         <nav className="nav">
           {(['Library', 'Roots & Scans', 'Settings'] as const).map((view) => (
-            <button
+            <button type="button"
               key={view}
               className={tab === view ? 'active' : ''}
               disabled={ehBatchProgress?.running}
@@ -882,7 +990,7 @@ function App() {
       {(error || notice) && (
         <div className={`notice ${error ? 'error' : 'success'}`}>
           {error || notice}
-          <button
+          <button type="button"
             style={{ float: 'right', padding: '2px 7px' }}
             onClick={() => {
               setError('');
@@ -897,13 +1005,13 @@ function App() {
       {tab === 'Library' && (
         <main className="content">
           <div className="row batch-toolbar">
-            <button disabled={ehBatchProgress?.running || entries.length === 0} onClick={() => setBatchSelectedIds(entries.map((entry) => entry.id))}>Select all on page</button>
-            <button disabled={ehBatchProgress?.running || !entries.some((entry) => !entry.ehGid || !entry.ehToken)} onClick={() => setBatchSelectedIds(entries.filter((entry) => !entry.ehGid || !entry.ehToken).map((entry) => entry.id))}>Select unbound</button>
-            <button disabled={ehBatchProgress?.running || batchSelectedIds.length === 0} onClick={() => setBatchSelectedIds([])}>Clear selection</button>
+            <button type="button" disabled={ehBatchProgress?.running || entries.length === 0} onClick={() => setBatchSelectedIds(entries.map((entry) => entry.id))}>Select all on page</button>
+            <button type="button" disabled={ehBatchProgress?.running || !entries.some((entry) => !entry.ehGid || !entry.ehToken)} onClick={() => setBatchSelectedIds(entries.filter((entry) => !entry.ehGid || !entry.ehToken).map((entry) => entry.id))}>Select unbound</button>
+            <button type="button" disabled={ehBatchProgress?.running || batchSelectedIds.length === 0} onClick={() => setBatchSelectedIds([])}>Clear selection</button>
             <span className="muted">{batchSelectedIds.length} selected on this page</span>
             {ehBatchProgress?.running
-              ? <button className="danger" onClick={cancelEhBatch}>Cancel batch</button>
-              : <button className="primary" disabled={!config.connection.url || !config.connection.tokenConfigured || batchSelectedIds.length === 0} onClick={() => void runEhBatch()}>Look up selected</button>}
+              ? <button type="button" className="danger" onClick={cancelEhBatch}>Cancel batch</button>
+              : <button type="button" className="primary" disabled={!config.connection.url || !config.connection.tokenConfigured || batchSelectedIds.length === 0} onClick={() => void runEhBatch()}>Look up selected</button>}
           </div>
           {ehBatchProgress && <section className="batch-summary" role="status" aria-live="polite">
             <p>{ehBatchProgress.running
@@ -933,17 +1041,19 @@ function App() {
               {searchText && <button type="button" onClick={() => { setSearchText(''); setQuery(''); setOffset(0); }}>Clear</button>}
             </form>
             <div className="tag-filter">
-              <select aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value as 'include' | 'exclude')}>
+              <select aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value === 'exclude' ? 'exclude' : 'include')}>
                 <option value="include">Include all</option><option value="exclude">Exclude</option>
               </select>
               <input list="tag-suggestions" aria-label="Filter by tag" placeholder="Type a tag and press Enter" value={tagInput}
-                onChange={(event) => setTagInput(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) return; if (event.key === 'Enter') { event.preventDefault(); addFilterTag(); } }} />
+                onChange={(event) => setTagInput(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) {
+                  return;
+                } if (event.key === 'Enter') { event.preventDefault(); addFilterTag(); } }} />
               <datalist id="tag-suggestions">{tagSuggestions.map((tag) => <option key={tag} value={tag} />)}</datalist>
-              <button onClick={addFilterTag}>Add tag</button>
+              <button type="button" onClick={addFilterTag}>Add tag</button>
             </div>
             <div className="chips">
               {[...includeTags.map((tag) => ({ tag, mode: 'include' as const })), ...excludeTags.map((tag) => ({ tag, mode: 'exclude' as const }))].map(({ tag, mode }) => (
-                <button key={`${mode}:${tag}`} className="filter-chip" onClick={() => { (mode === 'include' ? setIncludeTags : setExcludeTags)((tags) => tags.filter((item) => item !== tag)); setOffset(0); }}>
+                <button type="button" key={`${mode}:${tag}`} className="filter-chip" onClick={() => { (mode === 'include' ? setIncludeTags : setExcludeTags)((tags) => tags.filter((item) => item !== tag)); setOffset(0); }}>
                   {mode === 'include' ? '＋' : '−'} {tag} ×
                 </button>
               ))}
@@ -960,14 +1070,14 @@ function App() {
               <option value="active">Active</option>
               <option value="missing">Missing</option>
             </select>
-            <select aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { setEhBindSource(event.target.value as '' | 'auto'); setOffset(0); }}>
+            <select aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { setEhBindSource(event.target.value === 'auto' ? 'auto' : ''); setOffset(0); }}>
               <option value="">All gallery bindings</option>
               <option value="auto">Auto-matched only</option>
             </select>
             <select aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
               <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
             </select>
-            <button onClick={() => void refresh()}>Refresh</button>
+            <button type="button" onClick={() => void refresh()}>Refresh</button>
           </div>
 
           {!config.connection.url ? (
@@ -1016,8 +1126,8 @@ function App() {
 
           {(total > 0 || offset > 0) && <div className="pagination">
             {entries.length > 0 && <span className="muted">Showing {offset + 1}–{Math.min(offset + entries.length, total)} of {total}</span>}
-            <button disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Previous</button>
-            <button disabled={offset + entries.length >= total} onClick={() => setOffset(offset + 100)}>Next</button>
+            <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Previous</button>
+            <button type="button" disabled={offset + entries.length >= total} onClick={() => setOffset(offset + 100)}>Next</button>
           </div>}
 
           {selected && selectedVersion && draft && (
@@ -1051,24 +1161,28 @@ function App() {
                   {selectedVersion.ehGid && selectedVersion.ehToken ? <>
                     <a href={`https://${selectedVersion.ehDomain || 'e-hentai.org'}/g/${selectedVersion.ehGid}/${selectedVersion.ehToken}/`} target="_blank" rel="noreferrer">https://{selectedVersion.ehDomain || 'e-hentai.org'}/g/{selectedVersion.ehGid}/{selectedVersion.ehToken}/</a>
                     <div className="row"><span className={selectedVersion.ehBindSource === 'auto' ? 'status' : 'muted'}>{selectedVersion.ehBindSource === 'auto' ? 'Auto-matched' : selectedVersion.ehBindSource === 'manual' ? 'Manual match' : 'Source not recorded'}</span><span className="muted">{selectedVersion.ehDisplayTitle || selectedVersion.ehTitle || selectedVersion.ehTitleJpn || 'No source title'} · Refreshed {formatTimestamp(selectedVersion.ehRefreshedAt)}</span></div>
-                    {selectedVersion.ehBindSource === 'auto' && <button disabled={ehBusy} onClick={() => void bindEh({ gid: selectedVersion.ehGid!, token: selectedVersion.ehToken!, domain: selectedVersion.ehDomain || 'e-hentai.org' })}>Confirm this match</button>}
-                    <div className="row"><button disabled={ehBusy} onClick={() => void refreshEh()}>Refresh metadata</button></div>
+                    {selectedVersion.ehBindSource === 'auto' && selectedVersion.ehGid && selectedVersion.ehToken && <button type="button" disabled={ehBusy} onClick={() => {
+                      if (selectedVersion.ehGid && selectedVersion.ehToken) {
+                        void bindEh({ gid: selectedVersion.ehGid, token: selectedVersion.ehToken, domain: selectedVersion.ehDomain || 'e-hentai.org' });
+                      }
+                    }}>Confirm this match</button>}
+                    <div className="row"><button type="button" disabled={ehBusy} onClick={() => void refreshEh()}>Refresh metadata</button></div>
                   </> : <p className="muted">No gallery bound.</p>}
                   <label className="field"><span>Optional search query</span><input value={ehQuery} onChange={(event) => setEhQuery(event.target.value)} placeholder={selectedVersion.title} /></label>
-                  <label className="field"><span>Site for this search</span><select value={ehLookupSite} onChange={(event) => setEhLookupSite(event.target.value as '' | EhSettings['site'])}><option value="">Use server preference ({ehSettings.site})</option><option value="e-hentai.org">e-hentai.org</option><option value="exhentai.org">exhentai.org</option></select></label>
-                  <div className="row"><button disabled={ehBusy} onClick={() => void lookupEh('auto')}>Search with server preferences</button>
-                    <button disabled={ehBusy || !ehQuery.trim()} onClick={() => void lookupEh('title')}>Search explicit query</button>
-                    <button disabled={ehBusy || !selectedVersion.coverSha1} onClick={() => void lookupEh('cover')}>Search by cover</button>
+                  <label className="field"><span>Site for this search</span><select value={ehLookupSite} onChange={(event) => { const value = event.target.value; setEhLookupSite(value === 'e-hentai.org' || value === 'exhentai.org' ? value : ''); }}><option value="">Use server preference ({ehSettings.site})</option><option value="e-hentai.org">e-hentai.org</option><option value="exhentai.org">exhentai.org</option></select></label>
+                  <div className="row"><button type="button" disabled={ehBusy} onClick={() => void lookupEh('auto')}>Search with server preferences</button>
+                    <button type="button" disabled={ehBusy || !ehQuery.trim()} onClick={() => void lookupEh('title')}>Search explicit query</button>
+                    <button type="button" disabled={ehBusy || !selectedVersion.coverSha1} onClick={() => void lookupEh('cover')}>Search by cover</button>
                   </div>
                   {ehBusy && <p className="muted">Contacting E-Hentai…</p>}
                   {ehCandidates.length > 0 && <div className="eh-candidates" aria-label="E-Hentai search candidates">{ehCandidates.map((candidate) => <div className="eh-candidate" key={`${candidate.gid}/${candidate.token}`}>
                     <a href={candidate.url} target="_blank" rel="noreferrer">{candidate.title}</a><div className="muted">Gallery {candidate.gid}</div>
                     {selectedVersion.ehGid === candidate.gid && selectedVersion.ehToken === candidate.token && selectedVersion.ehDomain === candidate.domain
                       ? <span className="muted">Currently bound</span>
-                      : <button disabled={ehBusy} onClick={() => void bindEh({ gid: candidate.gid, token: candidate.token, domain: candidate.domain })}>Choose this gallery</button>}
+                      : <button type="button" disabled={ehBusy} onClick={() => void bindEh({ gid: candidate.gid, token: candidate.token, domain: candidate.domain })}>Choose this gallery</button>}
                   </div>)}</div>}
                   <label className="field"><span>Bind or correct with a gallery URL</span><input value={ehUrl} onChange={(event) => setEhUrl(event.target.value)} placeholder="https://e-hentai.org/g/618395/0439fa3666/" /></label>
-                  <button disabled={ehBusy || !ehUrl.trim()} onClick={() => void bindEh({ url: ehUrl.trim() })}>{selectedVersion.ehGid ? 'Bind / rebind URL' : 'Bind gallery URL'}</button>
+                  <button type="button" disabled={ehBusy || !ehUrl.trim()} onClick={() => void bindEh({ url: ehUrl.trim() })}>{selectedVersion.ehGid ? 'Bind / rebind URL' : 'Bind gallery URL'}</button>
                   {ehMessage && <p className="muted" role="status">{ehMessage}</p>}
                   {selectedVersion.ehError && <p className="notice error" role="status">{selectedVersion.ehError}</p>}
                 </section>
@@ -1077,12 +1191,14 @@ function App() {
                   <label className="field"><span>Custom title</span><input value={draft.customTitle} disabled={personalDetailsDisabled} onChange={(event) => setDraft(updateEntryDraft(draft, { customTitle: event.target.value }))} placeholder="Use source title when empty" /></label>
                   <label className="field"><span>Note</span><textarea rows={4} value={draft.note} disabled={personalDetailsDisabled} onChange={(event) => setDraft(updateEntryDraft(draft, { note: event.target.value }))} /></label>
                   <div className="field"><span>Tags</span><div className="chips">
-                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).eh.map((tag) => <span className="tag-chip" key={`eh:${tag}`}>{tag}<button disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: [...draft.hiddenTags, tag] }))}>Hide</button></span>)}
-                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).local.map((tag) => <span className="tag-chip" key={`local:${tag}`}>{tag}<button aria-label={`Remove ${tag}`} disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { localTags: draft.localTags.filter((item) => item !== tag) }))}>×</button></span>)}
-                    {draft.hiddenTags.map((tag) => <span className="tag-chip hidden-tag" key={`hidden:${tag}`}>{tag}<button disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: draft.hiddenTags.filter((item) => item !== tag) }))}>Restore</button></span>)}
+                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).eh.map((tag) => <span className="tag-chip" key={`eh:${tag}`}>{tag}<button type="button" disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: [...draft.hiddenTags, tag] }))}>Hide</button></span>)}
+                    {effectiveTagOrigins({ ehTags: selectedVersion.ehTags || [], localTags: draft.localTags, hiddenTags: draft.hiddenTags }).local.map((tag) => <span className="tag-chip" key={`local:${tag}`}>{tag}<button type="button" aria-label={`Remove ${tag}`} disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { localTags: draft.localTags.filter((item) => item !== tag) }))}>×</button></span>)}
+                    {draft.hiddenTags.map((tag) => <span className="tag-chip hidden-tag" key={`hidden:${tag}`}>{tag}<button type="button" disabled={personalDetailsDisabled} onClick={() => setDraft(updateEntryDraft(draft, { hiddenTags: draft.hiddenTags.filter((item) => item !== tag) }))}>Restore</button></span>)}
                   </div></div>
-                  <div className="row"><input list="tag-suggestions" aria-label="Add personal tag" placeholder="Add personal tag" value={editTag} disabled={personalDetailsDisabled} onChange={(event) => setEditTag(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) return; if (event.key === 'Enter' && editTag.trim()) { event.preventDefault(); const tag = editTag.trim(); if (!draft.localTags.includes(tag)) setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] })); setEditTag(''); } }} /><button disabled={personalDetailsDisabled} onClick={() => { const tag = editTag.trim(); if (tag && !draft.localTags.includes(tag)) setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] })); setEditTag(''); }}>Add local tag</button></div>
-                  <div className="row"><button className="primary" disabled={!draft.dirty || personalDetailsDisabled} onClick={() => void saveEntry()}>Save</button><button disabled={!draft.dirty || personalDetailsDisabled} onClick={() => setDraft(entryDraft(selected))}>Discard</button></div>
+                  <div className="row"><input list="tag-suggestions" aria-label="Add personal tag" placeholder="Add personal tag" value={editTag} disabled={personalDetailsDisabled} onChange={(event) => setEditTag(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) {
+                    return;
+                  } if (event.key === 'Enter' && editTag.trim()) { event.preventDefault(); const tag = editTag.trim(); if (!draft.localTags.includes(tag)) {setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] }));} setEditTag(''); } }} /><button type="button" disabled={personalDetailsDisabled} onClick={() => { const tag = editTag.trim(); if (tag && !draft.localTags.includes(tag)) {setDraft(updateEntryDraft(draft, { localTags: [...draft.localTags, tag] }));} setEditTag(''); }}>Add local tag</button></div>
+                  <div className="row"><button type="button" className="primary" disabled={!draft.dirty || personalDetailsDisabled} onClick={() => void saveEntry()}>Save</button><button type="button" disabled={!draft.dirty || personalDetailsDisabled} onClick={() => setDraft(entryDraft(selected))}>Discard</button></div>
                 </section>
                 <div className="row">
                   <select
@@ -1096,18 +1212,20 @@ function App() {
                       </option>
                     ))}
                   </select>
-                  <button className="primary" disabled={selectedVersion.status !== 'active'} onClick={() => void openEntry(selectedVersion)}>
+                  <button type="button" className="primary" disabled={selectedVersion.status !== 'active'} onClick={() => void openEntry(selectedVersion)}>
                     Open
                   </button>
-                  <button onClick={() => { if (!confirmDraftDiscard()) return; selectionGeneration.current += 1; versionSelectionGeneration.current += 1; selectedEntryIdRef.current = null; selectedVersionIdRef.current = ''; setSelectedVersionId(''); setSelected(null); setDraft(null); setSavingEntryId(null); }}>Close</button>
+                  <button type="button" onClick={() => { if (!confirmDraftDiscard()) {
+                    return;
+                  } selectionGeneration.current += 1; versionSelectionGeneration.current += 1; selectedEntryIdRef.current = null; selectedVersionIdRef.current = ''; setSelectedVersionId(''); setSelected(null); setDraft(null); setSavingEntryId(null); }}>Close</button>
                 </div>
                 {selected.versions?.length === 1 && <section className="editor-section">
                   <h3>Attach this file to another book</h3>
                   {canAttachSingleVersionSource(selected) ? <>
                     <p className="muted">Find an active or missing book to add this file as another version. A source with a saved custom title, note, or personal tag cannot be attached; previous opens are retained.</p>
-                    <div className="row"><input aria-label="Find a book to attach to" placeholder="Search books by title or filename" value={attachQuery} onChange={(event) => { setAttachQuery(event.target.value); setAttachSearched(false); setAttachTargets([]); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void findAttachTargets(); } }} /><button disabled={attachBusy || !attachQuery.trim()} onClick={() => void findAttachTargets()}>{attachBusy ? 'Searching…' : 'Find books'}</button></div>
+                    <div className="row"><input aria-label="Find a book to attach to" placeholder="Search books by title or filename" value={attachQuery} onChange={(event) => { setAttachQuery(event.target.value); setAttachSearched(false); setAttachTargets([]); }} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void findAttachTargets(); } }} /><button type="button" disabled={attachBusy || !attachQuery.trim()} onClick={() => void findAttachTargets()}>{attachBusy ? 'Searching…' : 'Find books'}</button></div>
                     {attachSearched && !attachBusy && attachTargets.length === 0 && <p className="muted" role="status">No matching active or missing books found.</p>}
-                    {!!attachTargets.length && <div className="eh-candidates" aria-label="Books to attach this file to">{attachTargets.map((target) => <div className="eh-candidate" key={target.id}><strong>{target.effectiveTitle || effectiveTitle(target)}</strong><div className="muted">{target.status} · {target.relativePath}</div><button disabled={attachBusy || ehBusy || savingEntryId === draft.entryId} onClick={() => void attachSelectedVersion(target.id)}>Attach this version</button></div>)}</div>}
+                    {!!attachTargets.length && <div className="eh-candidates" aria-label="Books to attach this file to">{attachTargets.map((target) => <div className="eh-candidate" key={target.id}><strong>{target.effectiveTitle || effectiveTitle(target)}</strong><div className="muted">{target.status} · {target.relativePath}</div><button type="button" disabled={attachBusy || ehBusy || savingEntryId === draft.entryId} onClick={() => void attachSelectedVersion(target.id)}>Attach this version</button></div>)}</div>}
                   </> : <p className="muted">Clear this book’s saved custom title, note, and personal tags before attaching its file to another book. Previous opens are retained.</p>}
                 </section>}
               </div>
@@ -1125,7 +1243,7 @@ function App() {
                 <div className="row">
                   <strong>{root.label}</strong>
                   <span className="muted">{root.serverPath}</span>
-                  <button
+                  <button type="button"
                     onClick={() =>
                       setRootEdit({
                         id: root.id,
@@ -1136,8 +1254,8 @@ function App() {
                   >
                     Edit
                   </button>
-                  <button onClick={() => void startScan(root.id)}>Scan now</button>
-                  <button className="danger" onClick={() => void removeRoot(root)}>
+                  <button type="button" onClick={() => void startScan(root.id)}>Scan now</button>
+                  <button type="button" className="danger" onClick={() => void removeRoot(root)}>
                     Remove
                   </button>
                 </div>
@@ -1159,10 +1277,10 @@ function App() {
                       }
                     />
                     <div className="row">
-                      <button className="primary" onClick={() => void saveRootEdit()}>
+                      <button type="button" className="primary" onClick={() => void saveRootEdit()}>
                         Save changes
                       </button>
-                      <button onClick={() => setRootEdit(null)}>Cancel</button>
+                      <button type="button" onClick={() => setRootEdit(null)}>Cancel</button>
                     </div>
                   </div>
                 )}
@@ -1189,7 +1307,7 @@ function App() {
                 set={(value) => setNewRoot({ ...newRoot, exclusions: value })}
               />
             </div>
-            <button className="primary" onClick={() => void addRoot()}>
+            <button type="button" className="primary" onClick={() => void addRoot()}>
               Add root
             </button>
           </section>
@@ -1250,7 +1368,7 @@ function App() {
               />
             </div>
             <div className="row">
-              <button className="primary" onClick={() => void testConnection()}>
+              <button type="button" className="primary" onClick={() => void testConnection()}>
                 Save and test connection
               </button>
               {health && <span className="muted">{health}</span>}
@@ -1259,7 +1377,7 @@ function App() {
 
           <section className="form">
             <h2>E-Hentai / ExHentai lookup</h2>
-            <label className="field"><span>Default site</span><select value={ehSettings.site} onChange={(event) => setEhSettings({ ...ehSettings, site: event.target.value as EhSettings['site'] })}><option value="e-hentai.org">e-hentai.org</option><option value="exhentai.org">exhentai.org</option></select></label>
+                    <label className="field"><span>Default site</span><select value={ehSettings.site} onChange={(event) => setEhSettings({ ...ehSettings, site: event.target.value === 'exhentai.org' ? 'exhentai.org' : 'e-hentai.org' })}><option value="e-hentai.org">e-hentai.org</option><option value="exhentai.org">exhentai.org</option></select></label>
             <label className="field"><span>Preferred language</span><input value={ehSettings.language} onChange={(event) => setEhSettings({ ...ehSettings, language: event.target.value })} placeholder="Any language" /></label>
             <div className="setting-options">
               <label><input type="checkbox" checked={ehSettings.useThumbnails} onChange={(event) => setEhSettings({ ...ehSettings, useThumbnails: event.target.checked })} /> Try cover search first, then fall back to title</label>
@@ -1273,7 +1391,7 @@ function App() {
             <label className="field"><span>Named EH login cookies</span><input type="password" autoComplete="new-password" value={ehCookieHeader} onChange={(event) => setEhCookieHeader(event.target.value)} placeholder="Paste the server-supported name=value cookies" /></label>
             <label><input type="checkbox" checked={ehSettings.sendCookiesToEHentai} onChange={(event) => setEhSettings({ ...ehSettings, sendCookiesToEHentai: event.target.checked })} /> Send configured cookies to public e-hentai.org searches</label>
             <p className="muted">This opt-in applies only to searches on e-hentai.org. Cookies are write-only and are never returned to the desktop.</p>
-            <div className="row"><button className="primary" onClick={() => void saveEhSettings()}>Save lookup settings</button><button disabled={!ehSettings.credentialsConfigured} onClick={() => void saveEhSettings(true)}>Clear credentials</button>{ehSettingsMessage && <span className="muted" role="status">{ehSettingsMessage}</span>}</div>
+            <div className="row"><button type="button" className="primary" onClick={() => void saveEhSettings()}>Save lookup settings</button><button type="button" disabled={!ehSettings.credentialsConfigured} onClick={() => void saveEhSettings(true)}>Clear credentials</button>{ehSettingsMessage && <span className="muted" role="status">{ehSettingsMessage}</span>}</div>
           </section>
 
           <section className="form">
@@ -1297,7 +1415,7 @@ function App() {
                   <span className="muted" style={{ flex: 1 }}>
                     {config.mappings[root.id] || 'Not mapped'}
                   </span>
-                  <button onClick={() => void chooseLocalFolder(root.id)}>
+                  <button type="button" onClick={() => void chooseLocalFolder(root.id)}>
                     Choose local folder
                   </button>
                 </div>
@@ -1308,7 +1426,7 @@ function App() {
           <section className="form">
             <div className="row">
               <h2 style={{ flex: 1 }}>External readers</h2>
-              <button onClick={addReader}>Add reader</button>
+              <button type="button" onClick={addReader}>Add reader</button>
             </div>
             {config.readers.map((candidate) => (
               <div className="scan row" key={candidate.id}>
@@ -1316,7 +1434,7 @@ function App() {
                   <strong>{candidate.name}</strong>
                   {candidate.isDefault && <span className="status"> Default</span>}
                 </span>
-                <button
+                <button type="button"
                   onClick={() => {
                     setReader(candidate);
                     setReaderArgs(candidate.args.join('\n'));
@@ -1324,7 +1442,7 @@ function App() {
                 >
                   Edit
                 </button>
-                <button
+                <button type="button"
                   onClick={() =>
                     void saveReaderList(
                       config.readers.filter((item) => item.id !== candidate.id),
@@ -1333,7 +1451,7 @@ function App() {
                 >
                   Delete
                 </button>
-                <button
+                <button type="button"
                   onClick={() =>
                     void saveReaderList(
                       config.readers.map((item) => ({
@@ -1361,7 +1479,7 @@ function App() {
                   onChange={(event) =>
                     setReader({
                       ...reader,
-                      mode: event.target.value as Reader['mode'],
+                      mode: event.target.value === 'system' ? 'system' : 'executable',
                     })
                   }
                 >
@@ -1383,10 +1501,13 @@ function App() {
                       }
                     />
                   </label>
-                  <button
-                    onClick={async () => {
-                      const executable = await window.henshin.chooseExecutable();
-                      if (executable) setReader({ ...reader, executable });
+                  <button type="button"
+                    onClick={() => {
+                      void window.henshin.chooseExecutable().then((executable) => {
+                        if (executable) {
+                          setReader({ ...reader, executable });
+                        }
+                      });
                     }}
                   >
                     Choose executable
@@ -1413,7 +1534,7 @@ function App() {
               />
               Use as default reader
             </label>
-            <button className="primary" onClick={() => void saveReader()}>
+            <button type="button" className="primary" onClick={() => void saveReader()}>
               Save reader
             </button>
           </section>
@@ -1449,4 +1570,8 @@ function Field({
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+const root = document.getElementById('root');
+if (!root) {
+  throw new Error('Could not find the renderer root element.');
+}
+createRoot(root).render(<App />);

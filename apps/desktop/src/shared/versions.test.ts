@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionOpenBody, versionPath } from './versions.js';
 
-test('card opening defaults to an active version, or the first version when all are missing', () => {
+void test('card opening defaults to an active version, or the first version when all are missing', () => {
   const versions = [
     { versionId: 'missing-old', status: 'missing' },
     { versionId: 'active-copy', status: 'active' },
@@ -12,7 +12,7 @@ test('card opening defaults to an active version, or the first version when all 
   assert.equal(defaultVersionId('book'), 'book');
 });
 
-test('batch EH lookup targets the active version when an older version is missing', () => {
+void test('batch EH lookup targets the active version when an older version is missing', () => {
   const lookup = batchEhLookup('book', [
     { versionId: 'old-missing', status: 'missing' },
     { versionId: 'new-active', status: 'active' },
@@ -23,13 +23,13 @@ test('batch EH lookup targets the active version when an older version is missin
   });
 });
 
-test('EH results are current only for the same selected version generation', () => {
+void test('EH results are current only for the same selected version generation', () => {
   assert.equal(isCurrentVersionAction('version-a', 'version-a', 3, 3), true);
   assert.equal(isCurrentVersionAction('version-a', 'version-b', 3, 4), false);
   assert.equal(isCurrentVersionAction('version-a', 'version-a', 3, 4), false);
 });
 
-test('selected file requests use the encoded version routes and open body', () => {
+void test('selected file requests use the encoded version routes and open body', () => {
   assert.equal(versionPath('version/2'), '/api/versions/version%2F2');
   assert.equal(attachVersionPath('book/1'), '/api/entries/book%2F1/versions');
   assert.deepEqual(attachVersionBody('v-2'), { versionId: 'v-2' });
@@ -38,7 +38,7 @@ test('selected file requests use the encoded version routes and open body', () =
   });
 });
 
-test('version updates preserve the book editor and other file versions', () => {
+void test('version updates preserve the book editor and other file versions', () => {
   const book = {
     id: 'book', customTitle: 'Personal title', note: 'Shared note', openCount: 4,
     versions: [
