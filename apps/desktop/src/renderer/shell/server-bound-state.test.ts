@@ -6,7 +6,7 @@ import { bookDetailSessionAtom, entryDraftAtom, lookupSessionAtom } from '../det
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
 import { batchNavigationLockAtom, batchSelectedIdsAtom, ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { resetEhLookupBatchForServerSwitch } from '../library/eh-batch-runner.js';
-import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, resetLibraryBrowseState } from '../library/library-browse-state.js';
+import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom, resetLibraryBrowseState } from '../library/library-browse-state.js';
 import { newRootDraftAtom, resetRootState, rootEditDraftAtom } from '../roots-scans/root-state.js';
 
 function withConfirm(answer: boolean, action: () => void): void {
@@ -28,8 +28,11 @@ void test('server-bound feature resets clear only their own state', () => {
   store.set(libraryRootIdAtom, 'root');
   store.set(libraryStatusAtom, 'missing');
   store.set(librarySortAtom, 'title');
+  store.set(libraryOrderAtom, 'desc');
   store.set(libraryOffsetAtom, 40);
   store.set(libraryEhBindSourceAtom, 'auto');
+  store.set(libraryUnboundAtom, true);
+  store.set(libraryHasIndexErrorAtom, true);
 
   store.set(batchSelectedIdsAtom, ['entry']);
   store.set(ehBatchProgressAtom, { type: 'start', total: 1 });
@@ -51,8 +54,9 @@ void test('server-bound feature resets clear only their own state', () => {
   assert.deepEqual([
     store.get(librarySearchTextAtom), store.get(libraryQueryAtom), store.get(libraryIncludeTagsAtom),
     store.get(libraryExcludeTagsAtom), store.get(libraryRootIdAtom), store.get(libraryStatusAtom),
-    store.get(librarySortAtom), store.get(libraryOffsetAtom), store.get(libraryEhBindSourceAtom),
-  ], ['', '', [], [], '', 'active', 'added', 0, '']);
+    store.get(librarySortAtom), store.get(libraryOrderAtom), store.get(libraryOffsetAtom), store.get(libraryEhBindSourceAtom),
+    store.get(libraryUnboundAtom), store.get(libraryHasIndexErrorAtom),
+  ], ['', '', [], [], '', 'active', 'added', '', 0, '', false, false]);
   assert.equal(store.get(entryDraftAtom), bookDraft);
   assert.equal(store.get(newRootDraftAtom), rootDraft);
 

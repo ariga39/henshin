@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useSetAtom } from 'jotai';
-import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom } from './library-browse-state.js';
+import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { rootsQueryOptions, tagsQueryOptions } from '../domain/query-options.js';
@@ -16,8 +16,11 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
   const [rootId, setRootId] = useAtom(libraryRootIdAtom);
   const [status, setStatus] = useAtom(libraryStatusAtom);
   const [sort, setSort] = useAtom(librarySortAtom);
+  const [order, setOrder] = useAtom(libraryOrderAtom);
   const setOffset = useSetAtom(libraryOffsetAtom);
   const [ehBindSource, setEhBindSource] = useAtom(libraryEhBindSourceAtom);
+  const [unbound, setUnbound] = useAtom(libraryUnboundAtom);
+  const [hasIndexError, setHasIndexError] = useAtom(libraryHasIndexErrorAtom);
   const [composing, setComposing] = useState(false);
   const [tagInput, setTagInput] = useState('');
   const [tagMode, setTagMode] = useState<'include' | 'exclude'>('include');
@@ -77,8 +80,13 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
     <select className="[font:inherit]" aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { setEhBindSource(event.target.value === 'auto' ? 'auto' : ''); setOffset(0); }}>
       <option value="">All gallery bindings</option><option value="auto">Auto-matched only</option>
     </select>
+    <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={unbound} onChange={(event) => { setUnbound(event.target.checked); setOffset(0); }} /> Unbound gallery</label>
+    <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={hasIndexError} onChange={(event) => { setHasIndexError(event.target.checked); setOffset(0); }} /> Indexing errors</label>
     <select className="[font:inherit]" aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
       <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
+    </select>
+    <select className="[font:inherit]" aria-label="Sort order" value={order} onChange={(event) => { setOrder(event.target.value as '' | 'asc' | 'desc'); setOffset(0); }}>
+      <option value="">Default order</option><option value="asc">Ascending</option><option value="desc">Descending</option>
     </select>
     <Button type="button" variant="outline" onClick={() => void queryClient.refetchQueries({ queryKey: ['server', serverOrigin], type: 'active' })}>Refresh</Button>
   </div>;

@@ -177,7 +177,7 @@ The scanner creates one book and one version for a newly discovered path. `GET /
 
 An independently scanned version can be attached with `POST /api/entries/:bookId/versions` and `{ "versionId": "..." }`. The source version retains its path, availability, cover, page count, and EH fields. Book edits remain on the target book. A source book with custom edits, tags, or multiple versions returns `409`; source opening events, count, and latest-opened time transfer to the target so a version opened for a quick check can still be attached. No file is moved or modified. The same operation restores an all-missing book when the newly attached version is active.
 
-The legacy book EH routes use the same active-first representative as the flattened response. The explicit `/api/versions/:id/eh-*` routes always act on the requested version.
+The legacy book EH routes use the same active-first representative as the flattened response. The explicit `/api/versions/:id/eh-*` routes always act on the requested version. `GET /api/entries?unbound=true` matches books whose representative version has no gallery binding; `unbound=false` matches bound representatives. `hasIndexError=true` matches a book when any version has an indexing error, and `false` excludes those books. The optional `order=asc|desc` reverses the selected sort key while retaining the existing default direction when omitted. Filter and order changes reset the desktop list to its first page.
 
 ### Three-Layer Metadata Precedence
 
@@ -301,7 +301,7 @@ All `/api/*` routes require `Authorization: Bearer <token>` and return JSON (exc
 | `DELETE /api/roots/:id` | Remove an empty root configuration (non-empty roots return `409`; files on disk are never touched) |
 | `POST /api/roots/:id/scan` | Start an independent background scan for a root |
 | `GET /api/scans` | Read current/recent scan progress and errors |
-| `GET /api/entries` | Search (`q`), filter (`includeTags`, `excludeTags`, `rootId`, `status`, `ehBindSource`), sort, and paginate |
+| `GET /api/entries` | Search (`q`), filter (`includeTags`, `excludeTags`, `rootId`, `status`, `ehBindSource`, `unbound`, `hasIndexError`), sort (`sort`, `order`), and paginate |
 | `GET /api/entries/:id` | Get full entry details including effective tags and overrides |
 | `POST /api/entries/:id/versions` | Attach an independently indexed version by `versionId`; preserve file metadata and safely transfer source opening history |
 | `PATCH /api/entries/:id` | Update `custom_title`, `note`, or local/hidden tags |
