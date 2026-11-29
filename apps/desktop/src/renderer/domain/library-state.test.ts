@@ -315,6 +315,11 @@ void test('personal title precedence and effective tag origins are preserved', (
   assert.deepEqual(effectiveTagOrigins({ ehTags: ['eh:keep', 'eh:hidden'], localTags: ['local:keep', 'eh:hidden'], hiddenTags: ['eh:hidden'] }), {
     eh: ['eh:keep'], local: ['local:keep'],
   });
+  assert.deepEqual(effectiveTagOrigins({
+    ehTags: ['uploader:MixedCase', 'artist:Visible'],
+    localTags: ['personal:Visible'],
+    hiddenTags: ['UPLOADER:mixedcase'],
+  }), { eh: ['artist:Visible'], local: ['personal:Visible'] });
 });
 
 void test('batch progress reducer keeps navigation locked only while the serial run is active', () => {

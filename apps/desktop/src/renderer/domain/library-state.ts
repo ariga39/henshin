@@ -465,8 +465,10 @@ export function effectiveTagOrigins(input: {
   localTags: Array<string>;
   hiddenTags: Array<string>;
 }): TagOrigins {
+  const hiddenTags = new Set(input.hiddenTags.map((tag) => tag.normalize('NFKC').toLowerCase()));
+  const isVisible = (tag: string) => !hiddenTags.has(tag.normalize('NFKC').toLowerCase());
   return {
-    eh: input.ehTags.filter((tag) => !input.hiddenTags.includes(tag)),
-    local: input.localTags.filter((tag) => !input.hiddenTags.includes(tag)),
+    eh: input.ehTags.filter(isVisible),
+    local: input.localTags.filter(isVisible),
   };
 }

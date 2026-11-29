@@ -1230,6 +1230,12 @@ async fn eh_lookup(
     };
     let site = settings_snapshot.site.clone();
     let cookie = settings_snapshot.cookie_header.clone();
+    if site == "exhentai.org" && cookie.is_none() {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "ExHentai lookup requires configured login cookies",
+        );
+    }
     if !matches!(mode, "title" | "cover" | "auto") {
         return err(
             StatusCode::BAD_REQUEST,
@@ -1327,7 +1333,7 @@ async fn eh_lookup(
                 queries.push(("gid", gid, false));
             }
         }
-        let mut title_query = format!("\"{title}\"");
+        let mut title_query = format!("\"{}\"", title.replace('"', ""));
         if let Some(artist) = artist
             .and_then(|tag| tag.strip_prefix("artist:").map(str::to_owned))
             .filter(|artist| artist.is_ascii())
@@ -2042,7 +2048,7 @@ mod tests {
     use crate::eh::EhClient;
     use axum::{body::Body, http::Request};
     use image::{ImageBuffer, Rgb};
-    use std::io::Write;
+    use std::{io::Write, time::Duration};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -2688,6 +2694,76 @@ mod tests {
                 .count(),
             4
         );
+    }
+
+    #[tokio::test]
+    async fn manual_and_automatic_title_queries_use_their_intended_search_expressions() {
+        let (base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 2).await;
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::new(&base, &base).unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "manual", "root", "manual.zip", "Manual filename");
+            seed_entry(&conn, "auto", "root", "auto.zip", "A \"Quoted\" Book");
+        }
+        let app = router(Arc::new(state));
+        let (status, _) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/manual/eh-lookup",
+            Some(r#"{"mode":"title","query":"Manual search expression"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, _) = api(
+            app,
+            "POST",
+            "/api/entries/auto/eh-lookup",
+            Some(r#"{"mode":"auto"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let requests = mock.await.unwrap();
+        assert!(requests[0].contains("f_search=Manual+search+expression"));
+        assert!(!requests[0].contains("f_search=%22Manual"));
+        assert!(requests[1].contains("f_search=%22A+Quoted+Book%22"));
+        assert!(!requests[1].contains("%22Quoted%22"));
+    }
+
+    #[tokio::test]
+    async fn exhentai_without_cookies_fails_before_contacting_upstream() {
+        let (base, mut mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 1).await;
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::new(&base, &base).unwrap();
+        state.eh_settings.lock().unwrap().site = "exhentai.org".into();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "Book");
+        }
+        let (status, error) = api(
+            router(Arc::new(state)),
+            "POST",
+            "/api/entries/entry/eh-lookup",
+            Some(r#"{"mode":"title","query":"Book"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error["error"],
+            "ExHentai lookup requires configured login cookies"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut mock)
+                .await
+                .is_err()
+        );
+        mock.abort();
     }
 
     #[tokio::test]
