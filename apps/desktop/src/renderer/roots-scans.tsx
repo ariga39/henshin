@@ -188,17 +188,27 @@ export function RootsScansPage({ serverOrigin }: { serverOrigin: string }) {
     setNewRoot={setNewRoot}
     rootEdit={rootEdit}
     setRootEdit={setRootEdit}
-    onAddRoot={() => addMutation.mutate()}
+    onAddRoot={() => {
+      setError('');
+      addMutation.mutate();
+    }}
     onEditRoot={(root) => setRootEdit({
       id: root.id,
       label: root.label,
       exclusions: root.exclusions.join(', '),
     })}
-    onSaveEdit={() => editMutation.mutate()}
+    onSaveEdit={() => {
+      setError('');
+      editMutation.mutate();
+    }}
     onCancelEdit={() => setRootEdit(null)}
-    onStartScan={(root) => scanMutation.mutate(root)}
+    onStartScan={(root) => {
+      setError('');
+      scanMutation.mutate(root);
+    }}
     onRemoveRoot={(root) => {
       if (confirm(`Remove root “${root.label}” from Henshin? Files are not changed.`)) {
+        setError('');
         removeMutation.mutate(root);
       }
     }} />;

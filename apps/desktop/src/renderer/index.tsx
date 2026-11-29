@@ -175,16 +175,23 @@ function App() {
     }
   };
 
-  const refresh = async (rootFilter = rootId, pageOffset = offset, connectionOrigin = serverOrigin) => {
+  const refresh = async (
+    rootFilter = rootId,
+    pageOffset = offset,
+    connectionOrigin = serverOrigin,
+    refreshServerQueries = true,
+  ) => {
     const generation = ++refreshGeneration.current;
     setError('');
     try {
       const filters = { q: query, includeTags, excludeTags, rootId: rootFilter, status, sort, limit: 100, offset: pageOffset };
       const queryString = libraryQuery(ehBindSource ? { ...filters, ehBindSource } : filters);
-      await Promise.all([
-        queryClient.fetchQuery(rootsQueryOptions(connectionOrigin)),
-        queryClient.fetchQuery(scansQueryOptions(connectionOrigin)),
-      ]);
+      if (refreshServerQueries) {
+        await Promise.all([
+          queryClient.fetchQuery(rootsQueryOptions(connectionOrigin)),
+          queryClient.fetchQuery(scansQueryOptions(connectionOrigin)),
+        ]);
+      }
       if (generation !== refreshGeneration.current) {
         return;
       }
@@ -226,6 +233,8 @@ function App() {
   };
   refreshCurrentRef.current = () => refresh();
   refreshServerRef.current = () => refresh('', 0, serverOrigin);
+  const refreshProgressRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  refreshProgressRef.current = () => refresh(rootId, offset, serverOrigin, false);
 
   const loadTagSuggestions = async (requestIdentity = connectionRequestIdentity.current) => {
     try {
@@ -297,13 +306,19 @@ function App() {
       scanOrigin.current = serverOrigin;
       wasScanning.current = false;
     }
-    if (scansQuery.isSuccess && wasScanning.current && !hasRunningScan) {
+    if (!scansQuery.isSuccess) {
+      return;
+    }
+    if (hasRunningScan) {
+      wasScanning.current = true;
+      void refreshProgressRef.current();
+      return;
+    }
+    if (wasScanning.current) {
+      wasScanning.current = false;
       void refreshCurrentRef.current();
     }
-    if (scansQuery.isSuccess) {
-      wasScanning.current = hasRunningScan;
-    }
-  }, [hasRunningScan, scanStatus, scansQuery.isSuccess, serverOrigin]);
+  }, [hasRunningScan, scanStatus, scansQuery.dataUpdatedAt, scansQuery.isSuccess, serverOrigin]);
 
   const openEntry = async (entry: Entry) => {
     setError('');
