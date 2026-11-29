@@ -5,7 +5,7 @@ import { LibraryResults } from './library-results.js';
 import { LibrarySearchFilters } from './library-search-filters.js';
 
 export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serverOrigin: string; connected: boolean; tokenConfigured: boolean }) {
-  return <main className="content">
+  return <main className="pt-6">
     <LibraryBatchToolbar serverOrigin={serverOrigin} connected={connected} tokenConfigured={tokenConfigured} />
     <LibrarySearchFilters serverOrigin={serverOrigin} connected={connected} />
     <LibraryResults serverOrigin={serverOrigin} connected={connected} />

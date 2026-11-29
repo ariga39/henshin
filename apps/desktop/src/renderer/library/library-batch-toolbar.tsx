@@ -19,11 +19,11 @@ export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }
   const busy = Boolean(batchProgress?.running);
 
   return <>
-    <div className="row batch-toolbar">
+    <div className="mb-3 flex flex-wrap items-center gap-[10px]">
       <Button type="button" variant="outline" disabled={busy || entries.length === 0 || entriesQuery.isPlaceholderData} onClick={() => setSelectedIds(entries.map((entry) => entry.id))}>Select all on page</Button>
       <Button type="button" variant="outline" disabled={busy || !entries.some((entry) => !entry.ehGid || !entry.ehToken) || entriesQuery.isPlaceholderData} onClick={() => setSelectedIds(entries.filter((entry) => !entry.ehGid || !entry.ehToken).map((entry) => entry.id))}>Select unbound</Button>
       <Button type="button" variant="outline" disabled={busy || selectedIds.length === 0} onClick={() => setSelectedIds([])}>Clear selection</Button>
-      <span className="muted">{selectedIds.length} selected on this page</span>
+      <span className="text-xs leading-[normal] text-muted-foreground">{selectedIds.length} selected on this page</span>
       {busy
         ? <Button type="button" variant="destructive" onClick={cancelEhLookupBatch}>Cancel batch</Button>
         : <Button type="button" disabled={!connected || !tokenConfigured || selectedIds.length === 0 || entriesQuery.isPlaceholderData} onClick={() => void runEhLookupBatchForPage({ origin: serverOrigin, filters, queryClient, store, tokenConfigured })}>Look up selected</Button>}

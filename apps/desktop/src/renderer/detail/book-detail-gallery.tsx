@@ -2,6 +2,8 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
+import { Badge } from '../../components/ui/badge.js';
+import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { clampLibraryOffset, ehLookupBody, ehLookupMessage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
@@ -175,9 +177,11 @@ export function BookDetailGallery({ origin, book, version, versions }: {
           https://{version.ehDomain || 'e-hentai.org'}/g/{version.ehGid}/{version.ehToken}/
         </a>
         <div className="flex flex-wrap items-center gap-2">
-          <span className={version.ehBindSource === 'auto' ? 'status' : 'text-xs text-muted-foreground'}>
-            {version.ehBindSource === 'auto' ? 'Auto-matched' : version.ehBindSource === 'manual' ? 'Manual match' : 'Source not recorded'}
-          </span>
+          {version.ehBindSource === 'auto' ? <Badge>
+            Auto-matched
+          </Badge> : <span className="text-xs text-muted-foreground">
+            {version.ehBindSource === 'manual' ? 'Manual match' : 'Source not recorded'}
+          </span>}
           <span className="text-xs text-muted-foreground">
             {galleryTitle} · Refreshed {version.ehRefreshedAt ? new Date(version.ehRefreshedAt * 1000).toLocaleString() : 'Never'}
           </span>
@@ -197,7 +201,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="detail-lookup-site">Site for this search</Label>
-        <select id="detail-lookup-site" value={site}
+        <select id="detail-lookup-site" className="[font:inherit]" value={site}
           onChange={(event) => setSite(event.target.value === 'e-hentai.org' || event.target.value === 'exhentai.org' ? event.target.value : '')}>
           <option value="">Use server preference ({settings.data?.site ?? 'e-hentai.org'})</option>
           <option value="e-hentai.org">e-hentai.org</option>
@@ -238,7 +242,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
         {version.ehGid ? 'Bind / rebind URL' : 'Bind gallery URL'}
       </Button>
       {message && <p className="m-0 text-xs text-muted-foreground" role="status">{message}</p>}
-      {version.ehError && <p className="notice error" role="status">{version.ehError}</p>}
+      {version.ehError && <InlineNotice role="status">{version.ehError}</InlineNotice>}
     </section>
   );
 }

@@ -5,7 +5,7 @@ import { RootMappings } from './root-mappings.js';
 import { SettingsBackup } from './settings-backup.js';
 
 export function SettingsPage() {
-  return <main className="content grid gap-4 lg:grid-cols-2">
+  return <main className="grid gap-4 pt-6 lg:grid-cols-2">
     <ConnectionSettings />
     <EhSettings />
     <SettingsBackup />

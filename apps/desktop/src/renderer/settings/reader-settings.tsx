@@ -146,7 +146,7 @@ export function ReaderSettings({ className }: { className?: string }) {
         </Field>
         <Field label="Mode">
           <select
-            className="settings-select h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"
+            className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"
             value={draft.reader.mode}
             onChange={(event) => updateDraft({
               ...draft.reader,
