@@ -1,7 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useAtom } from 'jotai';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useRouteContext } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
+import { BookDetailPanel } from './book-detail.js';
+import { activateBookSelection } from './book-detail-actions.js';
+import { batchSelectedIdsAtom, ehBatchProgressAtom, entryDraftAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './appState.js';
 import {
   libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom,
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
@@ -11,23 +15,10 @@ import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
 import { rootsQueryOptions, entriesQueryOptions, tagsQueryOptions } from './queryOptions.js';
 import type { LibraryListEntry } from './queryOptions.js';
-import type { EhBatchProgress, LibraryFilters } from './libraryState.js';
-import { effectiveTitle, isComposingEnter } from './libraryState.js';
+import { currentLibraryFilters, effectiveTitle, isComposingEnter, libraryPageSize } from './libraryState.js';
+import { cancelEhLookupBatch, runEhLookupBatchForPage } from './eh-batch-runner.js';
 
-const pageSize = 100;
-
-export function currentLibraryFilters(values: {
-  query: string; includeTags: Array<string>; excludeTags: Array<string>; rootId: string;
-  status: string; sort: string; offset: number; ehBindSource: '' | 'auto';
-}): LibraryFilters {
-  const filters: LibraryFilters = {
-    q: values.query, includeTags: values.includeTags, excludeTags: values.excludeTags,
-    rootId: values.rootId, status: values.status, sort: values.sort,
-    limit: pageSize, offset: values.offset,
-  };
-  if (values.ehBindSource) { filters.ehBindSource = values.ehBindSource; }
-  return filters;
-}
+const pageSize = libraryPageSize;
 
 export function LibraryEmptyState({ connected, offset }: { connected: boolean; offset: number }) {
   return <div className="empty">
@@ -58,16 +49,16 @@ export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect,
   </article>;
 }
 
-export function LibraryPage({
-  serverOrigin, connected, selectedIds, batchProgress, onSelectedIdsChange,
-  onRunBatch, onCancelBatch, onSelectEntry, onRefresh, detailPanel,
-}: {
-  serverOrigin: string; connected: boolean;
-  selectedIds: Array<string>; batchProgress: EhBatchProgress | null;
-  onSelectedIdsChange: (ids: Array<string>) => void;
-  onRunBatch: () => void; onCancelBatch: () => void;
-  onSelectEntry: (entry: LibraryListEntry) => void; onRefresh: () => Promise<void>; detailPanel: React.ReactNode;
-}) {
+export function LibraryPage({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
+  const queryClient = useQueryClient();
+  const store = useStore();
+  const { confirmDraftDiscard } = useRouteContext({ from: '__root__' });
+  const selectedEntryId = useAtomValue(selectedEntryIdAtom);
+  const setSelectedEntryId = useSetAtom(selectedEntryIdAtom);
+  const setSelectedVersionId = useSetAtom(selectedVersionIdAtom);
+  const setEntryDraft = useSetAtom(entryDraftAtom);
+  const [selectedIds, onSelectedIdsChange] = useAtom(batchSelectedIdsAtom);
+  const [batchProgress] = useAtom(ehBatchProgressAtom);
   const [searchText, setSearchText] = useAtom(librarySearchTextAtom);
   const [query, setQuery] = useAtom(libraryQueryAtom);
   const [includeTags, setIncludeTags] = useAtom(libraryIncludeTagsAtom);
@@ -121,6 +112,16 @@ export function LibraryPage({
   );
   const batchBusy = Boolean(batchProgress?.running);
 
+  const selectEntry = (entry: LibraryListEntry) => {
+    if (entry.id === selectedEntryId || !confirmDraftDiscard()) { return; }
+    activateBookSelection(serverOrigin, entry.id);
+    setSelectedEntryId(entry.id);
+    setSelectedVersionId('');
+    setEntryDraft(null);
+  };
+
+  const runBatch = () => void runEhLookupBatchForPage({ origin: serverOrigin, filters, queryClient, store });
+
   return <main className="content">
     <div className="row batch-toolbar">
       <Button type="button" variant="outline" disabled={batchBusy || entries.length === 0 || entriesQuery.isPlaceholderData} onClick={() => onSelectedIdsChange(entries.map((entry) => entry.id))}>Select all on page</Button>
@@ -128,8 +129,8 @@ export function LibraryPage({
       <Button type="button" variant="outline" disabled={batchBusy || selectedIds.length === 0} onClick={() => onSelectedIdsChange([])}>Clear selection</Button>
       <span className="muted">{selectedIds.length} selected on this page</span>
       {batchBusy
-        ? <Button type="button" variant="destructive" onClick={onCancelBatch}>Cancel batch</Button>
-        : <Button type="button" disabled={!connected || selectedIds.length === 0 || entriesQuery.isPlaceholderData} onClick={onRunBatch}>Look up selected</Button>}
+        ? <Button type="button" variant="destructive" onClick={cancelEhLookupBatch}>Cancel batch</Button>
+        : <Button type="button" disabled={!connected || selectedIds.length === 0 || entriesQuery.isPlaceholderData} onClick={runBatch}>Look up selected</Button>}
     </div>
     {batchProgress && <BatchSummary progress={batchProgress} />}
     <div className="toolbar search-toolbar">
@@ -170,13 +171,13 @@ export function LibraryPage({
       <select aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
         <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
       </select>
-      <Button type="button" variant="outline" onClick={() => void onRefresh()}>Refresh</Button>
+      <Button type="button" variant="outline" onClick={() => void entriesQuery.refetch()}>Refresh</Button>
     </div>
 
     {entriesQuery.isError ? <div className="empty notice error" role="alert">Could not load library: {entriesQuery.error instanceof Error ? entriesQuery.error.message : String(entriesQuery.error)}</div>
       : !connected || entries.length === 0 ? <LibraryEmptyState connected={connected} offset={offset} />
       : <div className="book-grid" aria-busy={entriesQuery.isFetching}>
-        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} disabled={batchBusy || entriesQuery.isPlaceholderData} onToggle={() => toggleSelected(entry.id)} onSelect={() => onSelectEntry(entry)} />)}
+        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} disabled={batchBusy || entriesQuery.isPlaceholderData} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} />)}
       </div>}
 
     {(total > 0 || offset > 0) && <div className="pagination">
@@ -184,6 +185,6 @@ export function LibraryPage({
       <Button type="button" variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous</Button>
       <Button type="button" variant="outline" disabled={offset + entries.length >= total} onClick={() => setOffset(offset + pageSize)}>Next</Button>
     </div>}
-    {detailPanel}
+    <BookDetailPanel serverOrigin={serverOrigin} />
   </main>;
 }

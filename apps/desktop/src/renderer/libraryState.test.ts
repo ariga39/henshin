@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -341,4 +341,23 @@ void test('personal title precedence and effective tag origins are preserved', (
   assert.deepEqual(effectiveTagOrigins({ ehTags: ['eh:keep', 'eh:hidden'], localTags: ['local:keep', 'eh:hidden'], hiddenTags: ['eh:hidden'] }), {
     eh: ['eh:keep'], local: ['local:keep'],
   });
+});
+
+void test('batch progress reducer keeps navigation locked only while the serial run is active', () => {
+  const started = reduceEhBatchProgress(null, { type: 'start', total: 2 });
+  assert.deepEqual(started, { running: true, total: 2, processed: 0, preparing: true, results: [] });
+  const active = reduceEhBatchProgress(started, { type: 'item-started', index: 0, title: 'First book' });
+  assert.equal(active?.running, true);
+  assert.equal(active?.currentTitle, 'First book');
+  const result = reduceEhBatchProgress(active, {
+    type: 'item-result', result: { id: 'book-1', title: 'First book', kind: 'matched', message: 'Auto-matched' },
+  });
+  assert.equal(result?.processed, 1);
+  assert.equal(result?.results.length, 1);
+  const cancelled = reduceEhBatchProgress(result, { type: 'cancel-requested' });
+  assert.equal(cancelled?.cancelRequested, true);
+  const complete = reduceEhBatchProgress(cancelled, { type: 'finish', cancelled: true, blocked: false });
+  assert.equal(complete?.running, false);
+  assert.equal(complete?.cancelled, true);
+  assert.equal(reduceEhBatchProgress(complete, { type: 'reset' }), null);
 });

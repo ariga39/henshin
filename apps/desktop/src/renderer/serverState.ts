@@ -4,10 +4,21 @@ import {
   libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom,
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
   librarySortAtom, libraryStatusAtom, newRootDraftAtom, rootEditDraftAtom,
+  selectedEntryIdAtom, selectedVersionIdAtom, entryDraftAtom, batchSelectedIdsAtom,
+  ehBatchProgressAtom,
 } from './appState.js';
+import { activateBookSelection } from './book-detail-actions.js';
+import { cancelEhLookupBatch } from './eh-batch-runner.js';
 
 export function resetServerScopedState(queryClient: QueryClient, store: ReturnType<typeof createStore>) {
+  cancelEhLookupBatch();
   queryClient.removeQueries({ queryKey: ['server'] });
+  activateBookSelection('', null);
+  store.set(selectedEntryIdAtom, null);
+  store.set(selectedVersionIdAtom, '');
+  store.set(entryDraftAtom, null);
+  store.set(batchSelectedIdsAtom, []);
+  store.set(ehBatchProgressAtom, { type: 'reset' });
   store.set(librarySearchTextAtom, '');
   store.set(libraryQueryAtom, '');
   store.set(libraryIncludeTagsAtom, []);

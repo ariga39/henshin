@@ -1,8 +1,16 @@
 import { atom } from 'jotai';
+import { atomWithReducer } from 'jotai/utils';
+import type { EntryDraft, EhBatchProgress, EhBatchProgressAction } from './libraryState.js';
+import { reduceEhBatchProgress } from './libraryState.js';
 
 export const noticeAtom = atom('');
 export const errorAtom = atom('');
-export const batchNavigationLockAtom = atom(false);
+export const selectedEntryIdAtom = atom<string | null>(null);
+export const selectedVersionIdAtom = atom('');
+export const entryDraftAtom = atom<EntryDraft | null>(null);
+export const batchSelectedIdsAtom = atom<Array<string>>([]);
+export const ehBatchProgressAtom = atomWithReducer<EhBatchProgress | null, EhBatchProgressAction>(null, reduceEhBatchProgress);
+export const batchNavigationLockAtom = atom((get) => Boolean(get(ehBatchProgressAtom)?.running));
 export const newRootDraftAtom = atom({ label: '', serverPath: '', exclusions: '' });
 export const rootEditDraftAtom = atom<{ id: string; label: string; exclusions: string } | null>(null);
 export const librarySearchTextAtom = atom('');
