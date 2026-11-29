@@ -85,7 +85,7 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
     <select className="[font:inherit]" aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
       <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
     </select>
-    <select className="[font:inherit]" aria-label="Sort order" value={order} onChange={(event) => { setOrder(event.target.value as '' | 'asc' | 'desc'); setOffset(0); }}>
+    <select className="[font:inherit]" aria-label="Sort order" value={order} onChange={(event) => { const value = event.target.value; setOrder(value === 'asc' || value === 'desc' ? value : ''); setOffset(0); }}>
       <option value="">Default order</option><option value="asc">Ascending</option><option value="desc">Descending</option>
     </select>
     <Button type="button" variant="outline" onClick={() => void queryClient.refetchQueries({ queryKey: ['server', serverOrigin], type: 'active' })}>Refresh</Button>
