@@ -5,12 +5,12 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import type { ReaderProfile } from '../shared/ipc.js';
+import type { ReaderProfile } from '../../shared/ipc.js';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { desktopConfigQueryOptions } from '../domain/query-options.js';
 import { applyExecutableSelection, createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
-import { configQueryKey, emptyConfig, errorMessage, Field, Check } from './settings-common..js';
-import type { Config } from './settings-common..js';
+import { configQueryKey, emptyConfig, errorMessage, Field, Check } from './settings-common.js';
+import type { Config } from './settings-common.js';
 
 export function ReaderSettings({ className }: { className?: string }) {
   const queryClient = useQueryClient();

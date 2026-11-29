@@ -1,6 +1,6 @@
 import { Label } from '@/components/ui/label';
 import type { ReactNode } from 'react';
-import type { DesktopConfigView } from '../shared/ipc.js';
+import type { DesktopConfigView } from '../../shared/ipc.js';
 import { desktopConfigQueryKey } from '../domain/query-options.js';
 
 export type Config = DesktopConfigView;

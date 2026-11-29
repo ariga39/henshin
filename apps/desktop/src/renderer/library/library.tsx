@@ -1,8 +1,8 @@
 import React from 'react';
-import { BookDetail } from '../detail/book-detail..js';
-import { LibraryBatchToolbar } from './library-batch-toolbar..js';
-import { LibraryResults } from './library-results..js';
-import { LibrarySearchFilters } from './library-search-filters..js';
+import { BookDetail } from '../detail/book-detail.js';
+import { LibraryBatchToolbar } from './library-batch-toolbar.js';
+import { LibraryResults } from './library-results.js';
+import { LibrarySearchFilters } from './library-search-filters.js';
 
 export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serverOrigin: string; connected: boolean; tokenConfigured: boolean }) {
   return <main className="content">
@@ -13,4 +13,4 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serv
   </main>;
 }
 
-export { LibraryBookCard, LibraryEmptyState } from './library-results..js';
+export { LibraryBookCard, LibraryEmptyState } from './library-results.js';

@@ -4,8 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import { desktopConfigQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
-import { configQueryKey, emptyConfig, errorMessage } from '../settings/settings-common..js';
-import type { Config } from '../settings/settings-common..js';
+import { configQueryKey, emptyConfig, errorMessage } from './settings-common.js';
+import type { Config } from './settings-common.js';
 
 export function RootMappings() {
   const queryClient = useQueryClient();

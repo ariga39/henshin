@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import { RootManagementFeature } from './root-management..js';
-import { rootsScansStoryOrigin, withRootsScansFixture } from './roots-scans-story-fixture..js';
+import { RootManagementFeature } from './root-management.js';
+import { rootsScansStoryOrigin, withRootsScansFixture } from './roots-scans-story-fixture.js';
 
 const meta = {
   title: 'Roots & Scans/Root management',

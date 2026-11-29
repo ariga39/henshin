@@ -5,7 +5,7 @@ import {
 } from './library-batch-state.js';
 import { ehBatchResultMessage, ehBatchLookupBody, effectiveTitle, runEhLookupBatch } from '../domain/library-state.js';
 import type { LibraryFilters } from '../domain/library-state.js';
-import { batchEhLookup, mergeVersionDetails } from '../shared/versions.js';
+import { batchEhLookup, mergeVersionDetails } from '../../shared/versions.js';
 import {
   ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix,
   entryDetailQueryOptions, entryDetailsQueryPrefix, tagsQueryKey,

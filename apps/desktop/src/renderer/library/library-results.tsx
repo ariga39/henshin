@@ -5,7 +5,7 @@ import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state
 import { bookDetailSessionAtom } from '../detail/book-detail-state.js';
 import { activateBookSelection, confirmBookDetailDraftDiscard } from '../detail/book-detail-actions.js';
 import { libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
-import { Button } from '../components/ui/button.js';
+import { Button } from '../../components/ui/button.js';
 import { entriesQueryOptions } from '../domain/query-options.js';
 import type { LibraryListEntry } from '../domain/query-options.js';
 import { effectiveTitle, libraryPageSize } from '../domain/library-state.js';

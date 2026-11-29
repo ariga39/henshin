@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom } from 'jotai';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card.js';
-import { Button } from '../components/ui/button.js';
-import { Input } from '../components/ui/input.js';
-import { Label } from '../components/ui/label.js';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card.js';
+import { Button } from '../../components/ui/button.js';
+import { Input } from '../../components/ui/input.js';
+import { Label } from '../../components/ui/label.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import { newRootDraftAtom, rootEditDraftAtom } from './root-state.js';
 import { rootsQueryOptions } from '../domain/query-options.js';

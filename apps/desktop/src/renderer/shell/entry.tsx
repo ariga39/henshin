@@ -5,12 +5,12 @@ import { Provider as JotaiProvider, createStore, useAtom, useAtomValue } from 'j
 import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { errorAtom, noticeAtom } from './shell-state.js';
 import { batchNavigationLockAtom } from '../library/library-batch-state.js';
-import { RootsScansPage } from '../roots-scans/roots-scans..js';
-import { LibraryScanRefresh } from '../library/library-scan-refresh..js';
-import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
-import { SettingsPage } from '../settings/settings-page..js';
+import { RootsScansPage } from '../roots-scans/roots-scans.js';
+import { LibraryScanRefresh } from '../library/library-scan-refresh.js';
+import type { DesktopBridge, DesktopConfigView } from '../../shared/ipc.js';
+import { SettingsPage } from '../settings/settings-page.js';
 import { desktopConfigQueryOptions } from '../domain/query-options.js';
-import { LibraryPage } from '../library/library..js';
+import { LibraryPage } from '../library/library.js';
 declare global {
   interface Window {
     henshin: DesktopBridge;

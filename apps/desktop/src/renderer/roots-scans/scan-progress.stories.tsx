@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import { ScanProgressFeature } from './scan-progress..js';
-import { rootsScansStoryOrigin, withRootsScansFixture } from './roots-scans-story-fixture..js';
+import { ScanProgressFeature } from './scan-progress.js';
+import { rootsScansStoryOrigin, withRootsScansFixture } from './roots-scans-story-fixture.js';
 
 const meta = {
   title: 'Roots & Scans/Scan progress',

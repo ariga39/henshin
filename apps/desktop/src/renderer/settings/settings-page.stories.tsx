@@ -3,16 +3,16 @@ import type { Decorator, Meta, StoryObj } from '@storybook/react';
 import { createStore, Provider } from 'jotai';
 import { useMemo } from 'react';
 import type { PropsWithChildren } from 'react';
-import { ConnectionSettings } from './connection-settings..js';
+import { ConnectionSettings } from './connection-settings.js';
 import { connectionDraftAtom } from './connection-settings-state.js';
-import { EhSettings } from './eh-settings..js';
+import { EhSettings } from './eh-settings.js';
 import { ehDraftAtom, ehDefaults } from './eh-settings-state.js';
 import { desktopConfigQueryKey, ehSettingsQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
 import type { EhSettings as EhSettingsData, Root } from '../domain/query-options.js';
-import { ReaderSettings } from './reader-settings..js';
+import { ReaderSettings } from './reader-settings.js';
 import { createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
-import { RootMappings } from '../roots-scans/root-mappings..js';
-import type { DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
+import { RootMappings } from './root-mappings.js';
+import type { DesktopConfigView, ReaderProfile } from '../../shared/ipc.js';
 
 const origin = 'http://settings-story.local';
 const sampleReader: ReaderProfile = {

@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect } from 'react';
-import { Button } from '../components/ui/button.js';
-import { Card } from '../components/ui/card.js';
+import { Button } from '../../components/ui/button.js';
+import { Card } from '../../components/ui/card.js';
 import {
   entryDraftAtom,
   selectedEntryIdAtom,
@@ -10,13 +10,13 @@ import {
 } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, confirmBookDetailDraftDiscard } from './book-detail-actions.js';
 import { canAttachSingleVersionSource, entryDraft, effectiveTitle, refreshEntryDraft } from '../domain/library-state.js';
-import { defaultVersionId } from '../shared/versions.js';
+import { defaultVersionId } from '../../shared/versions.js';
 import { entryDetailQueryOptions } from '../domain/query-options.js';
 import type { LibraryEntry } from '../domain/query-options.js';
-import { BookDetailGallery } from './book-detail-gallery..js';
-import { BookDetailPersonal } from './book-detail-personal..js';
-import { BookDetailAttachment } from './book-detail-attachment..js';
-import { BookDetailFiles } from './book-detail-files..js';
+import { BookDetailGallery } from './book-detail-gallery.js';
+import { BookDetailPersonal } from './book-detail-personal.js';
+import { BookDetailAttachment } from './book-detail-attachment.js';
+import { BookDetailFiles } from './book-detail-files.js';
 
 export function BookDetail({ serverOrigin }: { serverOrigin: string }) {
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);

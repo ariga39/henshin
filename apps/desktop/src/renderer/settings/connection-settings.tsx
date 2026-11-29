@@ -12,8 +12,8 @@ import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/b
 import { resetEhLookupBatchForServerSwitch } from '../library/eh-batch-runner.js';
 import { resetLibraryBrowseState } from '../library/library-browse-state.js';
 import { resetRootState } from '../roots-scans/root-state.js';
-import { configQueryKey, emptyConfig, errorMessage, Field } from './settings-common..js';
-import type { Config } from './settings-common..js';
+import { configQueryKey, emptyConfig, errorMessage, Field } from './settings-common.js';
+import type { Config } from './settings-common.js';
 
 export function ConnectionSettings() {
   const queryClient = useQueryClient();

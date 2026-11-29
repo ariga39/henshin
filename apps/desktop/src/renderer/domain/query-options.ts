@@ -1,4 +1,4 @@
-import type { DesktopConfigView } from '../shared/ipc.js';
+import type { DesktopConfigView } from '../../shared/ipc.js';
 import type { FetchQueryOptions, QueryClient, QueryKey } from '@tanstack/react-query';
 import { entryPath, libraryQuery } from './library-state.js';
 import type { LibraryFilters } from './library-state.js';

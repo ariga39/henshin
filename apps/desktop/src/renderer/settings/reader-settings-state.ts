@@ -1,5 +1,5 @@
 import { atom } from 'jotai';
-import type { ReaderProfile } from '../shared/ipc.js';
+import type { ReaderProfile } from '../../shared/ipc.js';
 
 export type ReaderDraft = {
   reader: ReaderProfile;

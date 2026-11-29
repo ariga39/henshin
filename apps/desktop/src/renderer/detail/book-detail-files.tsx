@@ -1,8 +1,8 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
-import { Button } from '../components/ui/button.js';
-import { Label } from '../components/ui/label.js';
+import { Button } from '../../components/ui/button.js';
+import { Label } from '../../components/ui/label.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { desktopConfigQueryOptions, entryDetailQueryOptions, entriesQueryPrefix } from '../domain/query-options.js';
 import type { LibraryEntry } from '../domain/query-options.js';

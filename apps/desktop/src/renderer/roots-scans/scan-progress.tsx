@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom } from 'jotai';
-import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card.js';
-import { Button } from '../components/ui/button.js';
+import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card.js';
+import { Button } from '../../components/ui/button.js';
 import { errorAtom } from '../shell/shell-state.js';
 import { rootsQueryOptions, scansQueryOptions } from '../domain/query-options.js';
 import type { Root, Scan } from '../domain/query-options.js';

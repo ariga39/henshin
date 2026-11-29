@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createStore, Provider } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
-import { BookDetailGallery } from './book-detail-gallery..js';
+import { BookDetailGallery } from './book-detail-gallery.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { lookupSessionAtom } from './book-detail-state.js';
 import type { LibraryEntry } from '../domain/query-options.js';

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import { LibraryBookCard, LibraryEmptyState } from './library..js';
+import { LibraryBookCard, LibraryEmptyState } from './library.js';
 import type { LibraryListEntry } from '../domain/query-options.js';
 
 const baseEntry: LibraryListEntry = {

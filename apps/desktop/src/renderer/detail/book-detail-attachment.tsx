@@ -1,11 +1,11 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
-import { Button } from '../components/ui/button.js';
-import { Input } from '../components/ui/input.js';
+import { Button } from '../../components/ui/button.js';
+import { Input } from '../../components/ui/input.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import { attachVersionBody, attachVersionPath } from '../shared/versions.js';
+import { attachVersionBody, attachVersionPath } from '../../shared/versions.js';
 import { bookDetailGalleryMutationKeyAtom, entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTitle, entryDraft } from '../domain/library-state.js';

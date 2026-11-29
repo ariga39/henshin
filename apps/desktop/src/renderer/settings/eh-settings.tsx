@@ -9,7 +9,7 @@ import type { EhSettingsValues } from '../domain/library-state.js';
 import { desktopConfigQueryOptions, ehSettingsQueryKey, ehSettingsQueryOptions } from '../domain/query-options.js';
 import type { EhSettings } from '../domain/query-options.js';
 import { ehDefaults, ehDraftAtom, rebaseEhDraftForOrigin, resetEhDraftForOrigin } from './eh-settings-state.js';
-import { emptyConfig, errorMessage, Field, Check } from './settings-common..js';
+import { emptyConfig, errorMessage, Field, Check } from './settings-common.js';
 
 export function EhSettings() {
   const queryClient = useQueryClient();

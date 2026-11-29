@@ -1,10 +1,10 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
-import { Button } from '../components/ui/button.js';
-import { Input } from '../components/ui/input.js';
-import { Label } from '../components/ui/label.js';
-import { Textarea } from '../components/ui/textarea.js';
+import { Button } from '../../components/ui/button.js';
+import { Input } from '../../components/ui/input.js';
+import { Label } from '../../components/ui/label.js';
+import { Textarea } from '../../components/ui/textarea.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import { entryDraftAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';

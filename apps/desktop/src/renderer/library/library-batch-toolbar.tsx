@@ -1,10 +1,10 @@
 import React from 'react';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useStore } from 'jotai';
-import { BatchSummary } from './batch-summary..js';
+import { BatchSummary } from './batch-summary.js';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
 import { libraryCurrentFiltersAtom } from './library-browse-state.js';
-import { Button } from '../components/ui/button.js';
+import { Button } from '../../components/ui/button.js';
 import { entriesQueryOptions } from '../domain/query-options.js';
 import { cancelEhLookupBatch, runEhLookupBatchForPage } from './eh-batch-runner.js';
 

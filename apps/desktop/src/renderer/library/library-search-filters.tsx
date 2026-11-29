@@ -2,8 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useSetAtom } from 'jotai';
 import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom } from './library-browse-state.js';
-import { Button } from '../components/ui/button.js';
-import { Input } from '../components/ui/input.js';
+import { Button } from '../../components/ui/button.js';
+import { Input } from '../../components/ui/input.js';
 import { rootsQueryOptions, tagsQueryOptions } from '../domain/query-options.js';
 import { isComposingEnter } from '../domain/library-state.js';
 

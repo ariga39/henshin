@@ -1,9 +1,9 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
-import { Button } from '../components/ui/button.js';
-import { Input } from '../components/ui/input.js';
-import { Label } from '../components/ui/label.js';
+import { Button } from '../../components/ui/button.js';
+import { Input } from '../../components/ui/input.js';
+import { Label } from '../../components/ui/label.js';
 import { clampLibraryOffset, ehLookupBody, ehLookupMessage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { libraryCurrentFiltersAtom, libraryOffsetAtom } from '../library/library-browse-state.js';
@@ -12,7 +12,7 @@ import type { LookupCandidate } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from '../domain/query-options.js';
 import type { LibraryEntry } from '../domain/query-options.js';
-import { versionPath } from '../shared/versions.js';
+import { versionPath } from '../../shared/versions.js';
 
 type LookupResult = { entry?: LibraryEntry; candidates: Array<LookupCandidate>; autoBound?: boolean };
 type Binding = { url: string } | { gid: string; token: string; domain: string };

@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from '@storybook/react';
-import { BatchSummary } from './batch-summary..js';
+import { BatchSummary } from './batch-summary.js';
 import type { EhBatchProgress } from '../domain/library-state.js';
 
 const meta = {
