@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouteContext } from '@tanstack/react-router';
 import { useAtom, useSetAtom } from 'jotai';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -8,12 +9,13 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { connectionTestedAtom, noticeAtom, errorAtom } from './appState.js';
 import { settingsDraftAtom } from './settingsState.js';
-import { ehSettingsUpdateBody, rebaseEhSettingsDraft, sameServerOrigin } from './libraryState.js';
+import { ehSettingsUpdateBody, sameServerOrigin } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 import type { DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
 import { desktopConfigQueryOptions, desktopConfigQueryKey, ehSettingsQueryKey, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
 import type { EhSettings, Root } from './queryOptions.js';
 import type { ReactNode } from 'react';
+import { canChangeServer, rebaseEhDraftForOrigin, refreshOptionalEhSettings } from './settingsState.js';
 
 type Config = DesktopConfigView;
 
@@ -32,10 +34,13 @@ export function SettingsPage() {
   const setNotice = useSetAtom(noticeAtom);
   const setError = useSetAtom(errorAtom);
   const setConnectionTested = useSetAtom(connectionTestedAtom);
+  const { confirmDraftDiscard } = useRouteContext({ from: '__root__' });
   const [draft, setDraft] = useAtom(settingsDraftAtom);
   const configQuery = useQuery(desktopConfigQueryOptions());
   const config = configQuery.data ?? emptyConfig;
   const origin = (() => { try { return new URL(config.connection.url).origin; } catch { return ''; } })();
+  const activeOriginRef = useRef('');
+  const previousOriginRef = useRef(origin);
   const rootsQuery = useQuery(rootsQueryOptions(origin));
   const roots = rootsQuery.data ?? [];
   const ehQuery = useQuery(ehSettingsQueryOptions(origin));
@@ -45,6 +50,20 @@ export function SettingsPage() {
   const [health, setHealth] = useState('');
   const [busy, setBusy] = useState(false);
   const [readerMessage, setReaderMessage] = useState('');
+  const connectionTestGeneration = useRef(0);
+
+  useLayoutEffect(() => {
+    activeOriginRef.current = origin;
+  }, [origin]);
+
+  useEffect(() => {
+    if (previousOriginRef.current !== origin) {
+      setToken('');
+      setEhCookieHeader('');
+      setEhMessage('');
+    }
+    previousOriginRef.current = origin;
+  }, [origin]);
 
   useEffect(() => {
     if (configQuery.data && !draft.connectionInitialized) {
@@ -54,23 +73,8 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (!ehQuery.data) { return; }
-    const loaded = ehQuery.data;
-    const values = ehValues(loaded);
-    if (draft.ehOrigin !== origin) {
-      setDraft((current) => ({
-        ...current,
-        ehSettings: current.ehOrigin ? values : rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, values),
-        ehBaseline: values,
-        ehOrigin: origin,
-      }));
-    } else if (JSON.stringify(draft.ehBaseline) !== JSON.stringify(values)) {
-      setDraft((current) => ({
-        ...current,
-        ehSettings: rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, values),
-        ehBaseline: values,
-      }));
-    }
-  }, [ehQuery.data, origin, draft.ehOrigin, draft.ehBaseline, setDraft]);
+    setDraft((current) => rebaseEhDraftForOrigin(current, activeOriginRef.current, origin, ehValues(ehQuery.data)));
+  }, [ehQuery.data, origin, setDraft]);
 
   useEffect(() => {
     if (config.readers.length > 0 && !draft.readerInitialized) {
@@ -99,13 +103,20 @@ export function SettingsPage() {
   });
 
   const ehMutation = useMutation({
-    mutationFn: (body: Partial<EhSettingsValues>) => window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', body),
-    onSuccess: (updated) => {
-      queryClient.setQueryData(ehSettingsQueryKey(origin), updated);
-      setDraft((current) => ({ ...current, ehSettings: rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, ehValues(updated)), ehBaseline: ehValues(updated) }));
-      setEhMessage('Settings saved.');
+    mutationFn: ({ resultOrigin, body }: { resultOrigin: string; body: Partial<EhSettingsValues> }) => {
+      if (activeOriginRef.current !== resultOrigin) { throw new Error('The server connection changed before settings were saved.'); }
+      return window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', body);
     },
-    onError: (cause) => setEhMessage(errorMessage(cause)),
+    onSuccess: (updated, variables) => {
+      queryClient.setQueryData(ehSettingsQueryKey(variables.resultOrigin), updated);
+      if (activeOriginRef.current === variables.resultOrigin) {
+        setDraft((current) => rebaseEhDraftForOrigin(current, activeOriginRef.current, variables.resultOrigin, ehValues(updated)));
+        setEhMessage('Settings saved.');
+      }
+    },
+    onError: (cause, variables) => {
+      if (activeOriginRef.current === variables.resultOrigin) { setEhMessage(errorMessage(cause)); }
+    },
   });
 
   const setEhValue = <K extends keyof EhSettingsValues>(key: K, value: EhSettingsValues[K]) => {
@@ -115,8 +126,14 @@ export function SettingsPage() {
   const updateConfig = (next: Config) => queryClient.setQueryData(configKey, next);
 
   const testConnection = async () => {
-    setError(''); setHealth(''); setBusy(true);
+    setError(''); setBusy(true);
     const sameServer = sameServerOrigin(config.connection.url, draft.connectionUrl);
+    if (!canChangeServer(config.connection.url, draft.connectionUrl, confirmDraftDiscard)) {
+      setBusy(false);
+      return;
+    }
+    setHealth('');
+    const generation = ++connectionTestGeneration.current;
     try {
       const saved = await window.henshin.saveConfig({
         ...config,
@@ -129,21 +146,19 @@ export function SettingsPage() {
       setDraft((current) => ({ ...current, connectionUrl: saved.connection.url }));
       setToken('');
       const healthResult = await window.henshin.request<{ serverId: string; version: string }>('/api/health');
+      if (generation !== connectionTestGeneration.current) { return; }
       setHealth(`Connected to ${healthResult.serverId} · v${healthResult.version}`);
       setNotice('Connection tested successfully.');
       setConnectionTested((version) => version + 1);
-      if (!sameServer) {
-        await Promise.all([
-          queryClient.fetchQuery(rootsQueryOptions(new URL(saved.connection.url).origin)),
-          queryClient.fetchQuery(ehSettingsQueryOptions(new URL(saved.connection.url).origin)),
-        ]);
-      } else {
-        await queryClient.invalidateQueries({ queryKey: rootsQueryOptions(origin).queryKey });
-        await queryClient.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey });
-      }
+      const savedOrigin = new URL(saved.connection.url).origin;
+      void queryClient.invalidateQueries({ queryKey: rootsQueryOptions(savedOrigin).queryKey })
+        .catch((error_: unknown) => setError(errorMessage(error_)));
+      await refreshOptionalEhSettings(() => queryClient.invalidateQueries({ queryKey: ehSettingsQueryOptions(savedOrigin).queryKey }));
     } catch (error_) {
-      setHealth(''); setError(errorMessage(error_));
-    } finally { setBusy(false); }
+      if (generation === connectionTestGeneration.current) {
+        setHealth(''); setError(errorMessage(error_));
+      }
+    } finally { if (generation === connectionTestGeneration.current) { setBusy(false); } }
   };
 
   const saveEhSettings = async (clearCredentials = false) => {
@@ -153,26 +168,33 @@ export function SettingsPage() {
       setEhMessage('No settings changes to save.'); return;
     }
     if (clearCredentials) {
+      const requestOrigin = origin;
       try {
         const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', { clearCredentials: true });
-        queryClient.setQueryData(ehSettingsQueryKey(origin), updated);
-        setDraft((current) => ({ ...current, ehSettings: rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, ehValues(updated)), ehBaseline: ehValues(updated) }));
-        setEhMessage('Credentials cleared.');
-      } catch (error_) { setEhMessage(errorMessage(error_)); }
+        queryClient.setQueryData(ehSettingsQueryKey(requestOrigin), updated);
+        if (activeOriginRef.current === requestOrigin) {
+          setDraft((current) => rebaseEhDraftForOrigin(current, activeOriginRef.current, requestOrigin, ehValues(updated)));
+          setEhMessage('Credentials cleared.');
+        }
+      } catch (error_) { if (activeOriginRef.current === requestOrigin) { setEhMessage(errorMessage(error_)); } }
       return;
     }
     if (ehCookieHeader) {
+      const requestOrigin = origin;
       try {
         const update = { ...ehSettingsUpdateBody(draft.ehSettings, draft.ehBaseline, false, ehCookieHeader) };
+        if (activeOriginRef.current !== requestOrigin) { return; }
         const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', update);
-        queryClient.setQueryData(ehSettingsQueryKey(origin), updated);
-        setDraft((current) => ({ ...current, ehSettings: rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, ehValues(updated)), ehBaseline: ehValues(updated) }));
-        setEhCookieHeader('');
-        setEhMessage('Settings saved.');
-      } catch (error_) { setEhMessage(errorMessage(error_)); }
+        queryClient.setQueryData(ehSettingsQueryKey(requestOrigin), updated);
+        if (activeOriginRef.current === requestOrigin) {
+          setDraft((current) => rebaseEhDraftForOrigin(current, activeOriginRef.current, requestOrigin, ehValues(updated)));
+          setEhCookieHeader('');
+          setEhMessage('Settings saved.');
+        }
+      } catch (error_) { if (activeOriginRef.current === requestOrigin) { setEhMessage(errorMessage(error_)); } }
       return;
     }
-    ehMutation.mutate(body);
+    ehMutation.mutate({ resultOrigin: origin, body });
   };
 
   const chooseLocalFolder = async (rootId: string) => {

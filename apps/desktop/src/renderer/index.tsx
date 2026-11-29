@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Provider as JotaiProvider, createStore, useAtom } from 'jotai';
-import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
+import { createHashHistory, createRoute, createRouter, createRootRouteWithContext, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
 import { batchNavigationLockAtom, connectionTestedAtom, errorAtom, noticeAtom } from './appState.js';
 import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, nextConnectionRequestIdentity, serverOriginOf, isCurrentSelection, libraryQuery, personalEditorDisabled, refreshEntryDraft, runEhLookupBatch, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
@@ -67,6 +67,9 @@ type Scan = {
   indexed: number;
   errors: number | Array<string>;
 };
+type RootRouteContext = { confirmDraftDiscard: () => boolean };
+type ConfirmDraftDiscardRef = { current: () => boolean };
+const confirmDraftDiscardRef: ConfirmDraftDiscardRef = { current: () => true };
 
 const scansQueryOptions = (serverOrigin: string) => ({
   queryKey: ['server', serverOrigin, 'scans'] as const,
@@ -424,6 +427,7 @@ function App() {
 
   const confirmDraftDiscard = () =>
     !draft?.dirty || window.confirm('Discard unsaved personal changes?');
+  confirmDraftDiscardRef.current = confirmDraftDiscard;
 
   const selectEntry = async (entry: Entry) => {
     if (!confirmDraftDiscard()) {
@@ -1194,7 +1198,7 @@ const root = document.getElementById('root');
 if (!root) {
   throw new Error('Could not find the renderer root element.');
 }
-const rootRoute = createRootRoute({ component: App });
+const rootRoute = createRootRouteWithContext<RootRouteContext>()({ component: App });
 const guardLockedNavigation = () => appStateStore.get(batchNavigationLockAtom)
   ? redirect({ to: '/library' })
   : undefined;
@@ -1207,7 +1211,11 @@ const indexRoute = createRoute({
   beforeLoad: () => redirect({ to: '/library' }),
 });
 const routeTree = rootRoute.addChildren([libraryRoute, rootsRoute, settingsRoute, indexRoute]);
-const router = createRouter({ routeTree, history: createHashHistory() });
+const router = createRouter({
+  routeTree,
+  history: createHashHistory(),
+  context: { confirmDraftDiscard: () => confirmDraftDiscardRef.current() },
+});
 
 declare module '@tanstack/react-router' {
   interface Register { router: typeof router }
