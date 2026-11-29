@@ -79,6 +79,32 @@ export function sameServerOrigin(left: string, right: string): boolean {
   }
 }
 
+export type ConnectionRequestIdentity = { origin: string; generation: number };
+
+export function serverOriginOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
+
+export function nextConnectionRequestIdentity(
+  current: ConnectionRequestIdentity,
+  nextOrigin: string,
+): ConnectionRequestIdentity {
+  return current.origin === nextOrigin
+    ? current
+    : { origin: nextOrigin, generation: current.generation + 1 };
+}
+
+export function isCurrentConnectionRequest(
+  requested: ConnectionRequestIdentity,
+  current: ConnectionRequestIdentity,
+): boolean {
+  return requested.origin === current.origin && requested.generation === current.generation;
+}
+
 export function isComposingEnter(key: string, isComposing: boolean, keyCode: number): boolean {
   return key === 'Enter' && (isComposing || keyCode === 229);
 }

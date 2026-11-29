@@ -5,8 +5,8 @@ import { Provider as JotaiProvider, createStore, useAtom } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
 import { batchNavigationLockAtom, errorAtom, noticeAtom } from './appState.js';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
-import type { EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, isCurrentSelection, libraryQuery, nextConnectionRequestIdentity, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, serverOriginOf, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import type { ConnectionRequestIdentity, EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 import type { DesktopBridge, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
 
@@ -139,10 +139,8 @@ function App() {
   const [connectionUrl, setConnectionUrl] = useState('');
   const [token, setToken] = useState('');
   const [health, setHealth] = useState('');
-  const serverOrigin = (() => {
-    try { return new URL(config.connection.url).origin; }
-    catch { return ''; }
-  })();
+  const serverOrigin = serverOriginOf(config.connection.url);
+  const connectionRequestIdentity = useRef<ConnectionRequestIdentity>({ origin: serverOrigin, generation: 0 });
   const rootsQuery = useQuery({
     ...rootsQueryOptions(serverOrigin),
     enabled: Boolean(serverOrigin),
@@ -241,6 +239,10 @@ function App() {
       connection: { ...nextConfig.connection, token: nextToken },
     });
     if (!sameServerOrigin(config.connection.url, saved.connection.url)) {
+      connectionRequestIdentity.current = nextConnectionRequestIdentity(
+        connectionRequestIdentity.current,
+        serverOriginOf(saved.connection.url),
+      );
       queryClient.clear();
       refreshGeneration.current += 1;
       selectionGeneration.current += 1;
@@ -256,6 +258,10 @@ function App() {
       setTotal(0);
       setDraft(null);
       setTagSuggestions([]);
+      ehSettingsBaseline.current = defaultEhSettings;
+      setEhSettings(defaultEhSettings);
+      setEhCookieHeader('');
+      setEhSettingsMessage('');
       setHealth('');
     }
       queryClient.setQueryData(desktopConfigQueryKey, saved);
@@ -315,18 +321,34 @@ function App() {
   };
   refreshCurrentRef.current = () => refresh();
 
-  const loadEhSettings = async () => {
+  const loadEhSettings = async (requestIdentity = connectionRequestIdentity.current) => {
     try {
       const settings = await window.henshin.request<EhSettings>('/api/settings/eh');
+      if (!isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
+        return;
+      }
       ehSettingsBaseline.current = settings;
       setEhSettings(settings);
     } catch { /* Older servers may not expose this endpoint. */ }
+  };
+
+  const loadTagSuggestions = async (requestIdentity = connectionRequestIdentity.current) => {
+    try {
+      const result = await call<{ tags: Array<string> }>('/api/tags');
+      if (isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
+        setTagSuggestions(result.tags);
+      }
+    } catch { /* Existing suggestions remain usable when tag loading fails. */ }
   };
 
   useEffect(() => {
     const savedConfig = configQuery.data;
     if (savedConfig && !configHydrated.current) {
       configHydrated.current = true;
+      connectionRequestIdentity.current = {
+        origin: serverOriginOf(savedConfig.connection.url),
+        generation: connectionRequestIdentity.current.generation,
+      };
       setConnectionUrl(savedConfig.connection.url);
       if (savedConfig.connection.url) {
         void refreshCurrentRef.current();
@@ -363,7 +385,7 @@ function App() {
     if (!config.connection.url) {
       return;
     }
-    void call<{ tags: Array<string> }>('/api/tags').then((result) => setTagSuggestions(result.tags)).catch(() => undefined);
+    void loadTagSuggestions(connectionRequestIdentity.current);
   }, [config.connection.url, entries.length, selectedEntryId, scanStatus]);
 
   const hasRunningScan = scans.some((scanItem) => scanItem.status === 'running');
@@ -425,6 +447,7 @@ function App() {
 
   const saveEhSettings = async (clearCredentials = false) => {
     setEhSettingsMessage('');
+    const requestIdentity = connectionRequestIdentity.current;
     const baseline = ehSettingsBaseline.current;
     const cookieHeader = ehCookieHeader;
     const body = ehSettingsUpdateBody(ehSettings, baseline, clearCredentials, cookieHeader);
@@ -436,6 +459,9 @@ function App() {
       const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', {
         ...body,
       });
+      if (!isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
+        return;
+      }
       ehSettingsBaseline.current = updated;
       setEhSettings((current) => ({
         ...rebaseEhSettingsDraft(current, baseline, updated),
@@ -445,7 +471,11 @@ function App() {
         setEhCookieHeader((current) => current === cookieHeader ? '' : current);
       }
       setEhSettingsMessage(clearCredentials ? 'Credentials cleared.' : 'Settings saved.');
-    } catch (error_) { setEhSettingsMessage(errorMessage(error_)); }
+    } catch (error_) {
+      if (isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
+        setEhSettingsMessage(errorMessage(error_));
+      }
+    }
   };
 
   const startScan = async (id: string) => {
@@ -708,6 +738,7 @@ function App() {
     if (batchEntries.length === 0) {
       return;
     }
+    const requestIdentity = connectionRequestIdentity.current;
     batchRunning.current = true;
     setBatchNavigationLocked(true);
     batchCancelled.current = false;
@@ -761,10 +792,7 @@ function App() {
       } : current);
       if (summary.processed > 0) {
         await refreshCurrentRef.current();
-        try {
-          const tags = await call<{ tags: Array<string> }>('/api/tags');
-          setTagSuggestions(tags.tags);
-        } catch { /* Batch results remain useful if tag suggestions fail to refresh. */ }
+        await loadTagSuggestions(requestIdentity);
       }
     } catch (error_) {
       setEhBatchProgress((current) => current ? {
@@ -785,6 +813,7 @@ function App() {
     if (!selected || !selectedVersion) {
       return;
     }
+    const requestIdentity = connectionRequestIdentity.current;
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
@@ -817,7 +846,7 @@ function App() {
       } else {
         await refreshCurrentRef.current();
       }
-      try { const tags = await call<{ tags: Array<string> }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
+      await loadTagSuggestions(requestIdentity);
     } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
@@ -836,6 +865,7 @@ function App() {
     if (!selected || !selectedVersion) {
       return;
     }
+    const requestIdentity = connectionRequestIdentity.current;
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
@@ -847,7 +877,7 @@ function App() {
       setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
       setEhMessage(updated.ehError || 'Metadata refreshed.');
       await refreshCurrentRef.current();
-      try { const tags = await call<{ tags: Array<string> }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
+      await loadTagSuggestions(requestIdentity);
     } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
@@ -946,6 +976,7 @@ function App() {
       return;
     }
     const generation = selectionGeneration.current;
+    const requestIdentity = connectionRequestIdentity.current;
     const entryId = draft.entryId;
     const patch = entryPatch(draft);
     if (Object.keys(patch).length === 0) {
@@ -969,12 +1000,7 @@ function App() {
     }
     setNotice('Personal details saved.');
     await refreshCurrentRef.current();
-    try {
-      const tags = await call<{ tags: Array<string> }>('/api/tags');
-      setTagSuggestions(tags.tags);
-    } catch {
-      // Tag suggestions are independent of saving personal details.
-    }
+    await loadTagSuggestions(requestIdentity);
   };
 
   return (
