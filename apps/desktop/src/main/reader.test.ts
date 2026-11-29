@@ -36,7 +36,7 @@ void test('executable mode uses argument boundaries and shell false',async()=>{
   );
 });
 
-void test('macOS app bundle mode opens the selected file through LaunchServices and preserves reader arguments', async () => {
+void test('macOS app bundle mode uses a fresh instance to preserve reader arguments', async () => {
   if (process.platform !== 'darwin') { return; }
   const base = await mkdtemp(path.join(os.tmpdir(), 'henshin-reader-'));
   const executable = path.join(base, 'Comic Reader.app');
@@ -52,13 +52,45 @@ void test('macOS app bundle mode opens the selected file through LaunchServices 
     const mock: ReaderSpawner = (command, args, options) => {
       assert.deepEqual([command, args, options], [
         '/usr/bin/open',
-        ['-a', executable, '/books/chapter 1.zip', '--args', '--page', '4'],
+        ['-n', '-a', executable, '/books/chapter 1.zip', '--args', '--page', '4'],
         { detached: true, stdio: 'ignore', shell: false },
       ]);
       return child;
     };
     await launchReader(
       { id: 'bundle', name: '', mode: 'executable', executable, args: ['--page', '4'], isDefault: true },
+      '/books/chapter 1.zip',
+      async () => '',
+      mock,
+    );
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+void test('macOS app bundle mode reuses a running instance when the reader has no arguments', async () => {
+  if (process.platform !== 'darwin') { return; }
+  const base = await mkdtemp(path.join(os.tmpdir(), 'henshin-reader-'));
+  const executable = path.join(base, 'Comic Reader.app');
+  await mkdir(executable);
+  const child: ReaderChild = {
+    unref() {},
+    once(event, callback) {
+      if (event === 'exit') { setImmediate(() => callback(0)); }
+      return this;
+    },
+  };
+  try {
+    const mock: ReaderSpawner = (command, args, options) => {
+      assert.deepEqual([command, args, options], [
+        '/usr/bin/open',
+        ['-a', executable, '/books/chapter 1.zip'],
+        { detached: true, stdio: 'ignore', shell: false },
+      ]);
+      return child;
+    };
+    await launchReader(
+      { id: 'bundle', name: '', mode: 'executable', executable, args: [], isDefault: true },
       '/books/chapter 1.zip',
       async () => '',
       mock,

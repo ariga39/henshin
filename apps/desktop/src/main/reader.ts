@@ -34,7 +34,7 @@ export async function launchReader(reader: ReaderProfile, file: string, openPath
   await new Promise<void>((resolve, reject) => {
     const command = bundle ? '/usr/bin/open' : executable;
     const args = bundle
-      ? ['-a', executable, file, ...(reader.args.length ? ['--args', ...reader.args] : [])]
+      ? [...(reader.args.length ? ['-n'] : []), '-a', executable, file, ...(reader.args.length ? ['--args', ...reader.args] : [])]
       : [...reader.args, file];
     const child = spawnProcess(command, args, { detached: true, stdio: 'ignore', shell: false });
     child.once('error', reject);
