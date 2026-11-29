@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import { Dialog } from 'radix-ui';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
@@ -23,6 +23,13 @@ import { BookDetailFiles } from './book-detail-files.js';
 export function BookDetail({ serverOrigin, narrow }: { serverOrigin: string; narrow: boolean }) {
   const store = useStore();
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
+  const panelHasBeenOpened = useRef(false);
+  const claimInitialCloseFocus = useCallback(() => {
+    if (panelHasBeenOpened.current) { return false; }
+    panelHasBeenOpened.current = true;
+    return true;
+  }, []);
+  const resetOpenFocus = useCallback(() => { panelHasBeenOpened.current = false; }, []);
   const close = useCallback(() => {
     if (!confirmBookDetailDraftDiscard(store)) { return; }
     activateBookSelection(store, serverOrigin, null);
@@ -30,12 +37,13 @@ export function BookDetail({ serverOrigin, narrow }: { serverOrigin: string; nar
 
   return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { close(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} entryId={selectedEntryId} onClose={close} narrow={narrow} />}
+    {selectedEntryId && <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} entryId={selectedEntryId} onClose={close} narrow={narrow} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
   </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow }: { serverOrigin: string; entryId: string; onClose: () => void; narrow: boolean }) {
+function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; entryId: string; onClose: () => void; narrow: boolean; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
+  const closeButton = useRef<HTMLButtonElement>(null);
   const setDraft = useSetAtom(entryDraftAtom);
   const versionId = useAtomValue(selectedVersionIdAtom);
   const query = useQuery({ ...entryDetailQueryOptions(serverOrigin, entryId), enabled: Boolean(serverOrigin) });
@@ -62,12 +70,16 @@ function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow }: { server
   return (
     <Dialog.Content
       className="fixed inset-2 z-50 overflow-y-auto rounded-xl border bg-card p-5 text-card-foreground shadow-xl outline-none lg:static lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
-      onOpenAutoFocus={(event) => { if (!narrow) { event.preventDefault(); } }}
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        if (claimInitialCloseFocus()) { closeButton.current?.focus({ preventScroll: true }); }
+      }}
       onEscapeKeyDown={(event) => { event.preventDefault(); if (!event.isComposing) { onClose(); } }}
       onInteractOutside={(event) => { if (!narrow) { event.preventDefault(); } }}
       onCloseAutoFocus={(event) => {
         event.preventDefault();
         if (store.get(selectedEntryIdAtom) === null) {
+          resetOpenFocus();
           document.getElementById(`library-detail-trigger-${entryId}`)?.focus({ preventScroll: true });
         }
       }}>
@@ -75,7 +87,7 @@ function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow }: { server
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Dialog.Title className="m-0 text-xl font-semibold">{book ? effectiveTitle(book) : 'Book details'}</Dialog.Title>
         <Dialog.Description className="sr-only">Book details and available actions.</Dialog.Description>
-        <Button type="button" variant="outline" onClick={onClose}>Close</Button>
+        <Button ref={closeButton} type="button" variant="outline" onClick={onClose}>Close</Button>
       </div>
       {query.isPending && !book ? <p role="status">Loading book details…</p>
         : !book || !selectedVersion ? <p role="alert">Could not load book details: {errorMessage(query.error ?? 'No detail data returned.')}</p>
