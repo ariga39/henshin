@@ -21,14 +21,11 @@ const base: BookDetailPanelProps = {
   draft: { customTitle: '', note: '', localTags: [], hiddenTags: [], dirty: false },
   tagInput: '', personalDetailsDisabled: false, saving: false, opening: false,
   readerId: 'reader-1', readers: [{ id: 'reader-1', name: 'Sample reader' }],
-  candidates: [], lookupBusy: false, lookupMessage: '', defaultSite: 'e-hentai.org', lookupQuery: '', lookupSite: '', bindUrl: '',
   attachQuery: '', attachBusy: false, attachSearched: false, attachCandidates: [], attachAllowed: false,
   onVersionChange: () => undefined, onReaderChange: () => undefined, onOpen: () => undefined,
   onClose: () => undefined, onDraftChange: () => undefined, onTagInputChange: () => undefined,
   onAddTag: () => undefined, onSaveDraft: () => undefined, onDiscardDraft: () => undefined,
-  onLookupQueryChange: () => undefined, onLookupSiteChange: () => undefined, onLookup: () => undefined,
-  onConfirmMatch: () => undefined, onRefreshMetadata: () => undefined, onChooseGallery: () => undefined,
-  onBindUrlChange: () => undefined, onBindUrl: () => undefined, onAttachQueryChange: () => undefined,
+  onAttachQueryChange: () => undefined,
   onFindAttachCandidates: () => undefined, onAttach: () => undefined,
 };
 
@@ -77,18 +74,6 @@ export const AttachMissingBook: Story = {
     attachQuery: 'sample',
     attachSearched: true,
     attachCandidates: [{ id: 'book-2', title: 'The Sample Book', status: 'missing', relativePath: 'Manga/The Sample Book.zip' }],
-  },
-};
-
-export const AutoMatchedWithAlternatives: Story = {
-  args: {
-    versions: [{ ...healthyVersion, ehGid: '123456', ehToken: 'sample-token', ehDomain: 'e-hentai.org', ehBindSource: 'auto', ehDisplayTitle: 'Sample Gallery' }],
-    versionId: healthyVersion.versionId,
-    candidates: [
-      { gid: '123456', token: 'sample-token', domain: 'e-hentai.org', url: 'https://e-hentai.org/g/123456/sample-token/', title: 'Sample Gallery' },
-      { gid: '789012', token: 'alternate-token', domain: 'e-hentai.org', url: 'https://e-hentai.org/g/789012/alternate-token/', title: 'Another possible match' },
-    ],
-    lookupMessage: 'Auto-matched the first candidate. Confirm it or choose another gallery.',
   },
 };
 

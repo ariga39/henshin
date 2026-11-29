@@ -1,0 +1,148 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useState } from 'react';
+import { Button } from '../components/ui/button.js';
+import { Input } from '../components/ui/input.js';
+import { Label } from '../components/ui/label.js';
+import { clampLibraryOffset, currentLibraryFilters, ehLookupBody, ehLookupMessage, shouldRemoveVersionFromAutoFilter } from './libraryState.js';
+import { batchSelectedIdsAtom, ehBatchProgressAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom } from './appState.js';
+import { bookDetailLookupQueryAtom, lookupSessionAtom } from './book-detail-state.js';
+import type { LookupCandidate } from './book-detail-state.js';
+import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from './queryOptions.js';
+import type { LibraryEntry } from './queryOptions.js';
+import { versionPath } from '../shared/versions.js';
+
+type LookupResult = { entry?: LibraryEntry; candidates: Array<LookupCandidate>; autoBound?: boolean };
+type Binding = { url: string } | { gid: string; token: string; domain: string };
+type Version = LibraryEntry & { versionId: string };
+const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
+const call = <T,>(path: string, method = 'GET', body?: unknown) => window.henshin.request<T>(path, method, body);
+
+export function BookDetailGallery({ origin, book, version, versions }: {
+  origin: string;
+  book: LibraryEntry;
+  version: Version;
+  versions: Array<Version>;
+}) {
+  const client = useQueryClient();
+  const store = useStore();
+  const batchProgress = useAtomValue(ehBatchProgressAtom);
+  const setBatchIds = useSetAtom(batchSelectedIdsAtom);
+  const setOffset = useSetAtom(libraryOffsetAtom);
+  const [lookupQuery, setLookupQuery] = useAtom(bookDetailLookupQueryAtom);
+  const [session, setSession] = useAtom(lookupSessionAtom);
+  const [site, setSite] = useState<'' | 'e-hentai.org' | 'exhentai.org'>('');
+  const [bindUrl, setBindUrl] = useState('');
+  const scope = { origin, entryId: book.id, versionId: version.versionId };
+  const resultIsCurrent = session.scope?.origin === origin && session.scope.entryId === book.id && session.scope.versionId === version.versionId;
+  const candidates = resultIsCurrent ? session.candidates : [];
+  const message = resultIsCurrent ? session.message : '';
+  const settings = useQuery(ehSettingsQueryOptions(origin));
+
+  const refreshDetail = async (action: ReturnType<typeof captureBookDetailAction>) => {
+    const key = entryDetailQueryKey(action.origin, action.entryId);
+    await client.cancelQueries({ queryKey: key, exact: true });
+    if (!isCurrentBookDetailAction(action)) { return false; }
+    await client.fetchQuery(entryDetailQueryOptions(action.origin, action.entryId)).catch(() => undefined);
+    return isCurrentBookDetailAction(action);
+  };
+  const invalidateGalleryFacts = async (action: ReturnType<typeof captureBookDetailAction>) => Promise.all([
+    client.invalidateQueries({ queryKey: entriesQueryPrefix(action.origin) }),
+    client.invalidateQueries({ queryKey: tagsQueryKey(action.origin) }),
+  ]);
+  const lookup = useMutation({
+    mutationFn: async ({ action, mode, query, requestedSite, hasBinding }: {
+      action: ReturnType<typeof captureBookDetailAction>; mode: 'auto' | 'title' | 'cover'; query: string;
+      requestedSite: '' | 'e-hentai.org' | 'exhentai.org'; hasBinding: boolean;
+    }) => {
+      if (!isCurrentBookDetailAction(action)) { throw new Error('The selected file version changed before lookup started.'); }
+      const includeExpunged = mode === 'title' ? (await client.fetchQuery(ehSettingsQueryOptions(action.origin))).includeExpunged : undefined;
+      const versionId = action.versionId;
+      if (!isCurrentBookDetailAction(action) || !versionId) { throw new Error('The selected file version changed before lookup started.'); }
+      return call<LookupResult>(`${versionPath(versionId)}/eh-lookup`, 'POST', ehLookupBody(
+        mode, query, mode === 'auto' ? '' : requestedSite, hasBinding, includeExpunged,
+      ));
+    },
+    onSuccess: async (result, variables) => {
+      if (!isCurrentBookDetailAction(variables.action)) { return; }
+      if (result.entry && !await refreshDetail(variables.action)) { return; }
+      if (!isCurrentBookDetailAction(variables.action)) { return; }
+      setSession({ scope: { origin: variables.action.origin, entryId: variables.action.entryId, versionId: variables.action.versionId ?? '' }, pending: false, candidates: result.candidates, message: ehLookupMessage(result.autoBound, result.candidates.length) });
+      if (result.entry) { await invalidateGalleryFacts(variables.action); }
+    },
+    onError: (cause, variables) => {
+      if (isCurrentBookDetailAction(variables.action)) {
+        setSession({ scope: { origin: variables.action.origin, entryId: variables.action.entryId, versionId: variables.action.versionId ?? '' }, pending: false, candidates: [], message: errorMessage(cause) });
+      }
+    },
+  });
+  const bind = useMutation({
+    mutationFn: ({ action, binding }: { action: ReturnType<typeof captureBookDetailAction>; binding: Binding }) => {
+      if (!isCurrentBookDetailAction(action) || !action.versionId) { throw new Error('The selected file version changed before it could be bound.'); }
+      return call<LibraryEntry>(`${versionPath(action.versionId)}/eh-bind`, 'POST', binding);
+    },
+    onSuccess: async (updated, variables) => {
+      if (!isCurrentBookDetailAction(variables.action) || !await refreshDetail(variables.action)) { return; }
+      const filters = currentLibraryFilters({
+        query: store.get(libraryQueryAtom), includeTags: store.get(libraryIncludeTagsAtom),
+        excludeTags: store.get(libraryExcludeTagsAtom), rootId: store.get(libraryRootIdAtom),
+        status: store.get(libraryStatusAtom), sort: store.get(librarySortAtom), offset: store.get(libraryOffsetAtom),
+        ehBindSource: store.get(libraryEhBindSourceAtom),
+      });
+      const page = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(entriesQueryOptions(origin, filters).queryKey);
+      const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
+        filters.ehBindSource ?? '', (page?.entries ?? []).map((entry) => entry.id), book.id,
+        versions, version.versionId, updated.ehBindSource,
+      );
+      setBindUrl('');
+      setSession({ scope: { origin: variables.action.origin, entryId: variables.action.entryId, versionId: variables.action.versionId ?? '' }, pending: false, candidates: [], message: updated.ehError || (removedFromAutoFilter ? 'Manual match saved; this entry no longer matches the auto-matched filter.' : 'Gallery binding saved.') });
+      if (removedFromAutoFilter) {
+        setBatchIds((ids) => ids.filter((id) => id !== book.id));
+        setOffset(clampLibraryOffset(store.get(libraryOffsetAtom), Math.max(0, (page?.total ?? 0) - 1), 100));
+      }
+      await invalidateGalleryFacts(variables.action);
+    },
+    onError: (cause, variables) => {
+      if (isCurrentBookDetailAction(variables.action)) { setSession((current) => ({ ...current, pending: false, message: errorMessage(cause) })); }
+    },
+  });
+  const refresh = useMutation({
+    mutationFn: (action: ReturnType<typeof captureBookDetailAction>) => {
+      if (!isCurrentBookDetailAction(action) || !action.versionId) { throw new Error('The selected file version changed before metadata refresh started.'); }
+      return call<LibraryEntry>(`${versionPath(action.versionId)}/eh-refresh`, 'POST', {});
+    },
+    onSuccess: async (updated, action) => {
+      if (!isCurrentBookDetailAction(action) || !await refreshDetail(action)) { return; }
+      setSession((current) => ({ ...current, message: updated.ehError || 'Metadata refreshed.' }));
+      await invalidateGalleryFacts(action);
+    },
+    onError: (cause, action) => { if (isCurrentBookDetailAction(action)) { setSession((current) => ({ ...current, pending: false, message: errorMessage(cause) })); } },
+  });
+  const busy = Boolean(batchProgress?.running) || (resultIsCurrent && session.pending) || lookup.isPending || bind.isPending || refresh.isPending;
+  const search = (mode: 'auto' | 'title' | 'cover') => {
+    setSession({ scope, pending: true, candidates: [], message: '' });
+    lookup.mutate({ action: captureBookDetailAction(origin, book.id, version.versionId), mode, query: lookupQuery, requestedSite: site, hasBinding: Boolean(version.ehGid && version.ehToken) });
+    setSite('');
+  };
+  const bindAction = (value: Binding) => bind.mutate({ action: captureBookDetailAction(origin, book.id, version.versionId), binding: value });
+  const galleryTitle = version.ehDisplayTitle || version.ehTitle || version.ehTitleJpn || version.title;
+
+  return <section className="my-4 grid gap-3 border-t border-stone-200 pt-4" aria-labelledby="gallery-heading">
+    <h3 id="gallery-heading" className="m-0 text-base font-semibold">E-Hentai gallery</h3>
+    {version.ehGid && version.ehToken ? <>
+      <a href={`https://${version.ehDomain || 'e-hentai.org'}/g/${version.ehGid}/${version.ehToken}/`} target="_blank" rel="noreferrer">https://{version.ehDomain || 'e-hentai.org'}/g/{version.ehGid}/{version.ehToken}/</a>
+      <div className="flex flex-wrap items-center gap-2"><span className={version.ehBindSource === 'auto' ? 'status' : 'text-xs text-muted-foreground'}>{version.ehBindSource === 'auto' ? 'Auto-matched' : version.ehBindSource === 'manual' ? 'Manual match' : 'Source not recorded'}</span><span className="text-xs text-muted-foreground">{galleryTitle} · Refreshed {version.ehRefreshedAt ? new Date(version.ehRefreshedAt * 1000).toLocaleString() : 'Never'}</span></div>
+      {version.ehBindSource === 'auto' && <Button type="button" variant="outline" disabled={busy} onClick={() => bindAction({ gid: version.ehGid!, token: version.ehToken!, domain: version.ehDomain || 'e-hentai.org' })}>Confirm this match</Button>}
+      <Button type="button" variant="outline" disabled={busy} onClick={() => refresh.mutate(captureBookDetailAction(origin, book.id, version.versionId))}>Refresh metadata</Button>
+    </> : <p className="m-0 text-sm text-muted-foreground">No gallery bound.</p>}
+    <div className="grid gap-1.5"><Label htmlFor="detail-lookup-query">Optional search query</Label><Input id="detail-lookup-query" value={lookupQuery} onChange={(event) => setLookupQuery(event.target.value)} placeholder={version.title} /></div>
+    <div className="grid gap-1.5"><Label htmlFor="detail-lookup-site">Site for this search</Label><select id="detail-lookup-site" value={site} onChange={(event) => setSite(event.target.value === 'e-hentai.org' || event.target.value === 'exhentai.org' ? event.target.value : '')}><option value="">Use server preference ({settings.data?.site ?? 'e-hentai.org'})</option><option value="e-hentai.org">e-hentai.org</option><option value="exhentai.org">exhentai.org</option></select></div>
+    <div className="flex flex-wrap items-center gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => search('auto')}>Search with server preferences</Button><Button type="button" variant="outline" disabled={busy || !lookupQuery.trim()} onClick={() => search('title')}>Search explicit query</Button><Button type="button" variant="outline" disabled={busy || !version.coverSha1} onClick={() => search('cover')}>Search by cover</Button></div>
+    {busy && <p className="m-0 text-xs text-muted-foreground" role="status">Contacting E-Hentai…</p>}
+    {!!candidates.length && <div className="my-3 grid gap-2" aria-label="E-Hentai search candidates">{candidates.map((candidate) => <div className="flex flex-wrap items-center gap-3 rounded-lg border border-stone-200 p-3" key={`${candidate.gid}/${candidate.token}`}><a href={candidate.url} target="_blank" rel="noreferrer">{candidate.title}</a><span className="text-xs text-muted-foreground">Gallery {candidate.gid}</span>{version.ehGid === candidate.gid && version.ehToken === candidate.token && version.ehDomain === candidate.domain ? <span className="text-xs text-muted-foreground">Currently bound</span> : <Button type="button" variant="outline" disabled={busy} onClick={() => bindAction({ gid: candidate.gid, token: candidate.token, domain: candidate.domain })}>Choose this gallery</Button>}</div>)}</div>}
+    <div className="grid gap-1.5"><Label htmlFor="detail-bind-url">Bind or correct with a gallery URL</Label><Input id="detail-bind-url" value={bindUrl} onChange={(event) => setBindUrl(event.target.value)} placeholder="https://e-hentai.org/g/618395/0439fa3666/" /></div>
+    <Button type="button" variant="outline" disabled={busy || !bindUrl.trim()} onClick={() => bindAction({ url: bindUrl.trim() })}>{version.ehGid ? 'Bind / rebind URL' : 'Bind gallery URL'}</Button>
+    {message && <p className="m-0 text-xs text-muted-foreground" role="status">{message}</p>}{version.ehError && <p className="notice error" role="status">{version.ehError}</p>}
+  </section>;
+}

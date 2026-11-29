@@ -7,19 +7,12 @@ import { batchSelectedIdsAtom, ehBatchProgressAtom, errorAtom, libraryEhBindSour
 import { bookDetailLookupQueryAtom, entryDraftAtom, lookupSessionAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { BookDetailPanelView } from './book-detail-panel.js';
-import type { DetailAttachCandidate, DetailGalleryCandidate, DetailVersionView } from './book-detail-panel.js';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTitle, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, entryPath, refreshEntryDraft, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
-import { attachVersionBody, attachVersionPath, defaultVersionId, versionPath } from '../shared/versions.js';
-import { attachTargetsQueryOptions, desktopConfigQueryOptions, ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from './queryOptions.js';
+import type { DetailAttachCandidate, DetailVersionView } from './book-detail-panel.js';
+import { canAttachSingleVersionSource, effectiveTitle, entryDraft, entryPatch, entryPath, refreshEntryDraft, updateEntryDraft } from './libraryState.js';
+import { attachVersionBody, attachVersionPath, defaultVersionId } from '../shared/versions.js';
+import { attachTargetsQueryOptions, desktopConfigQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from './queryOptions.js';
 import type { LibraryEntry } from './queryOptions.js';
-import { currentLibraryFilters } from './libraryState.js';
 
-type LookupResult = {
-  entry?: LibraryEntry;
-  candidates: Array<DetailGalleryCandidate>;
-  autoBound?: boolean;
-};
-type Binding = { url: string } | { gid: string; token: string; domain: string };
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 const call = <T,>(path: string, method = 'GET', body?: unknown) => window.henshin.request<T>(path, method, body);
@@ -66,13 +59,9 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   const personalActionPending = saving || attaching;
   const detailQuery = useQuery({ ...entryDetailQueryOptions(serverOrigin, selectedEntryId ?? ''), enabled: Boolean(serverOrigin && selectedEntryId) });
   const configQuery = useQuery(desktopConfigQueryOptions());
-  const ehSettingsQuery = useQuery(ehSettingsQueryOptions(serverOrigin));
-  const defaultSite = ehSettingsQuery.data?.site ?? 'e-hentai.org';
   const [readerId, setReaderId] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [lookupQuery, setLookupQuery] = useAtom(bookDetailLookupQueryAtom);
-  const [lookupSite, setLookupSite] = useState<'' | 'e-hentai.org' | 'exhentai.org'>('');
-  const [bindUrl, setBindUrl] = useState('');
   const [lookupSession, setLookupSession] = useAtom(lookupSessionAtom);
   const [attachQuery, setAttachQuery] = useState('');
   const [submittedAttachQuery, setSubmittedAttachQuery] = useState('');
@@ -86,17 +75,11 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       : defaultVersionId(detail.id, versions)
     : '';
   const selectedVersion = versions.find((version) => version.versionId === resolvedVersionId);
-  const lookupMatchesSelection = lookupSession.scope?.origin === serverOrigin
-    && lookupSession.scope.entryId === selectedEntryId && lookupSession.scope.versionId === resolvedVersionId;
-  const candidates = lookupMatchesSelection ? lookupSession.candidates : [];
-  const lookupMessage = lookupMatchesSelection ? lookupSession.message : '';
 
   useEffect(() => {
     const nextScope = `${serverOrigin}\u0000${selectedEntryId}\u0000${resolvedVersionId}`;
     if (previousScope.current && previousScope.current !== nextScope) {
       setTagInput('');
-      setLookupSite('');
-      setBindUrl('');
       setLookupSession({ scope: null, pending: false, candidates: [], message: '' });
       setAttachQuery('');
       setSubmittedAttachQuery('');
@@ -208,97 +191,6 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     },
   });
 
-  const lookupMutation = useMutation({
-    mutationFn: async (variables: {
-      scope: ReturnType<typeof captureBookDetailAction>;
-      mode: 'auto' | 'title' | 'cover';
-      query: string;
-      site: '' | 'e-hentai.org' | 'exhentai.org';
-      hasBinding: boolean;
-    }) => {
-      if (!isCurrentBookDetailAction(variables.scope) || !selectedVersion) { throw new Error('The selected file version changed before lookup started.'); }
-      const includeExpunged = variables.mode === 'title'
-        ? (await queryClient.fetchQuery(ehSettingsQueryOptions(variables.scope.origin))).includeExpunged
-        : undefined;
-      const versionId = variables.scope.versionId;
-      if (!isCurrentBookDetailAction(variables.scope) || !versionId) { throw new Error('The selected file version changed before lookup started.'); }
-      return call<LookupResult>(`${versionPath(versionId)}/eh-lookup`, 'POST', ehLookupBody(
-        variables.mode, variables.query, variables.mode === 'auto' ? '' : variables.site, variables.hasBinding, includeExpunged,
-      ));
-    },
-    onSuccess: async (result, variables) => {
-      if (!isCurrentBookDetailAction(variables.scope)) { return; }
-      if (result.entry && !await refetchSelectedDetail(variables.scope)) { return; }
-      if (!isCurrentBookDetailAction(variables.scope)) { return; }
-      setLookupSession({ scope: { origin: variables.scope.origin, entryId: variables.scope.entryId, versionId: variables.scope.versionId ?? '' }, pending: false, candidates: result.candidates, message: ehLookupMessage(result.autoBound, result.candidates.length) });
-      if (result.entry) { await Promise.all([invalidateLibrary(variables.scope.origin), invalidateTags(variables.scope.origin)]); }
-    },
-    onError: (cause, variables) => {
-      if (isCurrentBookDetailAction(variables.scope)) { setLookupSession({ scope: { origin: variables.scope.origin, entryId: variables.scope.entryId, versionId: variables.scope.versionId ?? '' }, pending: false, candidates: [], message: errorMessage(cause) }); }
-    },
-  });
-
-  const bindMutation = useMutation({
-    mutationFn: ({ scope, binding }: { scope: ReturnType<typeof captureBookDetailAction>; binding: Binding }) => {
-      const versionId = scope.versionId;
-      if (!isCurrentBookDetailAction(scope) || !versionId) { throw new Error('The selected file version changed before it could be bound.'); }
-      return call<LibraryEntry>(`${versionPath(versionId)}/eh-bind`, 'POST', binding);
-    },
-    onSuccess: async (updated, variables) => {
-      const versionId = variables.scope.versionId;
-      if (!isCurrentBookDetailAction(variables.scope) || !detail || !versionId) { return; }
-      if (!await refetchSelectedDetail(variables.scope)) { return; }
-      const activeFilters = currentLibraryFilters({
-        query: store.get(libraryQueryAtom),
-        includeTags: store.get(libraryIncludeTagsAtom),
-        excludeTags: store.get(libraryExcludeTagsAtom),
-        rootId: store.get(libraryRootIdAtom),
-        status: store.get(libraryStatusAtom),
-        sort: store.get(librarySortAtom),
-        offset: store.get(libraryOffsetAtom),
-        ehBindSource: store.get(libraryEhBindSourceAtom),
-      });
-      const page = queryClient.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(entriesQueryOptions(variables.scope.origin, activeFilters).queryKey);
-      const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
-        activeFilters.ehBindSource ?? '',
-        (page?.entries ?? []).map((entry) => entry.id),
-        variables.scope.entryId,
-        versions,
-        versionId,
-        updated.ehBindSource,
-      );
-      setBindUrl('');
-      setLookupSession({ scope: null, pending: false, candidates: [], message: updated.ehError || (removedFromAutoFilter
-        ? 'Manual match saved; this entry no longer matches the auto-matched filter.'
-        : 'Gallery binding saved.') });
-      if (removedFromAutoFilter) {
-        setBatchSelectedIds((ids) => ids.filter((id) => id !== variables.scope.entryId));
-        const activeOffset = store.get(libraryOffsetAtom);
-        setOffset(clampLibraryOffset(activeOffset, Math.max(0, (page?.total ?? 0) - 1), 100));
-      }
-      await Promise.all([invalidateLibrary(variables.scope.origin), invalidateTags(variables.scope.origin)]);
-    },
-    onError: (cause, variables) => {
-      if (isCurrentBookDetailAction(variables.scope)) { setLookupSession((current) => ({ ...current, pending: false, message: errorMessage(cause) })); }
-    },
-  });
-
-  const refreshMutation = useMutation({
-    mutationFn: (scope: ReturnType<typeof captureBookDetailAction>) => {
-      const versionId = scope.versionId;
-      if (!isCurrentBookDetailAction(scope) || !versionId) { throw new Error('The selected file version changed before metadata refresh started.'); }
-      return call<LibraryEntry>(`${versionPath(versionId)}/eh-refresh`, 'POST', {});
-    },
-    onSuccess: async (updated, scope) => {
-      const versionId = scope.versionId;
-      if (!isCurrentBookDetailAction(scope) || !versionId) { return; }
-      if (!await refetchSelectedDetail(scope)) { return; }
-      setLookupSession((current) => ({ ...current, message: updated.ehError || 'Metadata refreshed.' }));
-      await Promise.all([invalidateLibrary(scope.origin), invalidateTags(scope.origin)]);
-    },
-    onError: (cause, scope) => { if (isCurrentBookDetailAction(scope)) { setLookupSession((current) => ({ ...current, pending: false, message: errorMessage(cause) })); } },
-  });
-
   const attachMutation = useMutation({
     mutationKey: attachMutationKey,
     mutationFn: ({ scope, targetId }: { scope: ReturnType<typeof captureBookDetailAction>; targetId: string }) => {
@@ -336,7 +228,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   });
 
   const setSelectedEntryIdAtom = useSetAtom(selectedEntryIdAtom);
-  const lookupBusy = Boolean(batchProgress?.running) || (lookupMatchesSelection && lookupSession.pending) || lookupMutation.isPending || bindMutation.isPending || refreshMutation.isPending;
+
   if (!selectedEntryId) { return null; }
   if (detailQuery.isPending && !detail) { return <Card className="my-3 p-5" role="status">Loading book details…</Card>; }
   if (!detail || !selectedVersion) {
@@ -352,9 +244,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     activateBookVersion(serverOrigin, detail.id, versionId);
     setSelectedVersionId(versionId);
     setLookupSession({ scope: null, pending: false, candidates: [], message: '' });
-    setBindUrl('');
     setLookupQuery('');
-    setLookupSite('');
   };
   const close = () => {
     if (!confirmDraftDiscard()) { return; }
@@ -386,19 +276,13 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     versionId={selectedVersion.versionId}
     draft={draft}
     tagInput={tagInput}
-    defaultSite={defaultSite}
     personalDetailsDisabled={personalActionPending}
     saving={saving}
     opening={openMutation.isPending}
     readerId={readerId}
     readers={configQuery.data?.readers ?? []}
-    candidates={candidates}
-    lookupBusy={lookupBusy}
     detailError={detailQuery.isError ? errorMessage(detailQuery.error) : undefined}
-    lookupMessage={lookupMessage}
-    lookupQuery={lookupQuery}
-    lookupSite={lookupSite}
-    bindUrl={bindUrl}
+    gallery={{ origin: serverOrigin, book: detail, version: selectedVersion, versions }}
     attachQuery={attachQuery}
     attachBusy={attachBusy || attachMutation.isPending}
     attachSearched={Boolean(submittedAttachQuery)}
@@ -415,22 +299,6 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     onAddTag={addTag}
     onSaveDraft={save}
     onDiscardDraft={() => setDraft(entryDraft(detail))}
-    onLookupQueryChange={setLookupQuery}
-    onLookupSiteChange={setLookupSite}
-    onLookup={(mode) => {
-      setLookupSession({ scope: { origin: serverOrigin, entryId: detail.id, versionId: selectedVersion.versionId }, pending: true, candidates: [], message: '' });
-      lookupMutation.mutate({ scope: scopeForVersion(), mode, query: lookupQuery, site: lookupSite, hasBinding: Boolean(selectedVersion.ehGid && selectedVersion.ehToken) });
-      setLookupSite('');
-    }}
-    onConfirmMatch={() => {
-      if (selectedVersion.ehGid && selectedVersion.ehToken) {
-        bindMutation.mutate({ scope: scopeForVersion(), binding: { gid: selectedVersion.ehGid, token: selectedVersion.ehToken, domain: selectedVersion.ehDomain || 'e-hentai.org' } });
-      }
-    }}
-    onRefreshMetadata={() => refreshMutation.mutate(scopeForVersion())}
-    onChooseGallery={(candidate) => bindMutation.mutate({ scope: scopeForVersion(), binding: { gid: candidate.gid, token: candidate.token, domain: candidate.domain } })}
-    onBindUrlChange={setBindUrl}
-    onBindUrl={() => bindMutation.mutate({ scope: scopeForVersion(), binding: { url: bindUrl.trim() } })}
     onAttachQueryChange={(value) => { setAttachQuery(value); setSubmittedAttachQuery(''); }}
     onFindAttachCandidates={() => {
       const nextQuery = attachQuery.trim();
