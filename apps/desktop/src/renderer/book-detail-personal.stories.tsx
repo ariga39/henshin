@@ -1,0 +1,41 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createStore, Provider } from 'jotai';
+import type { Meta, StoryObj } from '@storybook/react';
+import type { ReactNode } from 'react';
+import { BookDetailPersonal } from './book-detail-personal.js';
+import { entryDraftAtom } from './book-detail-state.js';
+import { entryDraft, updateEntryDraft } from './libraryState.js';
+import type { LibraryEntry } from './queryOptions.js';
+
+const book: LibraryEntry = {
+  id: 'book-1',
+  rootId: 'root-1',
+  relativePath: 'Manga/Sample.zip',
+  status: 'active',
+  title: 'The Sample Book',
+  pageCount: 128,
+  openCount: 4,
+  ehTags: ['artist:sample', 'language:english'],
+};
+const store = createStore();
+store.set(entryDraftAtom, updateEntryDraft(entryDraft(book), {
+  customTitle: 'My reading title',
+  note: 'Resume after the next volume.',
+  localTags: ['reading:later'],
+  hiddenTags: ['artist:sample'],
+}));
+
+const meta = {
+  title: 'Library/Book detail/Personal details',
+  component: BookDetailPersonal,
+  args: { origin: 'http://storybook.invalid', book, version: book },
+  decorators: [(Story: () => ReactNode) => (
+    <QueryClientProvider client={new QueryClient()}>
+      <Provider store={store}><Story /></Provider>
+    </QueryClientProvider>
+  )],
+} satisfies Meta<typeof BookDetailPersonal>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const DirtyDraft: Story = {};

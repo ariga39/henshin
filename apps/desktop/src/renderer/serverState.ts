@@ -6,18 +6,14 @@ import {
   librarySortAtom, libraryStatusAtom, batchSelectedIdsAtom, ehBatchProgressAtom,
 } from './appState.js';
 import { newRootDraftAtom, rootEditDraftAtom } from './rootState.js';
-import { selectedEntryIdAtom, selectedVersionIdAtom, entryDraftAtom, bookDetailLookupQueryAtom, lookupSessionAtom } from './book-detail.js';
+import { entryDraftAtom } from './book-detail.js';
 import { activateBookSelection } from './book-detail-actions.js';
 import { cancelEhLookupBatch } from './eh-batch-runner.js';
 
 export function resetServerScopedState(queryClient: QueryClient, store: ReturnType<typeof createStore>) {
   cancelEhLookupBatch();
   queryClient.removeQueries({ queryKey: ['server'] });
-  activateBookSelection('', null);
-  store.set(selectedEntryIdAtom, null);
-  store.set(selectedVersionIdAtom, '');
-  store.set(bookDetailLookupQueryAtom, '');
-  store.set(lookupSessionAtom, { scope: null, pending: false, candidates: [], message: '' });
+  activateBookSelection(store, '', null);
   store.set(entryDraftAtom, null);
   store.set(batchSelectedIdsAtom, []);
   store.set(ehBatchProgressAtom, { type: 'reset' });

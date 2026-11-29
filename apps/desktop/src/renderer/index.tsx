@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Provider as JotaiProvider, createStore, useAtom, useAtomValue } from 'jotai';
+import { Provider as JotaiProvider, createStore, useAtom, useAtomValue, useStore } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRouteWithContext, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { batchNavigationLockAtom, errorAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, noticeAtom } from './appState.js';
 import { RootsScansPage } from './roots-scans.js';
@@ -57,6 +57,7 @@ function App() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const tab = viewByPath.get(pathname) ?? 'Library';
   const queryClient = useQueryClient();
+  const store = useStore();
   const [notice, setNotice] = useAtom(noticeAtom);
   const [error, setError] = useAtom(errorAtom);
   const batchNavigationLocked = useAtomValue(batchNavigationLockAtom);
@@ -93,7 +94,7 @@ function App() {
     if (watcherOrigin.current !== serverOrigin) {
       watcherOrigin.current = serverOrigin;
       wasRunning.current = false;
-      activateDetailOrigin(serverOrigin);
+      activateDetailOrigin(store, serverOrigin);
     }
     if (!scansQuery.isSuccess) { return; }
 
@@ -112,7 +113,7 @@ function App() {
       }
     }
     wasRunning.current = observation.running;
-  }, [scanStatus, scans, scansQuery.dataUpdatedAt, scansQuery.isSuccess, serverOrigin, pathname, queryClient, filters]);
+  }, [scanStatus, scans, scansQuery.dataUpdatedAt, scansQuery.isSuccess, serverOrigin, pathname, queryClient, filters, store]);
 
   const navigateToTab = (nextTab: View) => {
     if (shouldRefreshSelectedOnTabChange(tab, nextTab, Boolean(config.connection.url)) && selectedEntryId) {

@@ -7,12 +7,23 @@ import { lookupSessionAtom } from './book-detail-state.js';
 import type { LibraryEntry } from './queryOptions.js';
 
 const book: LibraryEntry = {
-  id: 'book-1', rootId: 'root-1', relativePath: 'Manga/Sample.zip', status: 'active', title: 'The Sample Book',
-  pageCount: 128, openCount: 4,
+  id: 'book-1',
+  rootId: 'root-1',
+  relativePath: 'Manga/Sample.zip',
+  status: 'active',
+  title: 'The Sample Book',
+  pageCount: 128,
+  openCount: 4,
 };
 const version = {
-  ...book, versionId: 'version-1', coverSha1: 'sample-sha1', ehTags: ['artist:sample'],
-  ehGid: '123456', ehToken: 'sample-token', ehDomain: 'e-hentai.org', ehBindSource: 'auto' as const,
+  ...book,
+  versionId: 'version-1',
+  coverSha1: 'sample-sha1',
+  ehTags: ['artist:sample'],
+  ehGid: '123456',
+  ehToken: 'sample-token',
+  ehDomain: 'e-hentai.org',
+  ehBindSource: 'auto' as const,
   ehDisplayTitle: 'Sample Gallery',
 };
 const store = createStore();
@@ -20,8 +31,20 @@ store.set(lookupSessionAtom, {
   scope: { origin: 'http://storybook.invalid', entryId: book.id, versionId: version.versionId },
   pending: false,
   candidates: [
-    { gid: version.ehGid, token: version.ehToken, domain: version.ehDomain, url: 'https://e-hentai.org/g/123456/sample-token/', title: 'Sample Gallery' },
-    { gid: '789012', token: 'alternate-token', domain: 'e-hentai.org', url: 'https://e-hentai.org/g/789012/alternate-token/', title: 'Another possible match' },
+    {
+      gid: version.ehGid,
+      token: version.ehToken,
+      domain: version.ehDomain,
+      url: 'https://e-hentai.org/g/123456/sample-token/',
+      title: 'Sample Gallery',
+    },
+    {
+      gid: '789012',
+      token: 'alternate-token',
+      domain: 'e-hentai.org',
+      url: 'https://e-hentai.org/g/789012/alternate-token/',
+      title: 'Another possible match',
+    },
   ],
   message: 'Auto-matched the first candidate. Confirm it or choose another gallery.',
 });
@@ -31,10 +54,19 @@ const meta = {
   component: BookDetailGallery,
   parameters: { layout: 'padded' },
   args: { origin: 'http://storybook.invalid', book, version, versions: [version] },
-  decorators: [(Story: () => ReactNode) => <QueryClientProvider client={new QueryClient()}><Provider store={store}><Story /></Provider></QueryClientProvider>],
+  decorators: [(Story: () => ReactNode) => (
+    <QueryClientProvider client={new QueryClient()}>
+      <Provider store={store}><Story /></Provider>
+    </QueryClientProvider>
+  )],
 } satisfies Meta<typeof BookDetailGallery>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const AutoMatchedWithAlternatives: Story = {};
-export const Unbound: Story = { args: { version: { ...version, ehGid: undefined, ehToken: undefined, ehBindSource: null }, versions: [{ ...version, ehGid: undefined, ehToken: undefined, ehBindSource: null }] } };
+export const Unbound: Story = {
+  args: {
+    version: { ...version, ehGid: undefined, ehToken: undefined, ehBindSource: null },
+    versions: [{ ...version, ehGid: undefined, ehToken: undefined, ehBindSource: null }],
+  },
+};
