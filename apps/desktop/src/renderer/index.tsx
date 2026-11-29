@@ -502,8 +502,10 @@ function App() {
           })),
         savedReader,
       ];
-      await window.henshin.saveReaders(readers);
-      queryClient.setQueryData(desktopConfigQueryKey, { ...config, readers });
+      const savedReaders = await window.henshin.saveReaders(readers);
+      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
+        ? { ...current, readers: savedReaders }
+        : current);
       setReader(savedReader);
       setNotice('Reader saved on this device.');
     } catch (error_) {
@@ -556,7 +558,9 @@ function App() {
       }
 
       const mappings = await window.henshin.mapRoot(id, folder);
-      queryClient.setQueryData(desktopConfigQueryKey, { ...config, mappings });
+      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
+        ? { ...current, mappings }
+        : current);
       setNotice('Local folder mapping saved on this device.');
     } catch (error_) {
       setError(errorMessage(error_));
@@ -567,8 +571,10 @@ function App() {
     setError('');
     setNotice('');
     try {
-      await window.henshin.saveReaders(readers);
-      queryClient.setQueryData(desktopConfigQueryKey, { ...config, readers });
+      const savedReaders = await window.henshin.saveReaders(readers);
+      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
+        ? { ...current, readers: savedReaders }
+        : current);
       setNotice('Reader settings saved on this device.');
     } catch (error_) {
       setError(errorMessage(error_));
