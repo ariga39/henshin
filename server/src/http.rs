@@ -1292,6 +1292,12 @@ async fn eh_lookup(
             return Json(json!({"mode":"auto","entry":entry,"candidates":[],"autoBound":false,"refreshedBinding":true})).into_response();
         }
     }
+    if site == "exhentai.org" && cookie.is_none() {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "ExHentai credentials are not configured. Configure login cookies before searching.",
+        );
+    }
     if mode == "cover" || (mode == "auto" && settings_snapshot.use_thumbnails) {
         let data_dir = s.data_dir.clone();
         let cached_hash = cover_sha1.clone();
@@ -1327,7 +1333,7 @@ async fn eh_lookup(
                 queries.push(("gid", gid, false));
             }
         }
-        let mut title_query = format!("\"{title}\"");
+        let mut title_query = format!("\"{}\"", title.replace('"', ""));
         if let Some(artist) = artist
             .and_then(|tag| tag.strip_prefix("artist:").map(str::to_owned))
             .filter(|artist| artist.is_ascii())
@@ -2042,7 +2048,7 @@ mod tests {
     use crate::eh::EhClient;
     use axum::{body::Body, http::Request};
     use image::{ImageBuffer, Rgb};
-    use std::io::Write;
+    use std::{io::Write, time::Duration};
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
@@ -2688,6 +2694,122 @@ mod tests {
                 .count(),
             4
         );
+    }
+
+    #[tokio::test]
+    async fn manual_and_automatic_title_queries_use_their_intended_search_expressions() {
+        let metadata = r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Book","tags":[]}]}"#;
+        let (base, mock) = mock_auto_lookup(metadata.into(), 3).await;
+        let api_base = format!("{base}/api.php");
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::with_bases(&base, &base, &api_base).unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "manual", "root", "manual.zip", "Manual filename");
+            seed_entry(&conn, "auto", "root", "auto.zip", "A \"Quoted\" Book");
+        }
+        let app = router(Arc::new(state));
+        let (status, manual) = api(
+            app.clone(),
+            "POST",
+            "/api/entries/manual/eh-lookup",
+            Some(r#"{"mode":"title","query":"Manual search expression"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, auto) = api(
+            app,
+            "POST",
+            "/api/entries/auto/eh-lookup",
+            Some(r#"{"mode":"auto"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(manual["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(manual["entry"]["ehGid"], Value::Null);
+        assert_eq!(auto["autoBound"], true);
+        assert_eq!(auto["entry"]["ehBindSource"], "auto");
+        let requests = mock.await.unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].contains("f_search=Manual+search+expression"));
+        assert!(!requests[0].contains("f_search=%22Manual"));
+        assert!(requests[1].contains("f_search=%22A+Quoted+Book%22"));
+        assert!(!requests[1].contains("%22Quoted%22"));
+        assert!(requests[2].starts_with("POST /api.php"));
+        assert!(requests[2].contains(r#""gidlist":[[9,"deadbeef00"]]"#));
+    }
+
+    #[tokio::test]
+    async fn exhentai_without_cookies_fails_before_contacting_upstream() {
+        let (base, mut mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 1).await;
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::with_bases(&base, &base, &base).unwrap();
+        state.eh_settings.lock().unwrap().site = "exhentai.org".into();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "Book");
+        }
+        let (status, error) = api(
+            router(Arc::new(state)),
+            "POST",
+            "/api/entries/entry/eh-lookup",
+            Some(r#"{"mode":"title","query":"Book"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            error["error"],
+            "ExHentai credentials are not configured. Configure login cookies before searching."
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut mock)
+                .await
+                .is_err()
+        );
+        mock.abort();
+    }
+
+    #[tokio::test]
+    async fn exhentai_auto_refresh_of_an_existing_binding_does_not_require_site_cookies() {
+        let metadata = r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Refreshed title","tags":[]}] }"#;
+        let (base, mock) = mock_auto_lookup(metadata.into(), 1).await;
+        let api_base = format!("{base}/api.php");
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::with_bases(&base, &base, &api_base).unwrap();
+        state.eh_settings.lock().unwrap().site = "exhentai.org".into();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "Book");
+            conn.execute(
+                "UPDATE versions SET eh_gid='9',eh_token='deadbeef00',eh_domain='exhentai.org',eh_bind_source='manual',eh_title='Old title' WHERE book_id='entry'",
+                [],
+            )
+            .unwrap();
+        }
+        let (status, refreshed) = api(
+            router(Arc::new(state)),
+            "POST",
+            "/api/entries/entry/eh-lookup",
+            Some(r#"{"mode":"auto"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(refreshed["refreshedBinding"], true);
+        assert_eq!(refreshed["entry"]["ehTitle"], "Refreshed title");
+        assert_eq!(refreshed["entry"]["ehBindSource"], "manual");
+        let requests = mock.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("POST /api.php"));
+        assert!(requests[0].contains(r#""gidlist":[[9,"deadbeef00"]]"#));
     }
 
     #[tokio::test]

@@ -40,7 +40,7 @@ impl EhClient {
         Self::with_bases(site_base, "https://exhentai.org", api_base)
     }
 
-    fn with_bases(
+    pub(crate) fn with_bases(
         site_base: &str,
         exhentai_base: &str,
         api_base: &str,
@@ -90,17 +90,12 @@ impl EhClient {
         } else if mode == "gid" {
             vec![("f_search", format!("gid:{query}"))]
         } else {
-            let search = if mode == "auto-title" {
-                query.to_owned()
-            } else {
-                format!("\"{query}\"")
-            };
             vec![
                 ("advsearch", "1".into()),
                 ("f_sfu", "on".into()),
                 ("f_sft", "on".into()),
                 ("f_sfl", "on".into()),
-                ("f_search", search),
+                ("f_search", query.to_owned()),
             ]
         };
         url.push_str(
@@ -501,7 +496,7 @@ fn parse_metadata(record: &Value, additional_tags: bool) -> Result<Metadata, Str
             .and_then(Value::as_str)
             .filter(|v| !v.is_empty())
         {
-            tags.push(format!("uploader:{uploader}"));
+            tags.push(format!("uploader:{}", uploader.to_lowercase()));
         }
         if let Some(posted) = record.get("posted").and_then(|value| {
             value
@@ -661,8 +656,43 @@ mod tests {
         let extra = parse_metadata(&json!({"title":"English","title_jpn":"日本語","uploader":"UploaderCase","posted":"1615623691","tags":[]}),true).unwrap();
         assert_eq!(extra.title.as_deref(), Some("English"));
         assert_eq!(extra.title_jpn.as_deref(), Some("日本語"));
-        assert!(extra.tags.contains(&"uploader:UploaderCase".into()));
+        assert!(extra.tags.contains(&"uploader:uploadercase".into()));
         assert!(extra.tags.contains(&"timestamp:1615623691".into()));
+    }
+
+    #[tokio::test]
+    async fn explicit_title_query_is_unquoted_and_auto_title_is_used_as_supplied() {
+        let (manual_base, manual_server) = mock_request().await;
+        let manual = EhClient::new(&manual_base, &manual_base).unwrap();
+        manual
+            .lookup("e-hentai.org", None, "title", "manual search", false, false)
+            .await
+            .unwrap();
+        assert!(
+            manual_server
+                .await
+                .unwrap()
+                .contains("f_search=manual+search")
+        );
+
+        let (auto_base, auto_server) = mock_request().await;
+        let auto = EhClient::new(&auto_base, &auto_base).unwrap();
+        auto.lookup(
+            "e-hentai.org",
+            None,
+            "auto-title",
+            "\"filename title\"",
+            false,
+            false,
+        )
+        .await
+        .unwrap();
+        assert!(
+            auto_server
+                .await
+                .unwrap()
+                .contains("f_search=%22filename+title%22")
+        );
     }
 
     #[tokio::test]
