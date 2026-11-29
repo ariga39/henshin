@@ -30,11 +30,11 @@ export function BookDetail({ serverOrigin, narrow }: { serverOrigin: string; nar
 
   return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { close(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} entryId={selectedEntryId} onClose={close} />}
+    {selectedEntryId && <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} entryId={selectedEntryId} onClose={close} narrow={narrow} />}
   </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, entryId, onClose }: { serverOrigin: string; entryId: string; onClose: () => void }) {
+function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow }: { serverOrigin: string; entryId: string; onClose: () => void; narrow: boolean }) {
   const store = useStore();
   const setDraft = useSetAtom(entryDraftAtom);
   const versionId = useAtomValue(selectedVersionIdAtom);
@@ -62,10 +62,14 @@ function SelectedBookDetail({ serverOrigin, entryId, onClose }: { serverOrigin: 
   return (
     <Dialog.Content
       className="fixed inset-2 z-50 overflow-y-auto rounded-xl border bg-card p-5 text-card-foreground shadow-xl outline-none lg:static lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
+      onOpenAutoFocus={(event) => { if (!narrow) { event.preventDefault(); } }}
       onEscapeKeyDown={(event) => { event.preventDefault(); if (!event.isComposing) { onClose(); } }}
+      onInteractOutside={(event) => { if (!narrow) { event.preventDefault(); } }}
       onCloseAutoFocus={(event) => {
         event.preventDefault();
-        document.getElementById(`library-detail-trigger-${entryId}`)?.focus({ preventScroll: true });
+        if (store.get(selectedEntryIdAtom) === null) {
+          document.getElementById(`library-detail-trigger-${entryId}`)?.focus({ preventScroll: true });
+        }
       }}>
       <ShellFeedback panel />
       <div className="flex flex-wrap items-center justify-between gap-3">
