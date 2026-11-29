@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError } from './reader-settings-state.js';
+import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
 import type { ReaderDraft } from './reader-settings-state.js';
 import { createStore } from 'jotai';
 
@@ -31,6 +31,33 @@ void test('deleting the default promotes the first remaining reader', () => {
     { id: 'two', isDefault: true },
   ]);
   assert.deepEqual(deleteReaderProfiles(readers.slice(0, 1), 'one'), []);
+});
+
+void test('deleting the default reconciles an edited reader draft before saving it', () => {
+  const readers = [
+    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
+    { id: 'b', name: 'Reader B', mode: 'executable' as const, executable: '/reader-b', args: [], isDefault: false },
+  ];
+  const editingB: ReaderDraft = {
+    reader: { ...readers[1], name: 'Edited B', executable: '/edited-reader-b' },
+    readerArgs: '--page\n3',
+    readerInitialized: true,
+  };
+
+  const afterDelete = deleteReaderProfiles(readers, 'a');
+  const reconciledDraft = reconcileReaderDraftDefault(editingB, afterDelete);
+  assert.equal(reconciledDraft.reader.name, 'Edited B');
+  assert.equal(reconciledDraft.reader.executable, '/edited-reader-b');
+  assert.equal(reconciledDraft.readerArgs, '--page\n3');
+  assert.equal(reconciledDraft.reader.isDefault, true);
+
+  const saved = upsertReaderProfile(afterDelete, {
+    ...reconciledDraft.reader,
+    args: reconciledDraft.readerArgs.split('\n').filter(Boolean),
+  });
+  assert.deepEqual(saved.map(({ id, name, args, isDefault }) => ({ id, name, args, isDefault })), [
+    { id: 'b', name: 'Edited B', args: ['--page', '3'], isDefault: true },
+  ]);
 });
 
 void test('deleting the profile being edited clears its draft', () => {

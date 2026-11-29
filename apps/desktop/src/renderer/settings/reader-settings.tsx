@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { desktopConfigQueryOptions } from '../domain/query-options.js';
-import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError } from './reader-settings-state.js';
+import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
 import { configQueryKey, emptyConfig, errorMessage, Field, Check } from './settings-common.js';
 import type { Config } from './settings-common.js';
 
@@ -37,9 +37,10 @@ export function ReaderSettings({ className }: { className?: string }) {
     onSuccess: (readers, variables) => {
       queryClient.setQueryData<Config>(configQueryKey, (current) => ({ ...(current ?? config), readers }));
       const deletedReaderId = variables.deletedReaderId;
-      if (deletedReaderId) {
-        setDraft((current) => clearDeletedReaderDraft(current, deletedReaderId, readers.length > 0));
-      }
+      setDraft((current) => reconcileReaderDraftDefault(
+        deletedReaderId ? clearDeletedReaderDraft(current, deletedReaderId, readers.length > 0) : current,
+        readers,
+      ));
       setNotice('Reader settings saved on this device.');
       setMessage(variables.deletedReaderId ? 'Reader deleted.' : 'Reader saved.');
     },
@@ -64,14 +65,8 @@ export function ReaderSettings({ className }: { className?: string }) {
       ...draft.reader,
       args: draft.reader.mode === 'system' ? [] : draft.readerArgs.split('\n').filter(Boolean),
     };
-    const updatedReaders = [
-      ...config.readers
-        .filter((reader) => reader.id !== saved.id)
-        .map((reader) => ({ ...reader, isDefault: saved.isDefault ? false : reader.isDefault })),
-      saved,
-    ];
     setMessage('');
-    saveList(updatedReaders);
+    saveList(upsertReaderProfile(config.readers, saved));
   };
   const addReader = () => {
     const fresh = createInitialReaderDraft();
