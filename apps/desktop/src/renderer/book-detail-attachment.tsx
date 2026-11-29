@@ -3,7 +3,7 @@ import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
-import { ehBatchProgressAtom, noticeAtom } from './appState.js';
+import { ehBatchProgressAtom, errorAtom, noticeAtom } from './appState.js';
 import { attachVersionBody, attachVersionPath } from '../shared/versions.js';
 import { bookDetailGalleryMutationKey, entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
@@ -12,6 +12,7 @@ import { attachTargetsQueryOptions, entriesQueryPrefix, entryDetailQueryKey, tag
 import type { LibraryEntry } from './queryOptions.js';
 
 const call = <T,>(path: string, method: string, body?: unknown) => window.henshin.request<T>(path, method, body);
+const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 type Version = LibraryEntry & { versionId: string };
 type Candidate = Pick<LibraryEntry, 'id' | 'status' | 'relativePath'> & { title: string };
 
@@ -23,6 +24,7 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
   const [, setDraft] = useAtom(entryDraftAtom);
+  const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);
   const active = useQuery({ ...attachTargetsQueryOptions(origin, submitted, 'active'), enabled: Boolean(submitted && allowed) });
   const missing = useQuery({ ...attachTargetsQueryOptions(origin, submitted, 'missing'), enabled: Boolean(submitted && allowed) });
@@ -56,6 +58,9 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
       activateBookVersion(store, origin, updated.id, variables.action.versionId);
       setDraft(entryDraft(updated));
       setNotice('Version attached. Its file and gallery details are now on the existing book.');
+    },
+    onError: (cause, variables) => {
+      if (isCurrentBookDetailAction(store, variables.action)) { setError(errorMessage(cause)); }
     },
   });
   const search = () => {
@@ -97,8 +102,8 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
             }}>Attach this version</Button>
           </div>)}
         </div>}
-        {(active.error || missing.error || mutation.error) && <p className="notice error" role="alert">
-          Could not attach this version: {String(active.error ?? missing.error ?? mutation.error)}
+        {(active.error || missing.error) && <p className="notice error" role="alert">
+          Could not search books: {errorMessage(active.error ?? missing.error)}
         </p>}
       </> : <p className="m-0 text-xs text-muted-foreground">
         Clear this book’s saved custom title, note, and personal tags before attaching its file to another book. Previous opens are retained.

@@ -5,7 +5,7 @@ import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
 import { Textarea } from '../components/ui/textarea.js';
-import { noticeAtom } from './appState.js';
+import { errorAtom, noticeAtom } from './appState.js';
 import { entryDraftAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTagOrigins, entryDraft, entryPatch, entryPath, updateEntryDraft, isComposingEnter } from './libraryState.js';
@@ -19,6 +19,7 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
   const client = useQueryClient();
   const store = useStore();
   const [draft, setDraft] = useAtom(entryDraftAtom);
+  const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);
   const [tagInput, setTagInput] = useState('');
   const saving = useIsMutating({ mutationKey: ['book-detail-save', origin, book.id], exact: true }) > 0;
@@ -49,6 +50,9 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
         client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.action.origin) }),
         client.invalidateQueries({ queryKey: tagsQueryKey(variables.action.origin) }),
       ]);
+    },
+    onError: (cause, variables) => {
+      if (isCurrentBookDetailAction(store, variables.action)) { setError(errorMessage(cause)); }
     },
   });
   if (!draft || draft.entryId !== book.id) { return null; }
@@ -112,7 +116,6 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
       <Button type="button" variant="outline" disabled={disabled || !tagInput.trim()}
         onClick={() => { addTag(tagInput.trim()); setTagInput(''); }}>Add local tag</Button>
     </div>
-    {mutation.error && <p className="notice error" role="alert">Could not save personal details: {errorMessage(mutation.error)}</p>}
     <div className="flex flex-wrap items-center gap-2">
       <Button type="button" disabled={!draft.dirty || disabled} onClick={save}>
         {saving ? 'Saving…' : 'Save'}
