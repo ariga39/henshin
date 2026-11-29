@@ -144,7 +144,7 @@ async function smoke(executable, userDataDir, cwd, targetPlatform) {
   });
   let result;
   try {
-    result = await waitForExit(child, 30000);
+    result = await waitForExit(child, 30_000);
   } catch (error) {
     await stopProcessTree(child, targetPlatform);
     throw new Error('Packaged desktop renderer smoke timed out after 30 seconds', { cause: error });
@@ -172,10 +172,14 @@ function waitForExit(child, timeoutMs) {
 }
 
 async function stopProcessTree(child, targetPlatform) {
-  if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) return;
+  if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
+    return;
+  }
   if (targetPlatform === 'win') {
     const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-    if (result.error) throw result.error;
+    if (result.error) {
+      throw result.error;
+    }
     if (result.status !== 0 && child.exitCode === null && child.signalCode === null) {
       throw new Error(`Could not stop packaged Electron process tree (taskkill exited ${result.status})`);
     }
