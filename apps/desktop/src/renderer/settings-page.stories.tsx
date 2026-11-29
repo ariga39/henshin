@@ -3,9 +3,12 @@ import { Provider as JotaiProvider } from 'jotai';
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
 import type { Meta, StoryObj } from '@storybook/react';
-import { ConnectionSettings, EhSettingsForm, ReaderSettings, RootMappings } from './settings-page.js';
+import { ConnectionSettings } from './connection-settings.js';
+import { EhSettings } from './eh-settings.js';
+import { ReaderSettings } from './reader-settings.js';
+import { RootMappings } from './root-mappings.js';
 import type { DesktopBridge, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
-import type { EhSettings, Root } from './queryOptions.js';
+import type { EhSettings as EhSettingsData, Root } from './queryOptions.js';
 
 const config: DesktopConfigView = {
   connection: { url: 'http://127.0.0.1:4317', tokenConfigured: true },
@@ -13,7 +16,7 @@ const config: DesktopConfigView = {
   readers: [{ id: 'demo-reader', name: 'Demo Reader', mode: 'executable', executable: '/usr/bin/demo-reader', args: ['--open'], isDefault: true }],
 };
 const root: Root = { id: 'demo-root', label: 'Comics', serverPath: '/srv/comics', exclusions: ['.staging'] };
-const eh: EhSettings = {
+const eh: EhSettingsData = {
   site: 'e-hentai.org', credentialsConfigured: true, language: 'English', useThumbnails: true,
   searchGid: true, preferOriginalTitle: false, additionalTags: true, includeExpunged: false,
   interval: 4, sendCookiesToEHentai: false,
@@ -33,7 +36,7 @@ function StoryHarness({ children }: { children: ReactNode }) {
     request: async (path: string, method?: string, body?: unknown) => {
       if (path === '/api/roots') return { roots: [root] };
       if (path === '/api/settings/eh' && method === 'PUT') {
-        const update = body as Partial<EhSettings> & { cookieHeader?: string; clearCredentials?: boolean };
+        const update = body as Partial<EhSettingsData> & { cookieHeader?: string; clearCredentials?: boolean };
         currentEh = { ...currentEh, ...update, credentialsConfigured: update.clearCredentials ? false : Boolean(update.cookieHeader) || currentEh.credentialsConfigured };
         return currentEh;
       }
@@ -51,6 +54,6 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Connection: Story = { render: () => <StoryHarness><div className="content"><ConnectionSettings confirmDraftDiscard={() => true} /></div></StoryHarness> };
-export const GalleryPreferencesAndCredentials: Story = { render: () => <StoryHarness><div className="content max-w-2xl"><EhSettingsForm /></div></StoryHarness> };
+export const GalleryPreferencesAndCredentials: Story = { render: () => <StoryHarness><div className="content max-w-2xl"><EhSettings /></div></StoryHarness> };
 export const Reader: Story = { render: () => <StoryHarness><div className="content"><ReaderSettings /></div></StoryHarness> };
 export const Mapping: Story = { render: () => <StoryHarness><div className="content"><RootMappings /></div></StoryHarness> };
