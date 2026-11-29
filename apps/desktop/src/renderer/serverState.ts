@@ -1,12 +1,13 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { createStore } from 'jotai';
+import { newRootDraftAtom, rootEditDraftAtom } from './rootState.js';
 import {
   libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom,
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
-  librarySortAtom, libraryStatusAtom, batchSelectedIdsAtom, ehBatchProgressAtom,
-} from './appState.js';
-import { newRootDraftAtom, rootEditDraftAtom } from './rootState.js';
-import { entryDraftAtom } from './book-detail.js';
+  librarySortAtom, libraryStatusAtom,
+} from './library-browse-state.js';
+import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
+import { entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection } from './book-detail-actions.js';
 import { cancelEhLookupBatch } from './eh-batch-runner.js';
 

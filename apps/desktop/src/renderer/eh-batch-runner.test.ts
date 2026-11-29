@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient } from '@tanstack/react-query';
 import { createStore } from 'jotai';
-import { batchSelectedIdsAtom, ehBatchProgressAtom } from './appState.js';
+import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
 import { runEhLookupBatchForPage } from './eh-batch-runner.js';
 import { entryDetailQueryOptions, entriesQueryOptions, ehSettingsQueryOptions } from './queryOptions.js';
 import type { LibraryFilters } from './libraryState.js';
