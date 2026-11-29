@@ -37,8 +37,21 @@ export async function resolveLocalPath(mappings: Record<string, string>, rootId:
     throw new Error('This server root has no local folder mapping. Configure it in Settings.');
   }
   const pieces = relativePathParts(relativePath);
-  const resolvedRoot = await realpath(root);
-  const candidate = await realpath(path.join(resolvedRoot, ...pieces));
+  let resolvedRoot: string;
+  try {
+    resolvedRoot = await realpath(root);
+  } catch (error) {
+    throw new Error('The mapped folder is unavailable. Check that the drive or network share is connected.', { cause: error });
+  }
+  let candidate: string;
+  try {
+    candidate = await realpath(path.join(resolvedRoot, ...pieces));
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+      throw new Error('The selected file is missing from the mapped folder.', { cause: error });
+    }
+    throw error;
+  }
   const rel = path.relative(resolvedRoot, candidate);
   if (!rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
     if (rel === '') { /* the mapped root itself is not a valid book */ }

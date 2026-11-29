@@ -250,7 +250,7 @@ Plain `.zip` archives carry no embedded gallery metadata, so candidate lookup ag
 
 - **Path resolution**: Given an entry's `(root_id, relative_path)`, Electron main looks up `mappings[root_id]` in `desktop-config.json`, joins the relative path using native separators, verifies the resolved path stays inside the mapped root (blocking `..` traversal), and checks that the local file exists.
 - **External reader launch**:
-  - **Executable mode**: `child_process.spawn(reader.executable, [...reader.args, resolvedPath], { detached: true, stdio: "ignore" })` — direct argument array, never a shell command.
+  - **Executable mode**: ordinary executables use `child_process.spawn(reader.executable, [...reader.args, resolvedPath], { detached: true, stdio: "ignore" })` — direct argument array, never a shell command. On macOS, `.app` directories launch through `/usr/bin/open -a`, with the archive opened through LaunchServices and configured reader arguments forwarded after `--args`. Profiles with arguments also use `-n` so a running app cannot silently drop them; profiles without arguments omit `-n` and reuse a running instance. The open is recorded only after that command exits successfully.
   - **System association mode**: Electron `shell.openPath(resolvedPath)`.
 - **Open counting**:
   - Once the OS accepts the launch, the desktop generates a UUID `event_id` and sends `POST /api/entries/:id/open` with `{ eventId, openedAt, versionId }` for the selected file.
