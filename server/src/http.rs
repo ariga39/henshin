@@ -3036,6 +3036,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cover_endpoint_rejects_non_filename_keys() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = Arc::new(AppState::open(temp.path().join("data"), Some("secret".into())).unwrap());
+        let response = get_cover(State(state), Path("..-123-456.jpg".into())).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn mtime_only_rescan_refreshes_cover_key_and_key_regenerates_after_cache_clear() {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("data");

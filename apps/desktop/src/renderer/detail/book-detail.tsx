@@ -18,6 +18,7 @@ import type { LibraryEntry } from '../domain/query-options.js';
 import { BookDetailGallery } from './book-detail-gallery.js';
 import { BookDetailPersonal } from './book-detail-personal.js';
 import { BookDetailAttachment } from './book-detail-attachment.js';
+import { coverUrl } from '../../shared/coverUrl.js';
 import { BookDetailFiles } from './book-detail-files.js';
 
 export function BookDetail({ serverOrigin, narrow }: { serverOrigin: string; narrow: boolean }) {
@@ -65,7 +66,7 @@ function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow, claimIniti
     }
   }, [book, selectedVersion, serverOrigin, store, versionId]);
 
-  const cover = selectedVersion?.coverKey ? `henshin-cover://${encodeURIComponent(selectedVersion.coverKey)}` : undefined;
+  const cover = selectedVersion?.coverKey ? coverUrl(selectedVersion.coverKey) : undefined;
 
   return (
     <Dialog.Content
