@@ -30,11 +30,11 @@ export function ScanProgressFeature({ serverOrigin }: { serverOrigin: string }) 
         <strong>{root.label}</strong>
         <Button type="button" variant="outline" onClick={() => { setError(''); startMutation.mutate(root); }}>Scan now</Button>
       </div>)}
-      {scans.length === 0 ? <p className="text-xs text-muted-foreground">No scans yet.</p> : scans.map((scan) => <div className="border-t border-[#eee] py-3" key={scan.id}>
+      {scans.length === 0 ? <p className="text-xs leading-[normal] text-muted-foreground">No scans yet.</p> : scans.map((scan) => <div className="border-t border-[#eee] py-3" key={scan.id}>
         <strong>{roots.find((root) => root.id === scan.rootId)?.label ?? scan.rootId}</strong>{' '}
         <Badge>{scan.status}</Badge>
-        <div className="text-xs text-muted-foreground">Found {scan.found} · Indexed {scan.indexed} · Errors {errorsCount(scan.errors)}</div>
-        {Array.isArray(scan.errors) && scan.errors.length > 0 && <ul className="text-xs text-muted-foreground">
+        <div className="text-xs leading-[normal] text-muted-foreground">Found {scan.found} · Indexed {scan.indexed} · Errors {errorsCount(scan.errors)}</div>
+        {Array.isArray(scan.errors) && scan.errors.length > 0 && <ul className="text-xs leading-[normal] text-muted-foreground">
           {scan.errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}
         </ul>}
       </div>)}

@@ -12,7 +12,7 @@ import type { LibraryListEntry } from '../domain/query-options.js';
 import { effectiveTitle, libraryPageSize } from '../domain/library-state.js';
 
 export function LibraryEmptyState({ connected, offset }: { connected: boolean; offset: number }) {
-  return <div className="p-[50px] text-center text-xs text-muted-foreground">
+  return <div className="p-[50px] text-center text-[#79746d]">
     {!connected ? 'Connect to your Henshin server in Settings to load your library.'
       : offset > 0 ? 'No books on this page.'
       : 'No entries found. Try another search or filter, or add and scan a root under Roots & Scans.'}
@@ -25,17 +25,17 @@ export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect,
   coverSrc?: string;
 }) {
   return <article className="cursor-pointer overflow-hidden rounded-xl border border-[#e8e4de] bg-white" onClick={onSelect}>
-    <label className="flex items-center gap-1.5 p-2 text-xs text-[#69655f]" onClick={(event) => event.stopPropagation()}>
+    <label className="flex items-center gap-1.5 px-[10px] py-2 text-xs leading-[normal] text-[#69655f]" onClick={(event) => event.stopPropagation()}>
       <input type="checkbox" aria-label={`Select ${entry.effectiveTitle || effectiveTitle(entry)}`} checked={selected} disabled={disabled} onChange={onToggle} /> Select
     </label>
-    {entry.coverKey ? <img className="block h-[220px] w-full bg-[#e7e3dc] object-cover" src={coverSrc ?? `henshin-cover://${encodeURIComponent(entry.coverKey)}`} alt="" /> : <div className="grid h-[220px] place-items-center bg-[#e7e3dc] text-xs text-muted-foreground" aria-hidden="true">No cover</div>}
+    {entry.coverKey ? <img className="h-[220px] w-full bg-[#e7e3dc] object-cover" src={coverSrc ?? `henshin-cover://${encodeURIComponent(entry.coverKey)}`} alt="" /> : <div className="grid h-[220px] place-items-center bg-[#e7e3dc] text-xs leading-[normal] text-muted-foreground" aria-hidden="true">No cover</div>}
     <div className="p-[11px]">
       <h3 className="m-0 mb-2 text-sm leading-[1.35]">{entry.effectiveTitle || effectiveTitle(entry)}</h3>
       {entry.ehBindSource === 'auto' && <Badge>Auto-matched</Badge>}
       {entry.indexError && <Badge>Index failed</Badge>}
       {entry.status === 'missing' && <Badge>Missing</Badge>}
-      {!!entry.tags?.length && <div className="text-xs text-muted-foreground">{entry.tags.slice(0, 4).join(' · ')}{entry.tags.length > 4 ? ` · +${entry.tags.length - 4}` : ''}</div>}
-      <div className="text-xs text-muted-foreground">{!entry.coverKey && entry.pageCount === 0 && entry.indexError ? 'Indexing failed' : `${entry.pageCount} pages`} · Opened {entry.openCount}×</div>
+      {!!entry.tags?.length && <div className="text-xs leading-[normal] text-muted-foreground">{entry.tags.slice(0, 4).join(' · ')}{entry.tags.length > 4 ? ` · +${entry.tags.length - 4}` : ''}</div>}
+      <div className="text-xs leading-[normal] text-muted-foreground">{!entry.coverKey && entry.pageCount === 0 && entry.indexError ? 'Indexing failed' : `${entry.pageCount} pages`} · Opened {entry.openCount}×</div>
     </div>
   </article>;
 }
@@ -75,7 +75,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
       </div>}
 
     {(total > 0 || offset > 0) && <div className="flex items-center justify-end gap-[10px] py-4">
-      {entries.length > 0 && <span className="text-xs text-muted-foreground">Showing {offset + 1}–{Math.min(offset + entries.length, total)} of {total}</span>}
+      {entries.length > 0 && <span className="text-xs leading-[normal] text-muted-foreground">Showing {offset + 1}–{Math.min(offset + entries.length, total)} of {total}</span>}
       <Button type="button" variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - libraryPageSize))}>Previous</Button>
       <Button type="button" variant="outline" disabled={offset + entries.length >= total} onClick={() => setOffset(offset + libraryPageSize)}>Next</Button>
     </div>}

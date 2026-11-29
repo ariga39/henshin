@@ -44,7 +44,7 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
   };
 
   return <div className="mb-[18px]">
-    <form className="mb-2 flex flex-wrap items-center gap-2" onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
+    <form className="mb-[10px] flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
       <Input className="min-w-[180px] flex-1" aria-label="Search titles and filenames" placeholder="Search titles and filenames" value={searchText}
         onChange={(event) => setSearchText(event.target.value)}
         onCompositionStart={() => setComposing(true)} onCompositionEnd={(event) => { const value = event.currentTarget.value; setComposing(false); setSearchText(value); applySearch(value); }}
@@ -52,7 +52,7 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
       <Button type="submit">Search</Button>
       {searchText && <Button type="button" variant="outline" onClick={() => { setSearchText(''); applySearch(''); }}>Clear</Button>}
     </form>
-    <div className="mb-2 flex flex-wrap items-center gap-2">
+    <div className="mb-[10px] flex items-center gap-2">
       <select aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value === 'exclude' ? 'exclude' : 'include')}>
         <option value="include">Include all</option><option value="exclude">Exclude</option>
       </select>
@@ -63,7 +63,7 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
     </div>
     <div className="my-2 flex flex-wrap gap-[7px]">
       {[...includeTags.map((tag) => ({ tag, mode: 'include' as const })), ...excludeTags.map((tag) => ({ tag, mode: 'exclude' as const }))].map(({ tag, mode }) => (
-        <Button type="button" key={`${mode}:${tag}`} variant="outline" className="h-auto rounded-full border-[#ddd8cf] bg-[#f7f5f1] px-[9px] py-[5px] text-xs hover:bg-[#f7f5f1]" onClick={() => { (mode === 'include' ? setIncludeTags : setExcludeTags)((tags) => tags.filter((item) => item !== tag)); setOffset(0); }}>
+        <Button type="button" key={`${mode}:${tag}`} variant="outline" className="h-auto shrink whitespace-normal cursor-pointer gap-[6px] rounded-lg border-[#d8d4cd] bg-white px-[13px] py-[9px] text-base leading-[normal] font-normal text-[#23211f] shadow-none hover:bg-white hover:text-[#23211f]" onClick={() => { (mode === 'include' ? setIncludeTags : setExcludeTags)((tags) => tags.filter((item) => item !== tag)); setOffset(0); }}>
           {mode === 'include' ? '＋' : '−'} {tag} ×
         </Button>
       ))}
