@@ -290,14 +290,19 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     },
     onSuccess: async (updated, variables) => {
       const detailKey = entryDetailQueryKey(variables.scope.origin, updated.id);
-      await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
-      queryClient.setQueryData(detailKey, updated);
+      const versionId = variables.scope.versionId;
+      const stillOnSource = isCurrentBookDetailAction(variables.scope) && Boolean(versionId);
+      if (stillOnSource) {
+        await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+        queryClient.setQueryData(detailKey, updated);
+      } else {
+        await invalidateDetail(variables.scope.origin, updated.id);
+      }
       await Promise.all([
         invalidateLibrary(variables.scope.origin),
         invalidateTags(variables.scope.origin),
       ]);
-      const versionId = variables.scope.versionId;
-      if (!isCurrentBookDetailAction(variables.scope) || !versionId) { return; }
+      if (!stillOnSource || !versionId) { return; }
       activateBookSelection(variables.scope.origin, updated.id);
       activateBookVersion(variables.scope.origin, updated.id, versionId);
       setSelectedEntryIdAtom(updated.id);
