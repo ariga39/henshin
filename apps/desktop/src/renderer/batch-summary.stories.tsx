@@ -76,7 +76,7 @@ export const WaitingAfterFailure = state({
   processed: 2,
   results: [
     { id: 'book-1', title: 'A Long Story: volume 1', kind: 'matched', message: 'Found a matching gallery.' },
-    { id: 'book-2', title: 'A Long Story: volume 2', kind: 'failed', message: 'Lookup failed; will retry after the wait.' },
+    { id: 'book-2', title: 'A Long Story: volume 2', kind: 'failed', message: 'Lookup failed; waiting before the next book.' },
   ],
 });
 
