@@ -3,10 +3,9 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { BatchSummary } from './batch-summary.js';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
-import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom } from './library-browse-state.js';
+import { libraryCurrentFiltersAtom } from './library-browse-state.js';
 import { Button } from '../components/ui/button.js';
 import { entriesQueryOptions } from './queryOptions.js';
-import { currentLibraryFilters } from './libraryState.js';
 import { cancelEhLookupBatch, runEhLookupBatchForPage } from './eh-batch-runner.js';
 
 export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }: { serverOrigin: string; connected: boolean; tokenConfigured: boolean }) {
@@ -14,15 +13,7 @@ export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }
   const store = useStore();
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
   const batchProgress = useAtomValue(ehBatchProgressAtom);
-  const query = useAtomValue(libraryQueryAtom);
-  const includeTags = useAtomValue(libraryIncludeTagsAtom);
-  const excludeTags = useAtomValue(libraryExcludeTagsAtom);
-  const rootId = useAtomValue(libraryRootIdAtom);
-  const status = useAtomValue(libraryStatusAtom);
-  const sort = useAtomValue(librarySortAtom);
-  const offset = useAtomValue(libraryOffsetAtom);
-  const ehBindSource = useAtomValue(libraryEhBindSourceAtom);
-  const filters = currentLibraryFilters({ query, includeTags, excludeTags, rootId, status, sort, offset, ehBindSource });
+  const filters = useAtomValue(libraryCurrentFiltersAtom);
   const entriesQuery = useQuery({ ...entriesQueryOptions(serverOrigin, filters), enabled: connected && Boolean(serverOrigin), placeholderData: keepPreviousData });
   const entries = entriesQuery.data?.entries ?? [];
   const busy = Boolean(batchProgress?.running);

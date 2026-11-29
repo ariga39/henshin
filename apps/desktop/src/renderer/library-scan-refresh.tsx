@@ -4,8 +4,8 @@ import { useStore } from 'jotai';
 import { useRouterState } from '@tanstack/react-router';
 import { bookDetailSessionAtom } from './book-detail-state.js';
 import { activateDetailOrigin } from './book-detail-actions.js';
-import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom } from './library-browse-state.js';
-import { currentLibraryFilters, scanObservation, shouldRefreshSelectedOnTabChange } from './libraryState.js';
+import { libraryCurrentFiltersAtom } from './library-browse-state.js';
+import { scanObservation, shouldRefreshSelectedOnTabChange } from './libraryState.js';
 import type { View } from './libraryState.js';
 
 const emptyScans: Array<{ id: string; status: string }> = [];
@@ -38,16 +38,7 @@ export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: 
     const observation = scanObservation(wasRunning.current, scans);
     const activeEntryId = store.get(bookDetailSessionAtom).entryId;
     if (observation.settled) {
-      const filters = currentLibraryFilters({
-        query: store.get(libraryQueryAtom),
-        includeTags: store.get(libraryIncludeTagsAtom),
-        excludeTags: store.get(libraryExcludeTagsAtom),
-        rootId: store.get(libraryRootIdAtom),
-        status: store.get(libraryStatusAtom),
-        sort: store.get(librarySortAtom),
-        offset: store.get(libraryOffsetAtom),
-        ehBindSource: store.get(libraryEhBindSourceAtom),
-      });
+      const filters = store.get(libraryCurrentFiltersAtom);
       void fetchFreshQuery(queryClient, entriesQueryOptions(serverOrigin, filters)).catch(() => undefined);
       if (activeEntryId) {
         void fetchFreshQuery(queryClient, entryDetailQueryOptions(serverOrigin, activeEntryId)).catch(() => undefined);

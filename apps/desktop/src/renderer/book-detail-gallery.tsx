@@ -4,25 +4,10 @@ import { useState } from 'react';
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
-import { clampLibraryOffset, currentLibraryFilters, ehLookupBody, ehLookupMessage, shouldRemoveVersionFromAutoFilter } from './libraryState.js';
-import {
-  batchSelectedIdsAtom,
-  ehBatchProgressAtom,
-  libraryEhBindSourceAtom,
-  libraryExcludeTagsAtom,
-  libraryIncludeTagsAtom,
-  libraryOffsetAtom,
-  libraryQueryAtom,
-  libraryRootIdAtom,
-  librarySortAtom,
-  libraryStatusAtom,
-} from './appState.js';
-import {
-  bookDetailGalleryMutationKeyAtom,
-  bookDetailLookupQueryAtom,
-  lookupSessionAtom,
-  recordLookupFeedback,
-} from './book-detail-state.js';
+import { clampLibraryOffset, ehLookupBody, ehLookupMessage, shouldRemoveVersionFromAutoFilter } from './libraryState.js';
+import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
+import { libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
+import { bookDetailGalleryMutationKeyAtom, bookDetailLookupQueryAtom, lookupSessionAtom, recordLookupFeedback } from './book-detail-state.js';
 import type { LookupCandidate } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from './queryOptions.js';
@@ -122,12 +107,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     },
     onSuccess: async (updated, variables) => {
       if (!isCurrentBookDetailAction(store, variables.action) || !await refreshDetail(variables.action)) { return; }
-      const filters = currentLibraryFilters({
-        query: store.get(libraryQueryAtom), includeTags: store.get(libraryIncludeTagsAtom),
-        excludeTags: store.get(libraryExcludeTagsAtom), rootId: store.get(libraryRootIdAtom),
-        status: store.get(libraryStatusAtom), sort: store.get(librarySortAtom), offset: store.get(libraryOffsetAtom),
-        ehBindSource: store.get(libraryEhBindSourceAtom),
-      });
+      const filters = store.get(libraryCurrentFiltersAtom);
       const page = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(entriesQueryOptions(origin, filters).queryKey);
       const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
         filters.ehBindSource ?? '', (page?.entries ?? []).map((entry) => entry.id), book.id,

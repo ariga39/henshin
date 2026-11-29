@@ -5,11 +5,11 @@ import { useRouteContext } from '@tanstack/react-router';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
 import { bookDetailSessionAtom, entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection } from './book-detail-actions.js';
-import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom } from './library-browse-state.js';
+import { libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
 import { Button } from '../components/ui/button.js';
 import { entriesQueryOptions } from './queryOptions.js';
 import type { LibraryListEntry } from './queryOptions.js';
-import { currentLibraryFilters, effectiveTitle, libraryPageSize } from './libraryState.js';
+import { effectiveTitle, libraryPageSize } from './libraryState.js';
 
 export function LibraryEmptyState({ connected, offset }: { connected: boolean; offset: number }) {
   return <div className="empty">
@@ -46,15 +46,8 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
   const setEntryDraft = useSetAtom(entryDraftAtom);
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
   const batchProgress = useAtomValue(ehBatchProgressAtom);
-  const query = useAtomValue(libraryQueryAtom);
-  const includeTags = useAtomValue(libraryIncludeTagsAtom);
-  const excludeTags = useAtomValue(libraryExcludeTagsAtom);
-  const rootId = useAtomValue(libraryRootIdAtom);
-  const status = useAtomValue(libraryStatusAtom);
-  const sort = useAtomValue(librarySortAtom);
+  const filters = useAtomValue(libraryCurrentFiltersAtom);
   const [offset, setOffset] = useAtom(libraryOffsetAtom);
-  const ehBindSource = useAtomValue(libraryEhBindSourceAtom);
-  const filters = currentLibraryFilters({ query, includeTags, excludeTags, rootId, status, sort, offset, ehBindSource });
   const entriesQuery = useQuery({ ...entriesQueryOptions(serverOrigin, filters), enabled: connected && Boolean(serverOrigin), placeholderData: keepPreviousData });
   const entries = entriesQuery.data?.entries ?? [];
   const total = entriesQuery.data?.total ?? 0;
