@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { createStore } from 'jotai';
 import {
   batchSelectedIdsAtom, ehBatchProgressAtom,
-} from './appState.js';
+} from './library-batch-state.js';
 import { ehBatchResultMessage, ehBatchLookupBody, effectiveTitle, runEhLookupBatch } from './libraryState.js';
 import type { LibraryFilters } from './libraryState.js';
 import { batchEhLookup, mergeVersionDetails } from '../shared/versions.js';

@@ -3,7 +3,7 @@ import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../components/ui/button.js';
 import { Label } from '../components/ui/label.js';
-import { ehBatchProgressAtom } from './appState.js';
+import { ehBatchProgressAtom } from './library-batch-state.js';
 import { desktopConfigQueryOptions, entryDetailQueryOptions, entriesQueryPrefix } from './queryOptions.js';
 import type { LibraryEntry } from './queryOptions.js';
 import { activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
