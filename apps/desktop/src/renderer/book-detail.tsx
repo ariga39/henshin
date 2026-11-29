@@ -13,7 +13,13 @@ import { attachTargetsQueryOptions, desktopConfigQueryOptions, ehSettingsQueryOp
 import type { LibraryEntry } from './queryOptions.js';
 import { currentLibraryFilters } from './libraryState.js';
 
-type LookupResult = { entry?: LibraryEntry; candidates: Array<DetailGalleryCandidate>; autoBound?: boolean };
+type LookupResult = {
+  entry?: LibraryEntry;
+  candidates: Array<DetailGalleryCandidate>;
+  autoBound?: boolean;
+  refreshedBinding?: boolean;
+  bindingChanged?: boolean;
+};
 type Binding = { url: string } | { gid: string; token: string; domain: string };
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -111,6 +117,18 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       current ? mergeVersionDetails(current, updated, versionId) : updated,
     );
   };
+  const refreshSelectedDetailAfterVersionChange = async (
+    scope: ReturnType<typeof captureBookDetailAction>,
+    versionId: string,
+    updated: LibraryEntry,
+  ) => {
+    const detailKey = entryDetailQueryKey(scope.origin, scope.entryId);
+    await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+    if (!isCurrentBookDetailAction(scope)) { return false; }
+    updateDetailCache(scope.origin, scope.entryId, versionId, updated);
+    await queryClient.invalidateQueries({ queryKey: detailKey, exact: true });
+    return isCurrentBookDetailAction(scope);
+  };
   const invalidateLibrary = (origin: string) => queryClient.invalidateQueries({ queryKey: entriesQueryPrefix(origin) });
   const invalidateTags = (origin: string) => queryClient.invalidateQueries({ queryKey: tagsQueryKey(origin) });
 
@@ -182,7 +200,16 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     },
     onSuccess: async (result, variables) => {
       if (!isCurrentBookDetailAction(variables.scope)) { return; }
-      if (result.entry && variables.scope.versionId) { updateDetailCache(variables.scope.origin, variables.scope.entryId, variables.scope.versionId, result.entry); }
+      const versionId = variables.scope.versionId;
+      if (result.entry && versionId) {
+        const metadataChanged = result.autoBound || result.refreshedBinding || result.bindingChanged;
+        if (metadataChanged) {
+          if (!await refreshSelectedDetailAfterVersionChange(variables.scope, versionId, result.entry)) { return; }
+        } else {
+          updateDetailCache(variables.scope.origin, variables.scope.entryId, versionId, result.entry);
+        }
+      }
+      if (!isCurrentBookDetailAction(variables.scope)) { return; }
       setCandidates(result.candidates);
       setLookupMessage(ehLookupMessage(result.autoBound, result.candidates.length));
       if (result.entry) { await Promise.all([invalidateLibrary(variables.scope.origin), invalidateTags(variables.scope.origin)]); }
@@ -201,7 +228,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     onSuccess: async (updated, variables) => {
       const versionId = variables.scope.versionId;
       if (!isCurrentBookDetailAction(variables.scope) || !detail || !versionId) { return; }
-      updateDetailCache(variables.scope.origin, variables.scope.entryId, versionId, updated);
+      if (!await refreshSelectedDetailAfterVersionChange(variables.scope, versionId, updated)) { return; }
       const activeFilters = currentLibraryFilters({
         query: store.get(libraryQueryAtom),
         includeTags: store.get(libraryIncludeTagsAtom),
@@ -247,7 +274,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     onSuccess: async (updated, scope) => {
       const versionId = scope.versionId;
       if (!isCurrentBookDetailAction(scope) || !versionId) { return; }
-      updateDetailCache(scope.origin, scope.entryId, versionId, updated);
+      if (!await refreshSelectedDetailAfterVersionChange(scope, versionId, updated)) { return; }
       setLookupMessage(updated.ehError || 'Metadata refreshed.');
       await Promise.all([invalidateLibrary(scope.origin), invalidateTags(scope.origin)]);
     },
