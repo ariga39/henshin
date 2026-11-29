@@ -1230,12 +1230,6 @@ async fn eh_lookup(
     };
     let site = settings_snapshot.site.clone();
     let cookie = settings_snapshot.cookie_header.clone();
-    if site == "exhentai.org" && cookie.is_none() {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "ExHentai lookup requires configured login cookies",
-        );
-    }
     if !matches!(mode, "title" | "cover" | "auto") {
         return err(
             StatusCode::BAD_REQUEST,
@@ -1297,6 +1291,12 @@ async fn eh_lookup(
             };
             return Json(json!({"mode":"auto","entry":entry,"candidates":[],"autoBound":false,"refreshedBinding":true})).into_response();
         }
+    }
+    if site == "exhentai.org" && cookie.is_none() {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "ExHentai credentials are not configured. Configure login cookies before searching.",
+        );
     }
     if mode == "cover" || (mode == "auto" && settings_snapshot.use_thumbnails) {
         let data_dir = s.data_dir.clone();
@@ -2765,7 +2765,7 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(
             error["error"],
-            "ExHentai lookup requires configured login cookies"
+            "ExHentai credentials are not configured. Configure login cookies before searching."
         );
         assert!(
             tokio::time::timeout(Duration::from_millis(50), &mut mock)
@@ -2773,6 +2773,43 @@ mod tests {
                 .is_err()
         );
         mock.abort();
+    }
+
+    #[tokio::test]
+    async fn exhentai_auto_refresh_of_an_existing_binding_does_not_require_site_cookies() {
+        let metadata = r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Refreshed title","tags":[]}] }"#;
+        let (base, mock) = mock_auto_lookup(metadata.into(), 1).await;
+        let api_base = format!("{base}/api.php");
+        let temp = tempfile::tempdir().unwrap();
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::with_bases(&base, &base, &api_base).unwrap();
+        state.eh_settings.lock().unwrap().site = "exhentai.org".into();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "entry", "root", "book.zip", "Book");
+            conn.execute(
+                "UPDATE versions SET eh_gid='9',eh_token='deadbeef00',eh_domain='exhentai.org',eh_bind_source='manual',eh_title='Old title' WHERE book_id='entry'",
+                [],
+            )
+            .unwrap();
+        }
+        let (status, refreshed) = api(
+            router(Arc::new(state)),
+            "POST",
+            "/api/entries/entry/eh-lookup",
+            Some(r#"{"mode":"auto"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(refreshed["refreshedBinding"], true);
+        assert_eq!(refreshed["entry"]["ehTitle"], "Refreshed title");
+        assert_eq!(refreshed["entry"]["ehBindSource"], "manual");
+        let requests = mock.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("POST /api.php"));
+        assert!(requests[0].contains(r#""gidlist":[[9,"deadbeef00"]]"#));
     }
 
     #[tokio::test]

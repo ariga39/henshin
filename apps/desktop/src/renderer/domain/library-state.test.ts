@@ -239,6 +239,24 @@ void test('batch stops immediately on an explicit upstream access or rate block'
   assert.deepEqual(summary, { processed: 1, cancelled: false, blocked: true });
 });
 
+void test('batch stops when ExHentai credentials are not configured', async () => {
+  const calls: Array<string> = [];
+  const summary = await runEhLookupBatch(
+    ['first', 'second'],
+    4,
+    async (item) => {
+      calls.push(item);
+      throw new Error('ExHentai credentials are not configured. Configure login cookies before searching.');
+    },
+    async () => assert.fail('missing credentials must not wait'),
+    () => false,
+    () => undefined,
+    () => undefined,
+  );
+  assert.deepEqual(calls, ['first']);
+  assert.deepEqual(summary, { processed: 1, cancelled: false, blocked: true });
+});
+
 void test('batch stops when the desktop server rejects its bearer token', async () => {
   const calls: Array<string> = [];
   const summary = await runEhLookupBatch(
