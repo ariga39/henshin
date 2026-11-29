@@ -3,6 +3,7 @@ import { Card } from '../components/ui/card.js';
 import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
 import { Textarea } from '../components/ui/textarea.js';
+import { effectiveTagOrigins, isComposingEnter } from './libraryState.js';
 
 export type DetailVersionView = {
   versionId: string;
@@ -87,6 +88,7 @@ export type BookDetailPanelProps = {
   attachSearched: boolean;
   attachCandidates: Array<DetailAttachCandidate>;
   attachError?: string;
+  detailError?: string;
   attachAllowed: boolean;
   notice?: string;
   onVersionChange: (versionId: string) => void;
@@ -121,8 +123,7 @@ const galleryTitle = (version: DetailVersionView) =>
 export function BookDetailPanelView(props: BookDetailPanelProps) {
   const version = props.versions.find((item) => item.versionId === props.versionId) ?? props.versions[0];
   if (!version) { return null; }
-  const effectiveTags = version.ehTags.filter((tag) => !props.draft.hiddenTags.includes(tag));
-  const localTags = props.draft.localTags;
+  const tags = effectiveTagOrigins({ ehTags: version.ehTags, localTags: props.draft.localTags, hiddenTags: props.draft.hiddenTags });
   const coverSrc = version.coverUrl ?? (version.coverKey ? `henshin-cover://${encodeURIComponent(version.coverKey)}` : undefined);
 
   return <Card className="my-3 grid gap-5 rounded-xl border bg-card p-5 text-card-foreground shadow-sm md:grid-cols-[180px_minmax(0,1fr)]" aria-label={`Details for ${props.book.effectiveTitle}`}>
@@ -134,6 +135,7 @@ export function BookDetailPanelView(props: BookDetailPanelProps) {
         <h2 className="m-0 text-xl font-semibold">{props.book.effectiveTitle}</h2>
         <Button type="button" variant="outline" onClick={props.onClose}>Close</Button>
       </div>
+      {props.detailError && <p className="notice error" role="alert">Could not refresh book details: {props.detailError}</p>}
       {props.versions.length > 1 && <div className="my-3 grid min-w-0 gap-1.5">
         <Label htmlFor="detail-version">File version</Label>
         <select id="detail-version" aria-label="File version" value={version.versionId} disabled={props.lookupBusy} onChange={(event) => props.onVersionChange(event.target.value)}>
@@ -199,12 +201,12 @@ export function BookDetailPanelView(props: BookDetailPanelProps) {
         <div className="grid gap-1.5"><Label htmlFor="detail-custom-title">Custom title</Label><Input id="detail-custom-title" value={props.draft.customTitle} disabled={props.personalDetailsDisabled} onChange={(event) => props.onDraftChange({ customTitle: event.target.value })} placeholder="Use source title when empty" /></div>
         <div className="grid gap-1.5"><Label htmlFor="detail-note">Note</Label><Textarea id="detail-note" rows={4} value={props.draft.note} disabled={props.personalDetailsDisabled} onChange={(event) => props.onDraftChange({ note: event.target.value })} /></div>
         <div className="grid gap-2"><span>Tags</span><div className="flex flex-wrap gap-2">
-          {effectiveTags.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs" key={`eh:${tag}`}>{tag}<Button type="button" variant="outline" size="xs" disabled={props.personalDetailsDisabled} onClick={() => props.onDraftChange({ hiddenTags: [...props.draft.hiddenTags, tag] })}>Hide</Button></span>)}
-          {localTags.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs" key={`local:${tag}`}>{tag}<Button type="button" variant="outline" size="xs" aria-label={`Remove ${tag}`} disabled={props.personalDetailsDisabled} onClick={() => props.onDraftChange({ localTags: localTags.filter((item) => item !== tag) })}>×</Button></span>)}
+          {tags.eh.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs" key={`eh:${tag}`}>{tag}<Button type="button" variant="outline" size="xs" disabled={props.personalDetailsDisabled} onClick={() => props.onDraftChange({ hiddenTags: [...props.draft.hiddenTags, tag] })}>Hide</Button></span>)}
+          {tags.local.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs" key={`local:${tag}`}>{tag}<Button type="button" variant="outline" size="xs" aria-label={`Remove ${tag}`} disabled={props.personalDetailsDisabled} onClick={() => props.onDraftChange({ localTags: props.draft.localTags.filter((item) => item !== tag) })}>×</Button></span>)}
           {props.draft.hiddenTags.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-100 px-2.5 py-1 text-xs text-stone-600" key={`hidden:${tag}`}>{tag}<Button type="button" variant="outline" size="xs" disabled={props.personalDetailsDisabled} onClick={() => props.onDraftChange({ hiddenTags: props.draft.hiddenTags.filter((item) => item !== tag) })}>Restore</Button></span>)}
         </div></div>
         <div className="flex flex-wrap items-center gap-2">
-          <Input aria-label="Add personal tag" placeholder="Add personal tag" value={props.tagInput} disabled={props.personalDetailsDisabled} onChange={(event) => props.onTagInputChange(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && props.tagInput.trim()) { event.preventDefault(); props.onAddTag(props.tagInput.trim()); props.onTagInputChange(''); } }} />
+          <Input aria-label="Add personal tag" placeholder="Add personal tag" value={props.tagInput} disabled={props.personalDetailsDisabled} onChange={(event) => props.onTagInputChange(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) { return; } if (event.key === 'Enter' && props.tagInput.trim()) { event.preventDefault(); props.onAddTag(props.tagInput.trim()); props.onTagInputChange(''); } }} />
           <Button type="button" variant="outline" disabled={props.personalDetailsDisabled || !props.tagInput.trim()} onClick={() => { props.onAddTag(props.tagInput.trim()); props.onTagInputChange(''); }}>Add local tag</Button>
         </div>
         <div className="flex flex-wrap items-center gap-2">

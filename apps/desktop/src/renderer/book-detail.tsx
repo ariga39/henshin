@@ -8,7 +8,7 @@ import { activateBookSelection, activateBookVersion, captureBookDetailAction, is
 import { BookDetailPanelView } from './book-detail-panel.js';
 import type { DetailAttachCandidate, DetailGalleryCandidate, DetailVersionView } from './book-detail-panel.js';
 import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTitle, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, entryPath, refreshEntryDraft, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
-import { attachVersionBody, attachVersionPath, defaultVersionId, mergeVersionDetails, versionPath } from '../shared/versions.js';
+import { attachVersionBody, attachVersionPath, defaultVersionId, versionPath } from '../shared/versions.js';
 import { attachTargetsQueryOptions, desktopConfigQueryOptions, ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from './queryOptions.js';
 import type { LibraryEntry } from './queryOptions.js';
 import { currentLibraryFilters } from './libraryState.js';
@@ -17,8 +17,6 @@ type LookupResult = {
   entry?: LibraryEntry;
   candidates: Array<DetailGalleryCandidate>;
   autoBound?: boolean;
-  refreshedBinding?: boolean;
-  bindingChanged?: boolean;
 };
 type Binding = { url: string } | { gid: string; token: string; domain: string };
 
@@ -112,25 +110,17 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       : []);
   const attachError = activeAttachQuery.error ?? missingAttachQuery.error;
 
-  const updateDetailCache = (origin: string, entryId: string, versionId: string, updated: LibraryEntry) => {
-    queryClient.setQueryData<LibraryEntry>(entryDetailQueryKey(origin, entryId), (current) =>
-      current ? mergeVersionDetails(current, updated, versionId) : updated,
-    );
-  };
-  const refreshSelectedDetailAfterVersionChange = async (
-    scope: ReturnType<typeof captureBookDetailAction>,
-    versionId: string,
-    updated: LibraryEntry,
-  ) => {
+  const refetchSelectedDetail = async (scope: ReturnType<typeof captureBookDetailAction>) => {
     const detailKey = entryDetailQueryKey(scope.origin, scope.entryId);
     await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
     if (!isCurrentBookDetailAction(scope)) { return false; }
-    updateDetailCache(scope.origin, scope.entryId, versionId, updated);
-    await queryClient.invalidateQueries({ queryKey: detailKey, exact: true });
+    await queryClient.fetchQuery(entryDetailQueryOptions(scope.origin, scope.entryId)).catch(() => undefined);
     return isCurrentBookDetailAction(scope);
   };
   const invalidateLibrary = (origin: string) => queryClient.invalidateQueries({ queryKey: entriesQueryPrefix(origin) });
   const invalidateTags = (origin: string) => queryClient.invalidateQueries({ queryKey: tagsQueryKey(origin) });
+  const invalidateDetail = (origin: string, entryId: string) =>
+    queryClient.invalidateQueries({ queryKey: entryDetailQueryKey(origin, entryId), exact: true });
 
   const saveMutation = useMutation({
     mutationFn: ({ scope, patch }: { scope: ReturnType<typeof captureBookDetailAction>; patch: ReturnType<typeof entryPatch> }) => {
@@ -138,10 +128,16 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       return call<LibraryEntry>(entryPath(scope.entryId), 'PATCH', patch);
     },
     onSuccess: async (updated, variables) => {
-      if (!isCurrentBookDetailAction(variables.scope)) { return; }
       const detailKey = entryDetailQueryKey(variables.scope.origin, variables.scope.entryId);
       await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
-      if (!isCurrentBookDetailAction(variables.scope)) { return; }
+      if (!isCurrentBookDetailAction(variables.scope)) {
+        await Promise.all([
+          invalidateLibrary(variables.scope.origin),
+          invalidateTags(variables.scope.origin),
+          invalidateDetail(variables.scope.origin, variables.scope.entryId),
+        ]);
+        return;
+      }
       queryClient.setQueryData(detailKey, (current: LibraryEntry | undefined) =>
         current ? { ...updated, versions: current.versions } : updated,
       );
@@ -167,13 +163,19 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       });
     },
     onSuccess: async (result, variables) => {
-      if (!isCurrentBookDetailAction(variables.scope)) { return; }
-      if (result.warning) { setNotice(result.warning); return; }
-      setNotice('Reader launched. Open count updated.');
+      if (result.warning) {
+        if (isCurrentBookDetailAction(variables.scope)) { setNotice(result.warning); }
+        return;
+      }
+      await queryClient.cancelQueries({
+        queryKey: entryDetailQueryKey(variables.scope.origin, variables.scope.entryId),
+        exact: true,
+      });
       await Promise.all([
         invalidateLibrary(variables.scope.origin),
-        queryClient.invalidateQueries({ queryKey: entryDetailQueryKey(variables.scope.origin, variables.scope.entryId) }),
+        invalidateDetail(variables.scope.origin, variables.scope.entryId),
       ]);
+      if (isCurrentBookDetailAction(variables.scope)) { setNotice('Reader launched. Open count updated.'); }
     },
     onError: (cause, variables) => {
       if (isCurrentBookDetailAction(variables.scope)) { setError(errorMessage(cause)); }
@@ -200,15 +202,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     },
     onSuccess: async (result, variables) => {
       if (!isCurrentBookDetailAction(variables.scope)) { return; }
-      const versionId = variables.scope.versionId;
-      if (result.entry && versionId) {
-        const metadataChanged = result.autoBound || result.refreshedBinding || result.bindingChanged;
-        if (metadataChanged) {
-          if (!await refreshSelectedDetailAfterVersionChange(variables.scope, versionId, result.entry)) { return; }
-        } else {
-          updateDetailCache(variables.scope.origin, variables.scope.entryId, versionId, result.entry);
-        }
-      }
+      if (result.entry && !await refetchSelectedDetail(variables.scope)) { return; }
       if (!isCurrentBookDetailAction(variables.scope)) { return; }
       setCandidates(result.candidates);
       setLookupMessage(ehLookupMessage(result.autoBound, result.candidates.length));
@@ -228,7 +222,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     onSuccess: async (updated, variables) => {
       const versionId = variables.scope.versionId;
       if (!isCurrentBookDetailAction(variables.scope) || !detail || !versionId) { return; }
-      if (!await refreshSelectedDetailAfterVersionChange(variables.scope, versionId, updated)) { return; }
+      if (!await refetchSelectedDetail(variables.scope)) { return; }
       const activeFilters = currentLibraryFilters({
         query: store.get(libraryQueryAtom),
         includeTags: store.get(libraryIncludeTagsAtom),
@@ -274,7 +268,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     onSuccess: async (updated, scope) => {
       const versionId = scope.versionId;
       if (!isCurrentBookDetailAction(scope) || !versionId) { return; }
-      if (!await refreshSelectedDetailAfterVersionChange(scope, versionId, updated)) { return; }
+      if (!await refetchSelectedDetail(scope)) { return; }
       setLookupMessage(updated.ehError || 'Metadata refreshed.');
       await Promise.all([invalidateLibrary(scope.origin), invalidateTags(scope.origin)]);
     },
@@ -288,7 +282,9 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       return call<LibraryEntry>(attachVersionPath(targetId), 'POST', attachVersionBody(versionId));
     },
     onSuccess: async (updated, variables) => {
-      queryClient.setQueryData(entryDetailQueryKey(variables.scope.origin, updated.id), updated);
+      const detailKey = entryDetailQueryKey(variables.scope.origin, updated.id);
+      await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+      queryClient.setQueryData(detailKey, updated);
       await Promise.all([
         invalidateLibrary(variables.scope.origin),
         invalidateTags(variables.scope.origin),
@@ -308,8 +304,8 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   const setSelectedEntryIdAtom = useSetAtom(selectedEntryIdAtom);
   const lookupBusy = Boolean(batchProgress?.running) || lookupMutation.isPending || bindMutation.isPending || refreshMutation.isPending;
   if (!selectedEntryId) { return null; }
-  if (detailQuery.isPending) { return <Card className="my-3 p-5" role="status">Loading book details…</Card>; }
-  if (detailQuery.isError || !detail || !selectedVersion) {
+  if (detailQuery.isPending && !detail) { return <Card className="my-3 p-5" role="status">Loading book details…</Card>; }
+  if (!detail || !selectedVersion) {
     return <Card className="my-3 p-5 text-destructive" role="alert">Could not load book details: {errorMessage(detailQuery.error ?? 'No detail data returned.')}</Card>;
   }
   if (!draft || draft.entryId !== detail.id) { return null; }
@@ -364,6 +360,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     readers={configQuery.data?.readers ?? []}
     candidates={candidates}
     lookupBusy={lookupBusy}
+    detailError={detailQuery.isError ? errorMessage(detailQuery.error) : undefined}
     lookupMessage={lookupMessage}
     lookupQuery={lookupQuery}
     lookupSite={lookupSite}
@@ -387,6 +384,8 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     onLookupQueryChange={setLookupQuery}
     onLookupSiteChange={setLookupSite}
     onLookup={(mode) => {
+      setCandidates([]);
+      setLookupMessage('');
       lookupMutation.mutate({ scope: scopeForVersion(), mode, query: lookupQuery, site: lookupSite, hasBinding: Boolean(selectedVersion.ehGid && selectedVersion.ehToken) });
     }}
     onConfirmMatch={() => {
@@ -398,7 +397,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     onChooseGallery={(candidate) => bindMutation.mutate({ scope: scopeForVersion(), binding: { gid: candidate.gid, token: candidate.token, domain: candidate.domain } })}
     onBindUrlChange={setBindUrl}
     onBindUrl={() => bindMutation.mutate({ scope: scopeForVersion(), binding: { url: bindUrl.trim() } })}
-    onAttachQueryChange={setAttachQuery}
+    onAttachQueryChange={(value) => { setAttachQuery(value); setSubmittedAttachQuery(''); }}
     onFindAttachCandidates={() => {
       const nextQuery = attachQuery.trim();
       if (!nextQuery) { return; }

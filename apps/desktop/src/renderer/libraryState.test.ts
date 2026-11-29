@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -116,19 +116,6 @@ void test('auto-only filter follows the projected active version when its bindin
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'older', 'manual'), true);
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'active', 'manual'), false);
   assert.equal(clampLibraryOffset(100, Math.max(0, 101 - 1), 100), 0);
-});
-
-void test('attachment locks its source editor but a stale response cannot replace another book draft', () => {
-  assert.equal(personalEditorDisabled('A', null, 'A'), true);
-  assert.equal(personalEditorDisabled('B', null, 'A'), false);
-
-  const request = { entryId: 'A', generation: 4 };
-  const current = { entryId: 'B', generation: 5 };
-  const draft = updateEntryDraft(entryDraft({ id: 'B', note: 'Saved note' }), { note: 'Unsaved edit' });
-
-  assert.equal(isCurrentSelection(request.entryId, current.entryId, request.generation, current.generation), false);
-  assert.equal(draft.entryId, 'B');
-  assert.equal(draft.note, 'Unsaved edit');
 });
 
 void test('attach guidance excludes saved source fields and tags but permits previous opens', () => {
@@ -277,19 +264,6 @@ void test('entry draft starts isolated from subsequent server snapshots', () => 
   assert.equal(draft.customTitle, 'Unsaved');
   assert.equal(draft.note, 'Unsaved note');
   assert.equal(draft.dirty, true);
-});
-
-void test('late selection and save responses are ignored after another entry is selected', () => {
-  const selectionA = { entryId: 'A', generation: 1 };
-  const selectionB = { entryId: 'B', generation: 2 };
-
-  assert.equal(isCurrentSelection(selectionA.entryId, selectionB.entryId, selectionA.generation, selectionB.generation), false);
-  assert.equal(isCurrentSelection(selectionA.entryId, selectionA.entryId, selectionA.generation, selectionB.generation), false);
-  assert.equal(isCurrentSelection(selectionB.entryId, selectionB.entryId, selectionB.generation, selectionB.generation), true);
-
-  const draft = entryDraft({ id: 'B', note: 'B note' });
-  assert.equal(draft.entryId, 'B');
-  assert.equal(entryPath(draft.entryId), '/api/entries/B');
 });
 
 void test('same-server connection checks preserve the selected library and IME Enter is ignored', () => {

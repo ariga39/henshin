@@ -72,7 +72,7 @@ export async function runEhLookupBatchForPage({ origin, filters, queryClient, st
         if (response.entry) {
           const updated = response.entry;
           queryClient.setQueryData<LibraryEntry>(entryDetailQueryOptions(origin, entry.id).queryKey, (current) =>
-            current ? mergeVersionDetails(current, updated, lookup.versionId) : updated,
+            current ? mergeVersionDetails(current, updated, lookup.versionId) : undefined,
           );
         }
         return response;

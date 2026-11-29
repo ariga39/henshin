@@ -78,15 +78,6 @@ export type EntryDraft = EntryPersonalFields & {
   dirty: boolean;
 };
 
-export function isCurrentSelection(
-  requestedEntryId: string,
-  currentEntryId: string | null,
-  requestedGeneration: number,
-  currentGeneration: number,
-): boolean {
-  return requestedEntryId === currentEntryId && requestedGeneration === currentGeneration;
-}
-
 export function sameServerOrigin(left: string, right: string): boolean {
   try {
     return new URL(left).origin === new URL(right).origin;
@@ -245,14 +236,6 @@ export function shouldRemoveVersionFromAutoFilter(
     entryId,
     nextBindSource,
   );
-}
-
-export function personalEditorDisabled(
-  entryId: string,
-  savingEntryId: string | null,
-  attachingEntryId: string | null,
-): boolean {
-  return savingEntryId === entryId || attachingEntryId === entryId;
 }
 
 export function canAttachSingleVersionSource(source: {
