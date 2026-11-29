@@ -26,8 +26,9 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
   const active = useQuery({ ...attachTargetsQueryOptions(origin, submitted, 'active'), enabled: Boolean(submitted && allowed) });
   const missing = useQuery({ ...attachTargetsQueryOptions(origin, submitted, 'missing'), enabled: Boolean(submitted && allowed) });
   const candidates: Array<Candidate> = [...(active.data ?? []), ...(missing.data ?? [])]
-    .filter((entry, index, all) => entry.id !== book.id && all.findIndex((candidate) => candidate.id === entry.id) === index)
-    .map((entry) => ({ id: entry.id, title: entry.effectiveTitle || effectiveTitle(entry), status: entry.status, relativePath: entry.relativePath }));
+    .flatMap((entry, index, all) => entry.id !== book.id && all.findIndex((candidate) => candidate.id === entry.id) === index
+      ? [{ id: entry.id, title: entry.effectiveTitle || effectiveTitle(entry), status: entry.status, relativePath: entry.relativePath }]
+      : []);
   const busy = active.isFetching || missing.isFetching;
   const mutation = useMutation({
     mutationKey: ['book-detail-attach', origin, book.id],

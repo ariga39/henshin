@@ -168,6 +168,12 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     setSite('');
   };
   const bindAction = (value: Binding) => bind.mutate({ action: captureBookDetailAction(store, origin, book.id, version.versionId), binding: value });
+  const confirmCurrentMatch = () => {
+    const gid = version.ehGid;
+    const token = version.ehToken;
+    if (!gid || !token) { return; }
+    bindAction({ gid, token, domain: version.ehDomain || 'e-hentai.org' });
+  };
   const galleryTitle = version.ehDisplayTitle || version.ehTitle || version.ehTitleJpn || version.title;
 
   return (
@@ -187,11 +193,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
           </span>
         </div>
         {version.ehBindSource === 'auto' && <Button type="button" variant="outline" disabled={busy}
-          onClick={() => bindAction({
-            gid: version.ehGid!,
-            token: version.ehToken!,
-            domain: version.ehDomain || 'e-hentai.org',
-          })}>Confirm this match</Button>}
+          onClick={confirmCurrentMatch}>Confirm this match</Button>}
         <Button type="button" variant="outline" disabled={busy}
           onClick={() => refresh.mutate(captureBookDetailAction(store, origin, book.id, version.versionId))}>
           Refresh metadata

@@ -1,5 +1,7 @@
-import type { Store } from 'jotai';
+import type { createStore } from 'jotai';
 import { bookDetailLookupQueryAtom, bookDetailSessionAtom, lookupSessionAtom } from './book-detail-state.js';
+
+type DetailStore = ReturnType<typeof createStore>;
 
 export type BookDetailActionScope = {
   origin: string;
@@ -9,12 +11,12 @@ export type BookDetailActionScope = {
   versionGeneration: number;
 };
 
-function resetLookup(store: Store): void {
+function resetLookup(store: DetailStore): void {
   store.set(bookDetailLookupQueryAtom, '');
   store.set(lookupSessionAtom, { scope: null, pending: false, candidates: [], message: '' });
 }
 
-export function activateDetailOrigin(store: Store, origin: string): void {
+export function activateDetailOrigin(store: DetailStore, origin: string): void {
   const current = store.get(bookDetailSessionAtom);
   if (current.origin === origin) { return; }
   store.set(bookDetailSessionAtom, {
@@ -26,7 +28,7 @@ export function activateDetailOrigin(store: Store, origin: string): void {
   resetLookup(store);
 }
 
-export function activateBookSelection(store: Store, origin: string, entryId: string | null): void {
+export function activateBookSelection(store: DetailStore, origin: string, entryId: string | null): void {
   activateDetailOrigin(store, origin);
   const current = store.get(bookDetailSessionAtom);
   if (current.entryId === entryId) { return; }
@@ -40,7 +42,7 @@ export function activateBookSelection(store: Store, origin: string, entryId: str
   resetLookup(store);
 }
 
-export function activateBookVersion(store: Store, origin: string, entryId: string, versionId: string): void {
+export function activateBookVersion(store: DetailStore, origin: string, entryId: string, versionId: string): void {
   activateDetailOrigin(store, origin);
   const current = store.get(bookDetailSessionAtom);
   const selectionChanged = current.entryId !== entryId;
@@ -57,7 +59,7 @@ export function activateBookVersion(store: Store, origin: string, entryId: strin
 }
 
 export function captureBookDetailAction(
-  store: Store,
+  store: DetailStore,
   origin: string,
   entryId: string,
   versionId?: string,
@@ -72,7 +74,7 @@ export function captureBookDetailAction(
   };
 }
 
-export function isCurrentBookDetailAction(store: Store, scope: BookDetailActionScope): boolean {
+export function isCurrentBookDetailAction(store: DetailStore, scope: BookDetailActionScope): boolean {
   const current = store.get(bookDetailSessionAtom);
   return scope.origin === current.origin
     && scope.entryId === current.entryId
