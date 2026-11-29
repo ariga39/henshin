@@ -5,9 +5,9 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
 pub struct AppState {
     pub data_dir: PathBuf,
@@ -17,6 +17,7 @@ pub struct AppState {
     pub db: Mutex<Connection>,
     pub scans: Mutex<HashMap<String, scanner::ScanState>>,
     pub scan_gate: Arc<Semaphore>,
+    cover_locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
     pub eh: eh::EhClient,
     pub eh_settings: Mutex<EhSettings>,
     _lock: fs::File,
@@ -138,10 +139,22 @@ impl AppState {
             db: Mutex::new(connection),
             scans: Mutex::new(HashMap::new()),
             scan_gate: Arc::new(Semaphore::new(1)),
+            cover_locks: Mutex::new(HashMap::new()),
             eh: eh::EhClient::new("https://e-hentai.org", "https://api.e-hentai.org/api.php")?,
             eh_settings: Mutex::new(eh_settings),
             _lock: lock,
         })
+    }
+
+    pub fn cover_lock(&self, version_id: &str) -> Arc<AsyncMutex<()>> {
+        let mut locks = self.cover_locks.lock().expect("cover lock map poisoned");
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        if let Some(lock) = locks.get(version_id).and_then(Weak::upgrade) {
+            return lock;
+        }
+        let lock = Arc::new(AsyncMutex::new(()));
+        locks.insert(version_id.to_owned(), Arc::downgrade(&lock));
+        lock
     }
 }
 

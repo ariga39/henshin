@@ -1904,15 +1904,25 @@ async fn get_cover(State(s): State<Arc<AppState>>, Path(key): Path<String>) -> R
     match fs::read(&cover_path) {
         Ok(bytes) => ([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let permit = match Arc::clone(&s.scan_gate).acquire_owned().await {
-                Ok(permit) => permit,
-                Err(_) => {
-                    return err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "cover generation is unavailable",
-                    );
-                }
+            let version_id = {
+                let conn = match s.db.lock() {
+                    Ok(conn) => conn,
+                    Err(_) => {
+                        return err(StatusCode::INTERNAL_SERVER_ERROR, "database lock poisoned");
+                    }
+                };
+                conn.query_row(
+                    "SELECT id FROM versions WHERE cover_key=?1 AND status='active'",
+                    [&key],
+                    |row| row.get::<_, String>(0),
+                )
+                .ok()
             };
+            let Some(version_id) = version_id else {
+                return err(StatusCode::NOT_FOUND, "cover not found");
+            };
+            let cover_lock = s.cover_lock(&version_id);
+            let _guard = cover_lock.lock().await;
             if let Ok(bytes) = fs::read(&cover_path) {
                 return ([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response();
             }
@@ -1974,7 +1984,6 @@ async fn get_cover(State(s): State<Arc<AppState>>, Path(key): Path<String>) -> R
             }
             let covers_dir = s.covers_dir.clone();
             let generated = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
                 crate::cover::extract(
                     &source_path,
                     &covers_dir,
@@ -3073,7 +3082,93 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn queued_cover_miss_reads_same_path_replacement_after_scan_gate() {
+    async fn cover_miss_is_served_while_an_unrelated_scan_holds_the_scan_gate() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        make_archive(&root.join("book.zip"));
+        let state = Arc::new(AppState::open(data, Some("secret".into())).unwrap());
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO roots VALUES('root','Library',?1,'[]',1)",
+                [root.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        let scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let key: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT cover_key FROM entries", [], |row| row.get(0))
+            .unwrap();
+        fs::remove_file(state.covers_dir.join(&key)).unwrap();
+
+        let scan_permit = state.scan_gate.clone().acquire_owned().await.unwrap();
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            router(state.clone()).oneshot(
+                Request::builder()
+                    .uri(format!("/api/covers/{key}"))
+                    .header(header::AUTHORIZATION, "Bearer secret")
+                    .body(Body::empty())
+                    .unwrap(),
+            ),
+        )
+        .await
+        .expect("cover generation should not wait for the whole scan")
+        .unwrap();
+        drop(scan_permit);
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn overlapping_cover_misses_share_one_version_generation() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path().join("data");
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        make_archive(&root.join("book.zip"));
+        let state = Arc::new(AppState::open(data, Some("secret".into())).unwrap());
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO roots VALUES('root','Library',?1,'[]',1)",
+                [root.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+        let scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let key: String = state
+            .db
+            .lock()
+            .unwrap()
+            .query_row("SELECT cover_key FROM entries", [], |row| row.get(0))
+            .unwrap();
+        fs::remove_file(state.covers_dir.join(&key)).unwrap();
+
+        let app = router(state.clone());
+        let request = || {
+            Request::builder()
+                .uri(format!("/api/covers/{key}"))
+                .header(header::AUTHORIZATION, "Bearer secret")
+                .body(Body::empty())
+                .unwrap()
+        };
+        let (first, second) = tokio::join!(app.clone().oneshot(request()), app.oneshot(request()));
+        assert_eq!(first.unwrap().status(), StatusCode::OK);
+        assert_eq!(second.unwrap().status(), StatusCode::OK);
+        assert!(state.covers_dir.join(key).is_file());
+    }
+
+    #[tokio::test]
+    async fn queued_cover_miss_does_not_restore_same_path_replacement() {
         let temp = tempfile::tempdir().unwrap();
         let data = temp.path().join("data");
         let root = temp.path().join("library");
@@ -3111,8 +3206,8 @@ mod tests {
             .unwrap();
         fs::remove_file(state.covers_dir.join(&old_key)).unwrap();
 
-        let permit = state.scan_gate.clone().acquire_owned().await.unwrap();
-        let replacement_scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        let cover_lock = state.cover_lock(&entry_id);
+        let permit = cover_lock.clone().lock_owned().await;
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let app = router(state.clone());
         let requested_key = old_key.clone();
@@ -3128,7 +3223,22 @@ mod tests {
             .unwrap()
         });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let original_stamp = fs::metadata(&source)
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         make_archive_with_width(&source, 16);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&source)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(original_stamp + 120))
+            .unwrap();
+        let replacement_scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         drop(permit);
 
         let response = request.await.unwrap();

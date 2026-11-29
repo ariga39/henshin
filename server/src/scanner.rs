@@ -266,6 +266,8 @@ fn process_archives(
                             .map_err(|e| e.to_string())?
                         };
                         if let Some((id, book_id, old_cover)) = previous {
+                            let cover_lock = state.cover_lock(&id);
+                            let _cover_guard = cover_lock.blocking_lock();
                             record_index_failure(
                                 state, &id, &book_id, old_cover, size, modified, None, &error,
                             )?;
@@ -302,23 +304,26 @@ fn process_archives(
         }
     }
     {
-        let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
-        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
-        let mut stmt = tx
-            .prepare(
-                "SELECT relative_path,cover_key FROM versions \
-                 WHERE root_id=?1 AND status='active'",
-            )
-            .map_err(|e| e.to_string())?;
-        let existing = stmt
-            .query_map([root_id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+        let existing = {
+            let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id,relative_path,cover_key FROM versions \
+                     WHERE root_id=?1 AND status='active'",
+                )
+                .map_err(|e| e.to_string())?;
+            stmt.query_map([root_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                ))
             })
             .map_err(|e| e.to_string())?
             .collect::<Result<Vec<_>, _>>()
-            .map_err(|e| e.to_string())?;
-        drop(stmt);
-        for (relative, cover_key) in existing {
+            .map_err(|e| e.to_string())?
+        };
+        for (id, relative, cover_key) in existing {
             let path_is_blocked = blocked_paths.iter().any(|prefix| {
                 relative == *prefix
                     || relative
@@ -326,6 +331,10 @@ fn process_archives(
                         .is_some_and(|remainder| remainder.starts_with('/'))
             });
             if !seen.contains(&relative) && !path_is_blocked {
+                let cover_lock = state.cover_lock(&id);
+                let _cover_guard = cover_lock.blocking_lock();
+                let conn = state.db.lock().map_err(|_| "database lock poisoned")?;
+                let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
                 tx.execute(
                     "UPDATE versions SET status='missing',index_error=NULL,updated_at=?1 \
                      WHERE root_id=?2 AND relative_path=?3",
@@ -335,9 +344,9 @@ fn process_archives(
                 if let Some(key) = cover_key {
                     let _ = fs::remove_file(state.covers_dir.join(key));
                 }
+                tx.commit().map_err(|e| e.to_string())?;
             }
         }
-        tx.commit().map_err(|e| e.to_string())?;
     }
     Ok((archives.len(), indexed, errors))
 }
@@ -519,6 +528,18 @@ fn process_one(
     modified: i64,
     file_sha256: &str,
 ) -> Result<bool, String> {
+    let existing_id = {
+        let conn = state.db.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT id FROM versions WHERE root_id=?1 AND relative_path=?2",
+            params![root_id, relative],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+    };
+    let cover_lock = existing_id.as_deref().map(|id| state.cover_lock(id));
+    let _cover_guard = cover_lock.as_ref().map(|lock| lock.blocking_lock());
     let title = PathBuf::from(relative)
         .file_stem()
         .and_then(|s| s.to_str())
