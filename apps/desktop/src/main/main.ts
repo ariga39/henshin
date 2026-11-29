@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { connectionForSave, emptyConfig, readConfig, writeConfig } from './config.js';
 import type { DesktopConfig } from './config.js';
-import type { ReaderProfile } from './config.js';
+import type { DesktopConfigInput, DesktopConfigView, EntryToOpen, ReaderProfile } from '../shared/ipc.js';
 import { installExternalNavigationPolicy } from './externalLinks.js';
 import { request, serverApiUrl } from './api.js';
 import { resolveLocalPath } from './paths.js';
@@ -13,6 +13,7 @@ import { versionOpenBody } from '../shared/versions.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'henshin-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 let config: DesktopConfig;
+const configView = (): DesktopConfigView => ({ connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers });
 const persist = async () => writeConfig(app.getPath('userData'), config);
 const createWindow = () => {
   const window = new BrowserWindow({ width: 1240, height: 820, minWidth: 850, minHeight: 600, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -45,8 +46,8 @@ async function startApplication() {
       return new Response(response.body, { status: response.status, headers: { 'Content-Type': response.headers.get('content-type') ?? 'image/jpeg' } });
     } catch { return new Response('Could not reach the Henshin server', { status: 503 }); }
   });
-  ipcMain.handle('config:get', () => ({ connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers }));
-  ipcMain.handle('config:save', async (_event, value: DesktopConfig) => { config = { ...value, connection: connectionForSave(config.connection, value.connection), mappings: value.mappings, readers: value.readers }; await persist(); return { connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers }; });
+  ipcMain.handle('config:get', () => configView());
+  ipcMain.handle('config:save', async (_event, value: DesktopConfigInput): Promise<DesktopConfigView> => { config = { ...value, connection: connectionForSave(config.connection, { ...value.connection, token: value.connection.token ?? '' }), mappings: value.mappings, readers: value.readers }; await persist(); return configView(); });
   ipcMain.handle('api:request', async (_event, endpoint: string, method: string = 'GET', body?: unknown) => {
     const init: RequestInit = { method };
     if (body !== undefined) {
@@ -58,13 +59,7 @@ async function startApplication() {
   ipcMain.handle('dialog:executable', async () => (await dialog.showOpenDialog({ properties: ['openFile'] })).filePaths[0] ?? null);
   ipcMain.handle('root:map', async (_event, rootId: string, folder: string) => { config.mappings[rootId] = folder; await persist(); return config.mappings; });
   ipcMain.handle('reader:save', async (_event, readers: Array<ReaderProfile>) => { config.readers = readers; await persist(); return config.readers; });
-  ipcMain.handle('entry:open', async (_event, entry: {
-    id: string;
-    readerId?: string;
-    rootId: string;
-    relativePath: string;
-    versionId: string;
-  }) => {
+  ipcMain.handle('entry:open', async (_event, entry: EntryToOpen) => {
     const reader = config.readers.find(candidate => candidate.id === entry.readerId) ?? config.readers.find(candidate => candidate.isDefault);
     if (!reader) {
       throw new Error('Add or select a reader in Settings first.');

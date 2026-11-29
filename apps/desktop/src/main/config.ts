@@ -1,7 +1,8 @@
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { ReaderProfile } from '../shared/ipc.js';
 
-export type ReaderProfile = { id: string; name: string; mode: 'executable' | 'system'; executable?: string; args: Array<string>; isDefault: boolean };
+export type { ReaderProfile } from '../shared/ipc.js';
 export type DesktopConfig = { connection: { url: string; token: string }; mappings: Record<string, string>; readers: Array<ReaderProfile> };
 export const emptyConfig = (): DesktopConfig => ({ connection: { url: '', token: '' }, mappings: {}, readers: [] });
 let configWriteQueue: Promise<void> = Promise.resolve();

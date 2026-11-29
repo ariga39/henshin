@@ -1,39 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Provider as JotaiProvider, useAtom } from 'jotai';
+import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
+import { batchNavigationLockAtom, errorAtom, noticeAtom } from './appState.js';
 import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
+import type { DesktopBridge, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
 
 declare global {
   interface Window {
-    henshin: {
-      getConfig(): Promise<Config>;
-      saveConfig(config: {
-        connection: {
-          url: string;
-          token?: string;
-          tokenConfigured?: boolean;
-        };
-        mappings: Record<string, string>;
-        readers: Array<Reader>;
-      }): Promise<Config>;
-      request<T>(url: string, method?: string, body?: unknown): Promise<T>;
-      chooseDirectory(): Promise<string | null>;
-      chooseExecutable(): Promise<string | null>;
-      mapRoot(id: string, folder: string): Promise<Record<string, string>>;
-      saveReaders(readers: Array<Reader>): Promise<Array<Reader>>;
-      openEntry(entry: {
-        id: string;
-        rootId: string;
-        relativePath: string;
-        versionId: string;
-        readerId: string;
-      }): Promise<{
-        stats?: { openCount: number; lastOpenedAt: number | null };
-        warning?: string;
-      }>;
-    };
+    henshin: DesktopBridge;
   }
 }
 
@@ -77,19 +56,8 @@ type Entry = {
 
 type EhCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 type EhSettings = EhSettingsValues & { credentialsConfigured: boolean };
-type Reader = {
-  id: string;
-  name: string;
-  mode: 'executable' | 'system';
-  executable?: string;
-  args: Array<string>;
-  isDefault: boolean;
-};
-type Config = {
-  connection: { url: string; tokenConfigured: boolean };
-  mappings: Record<string, string>;
-  readers: Array<Reader>;
-};
+type Reader = ReaderProfile;
+type Config = DesktopConfigView;
 type Scan = {
   id: string;
   rootId: string;
@@ -98,6 +66,16 @@ type Scan = {
   indexed: number;
   errors: number | Array<string>;
 };
+
+const desktopConfigQueryKey = ['desktop', 'config'] as const;
+const rootsQueryOptions = (serverOrigin: string) => ({
+  queryKey: ['server', serverOrigin, 'roots'] as const,
+  queryFn: async () => (await window.henshin.request<{ roots: Array<Root> }>('/api/roots')).roots,
+});
+const scansQueryOptions = (serverOrigin: string) => ({
+  queryKey: ['server', serverOrigin, 'scans'] as const,
+  queryFn: async () => (await window.henshin.request<{ scans: Array<Scan> }>('/api/scans')).scans,
+});
 
 const defaultEhSettings: EhSettings = {
   site: 'e-hentai.org', credentialsConfigured: false, language: '', useThumbnails: false,
@@ -123,14 +101,57 @@ const emptyConfig: Config = {
   readers: [],
 };
 
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: false },
+    mutations: { retry: false },
+  },
+});
+
+const routeByView: Record<View, '/library' | '/roots' | '/settings'> = {
+  Library: '/library',
+  'Roots & Scans': '/roots',
+  Settings: '/settings',
+};
+
+const viewByPath = new Map<string, View>([
+  ['/library', 'Library'],
+  ['/roots', 'Roots & Scans'],
+  ['/settings', 'Settings'],
+]);
+
 function App() {
-  const [tab, setTab] = useState<View>('Library');
-  const [config, setConfig] = useState<Config>(emptyConfig);
+  const router = useRouter();
+  const pathname = useRouterState({ select: state => state.location.pathname });
+  const tab = viewByPath.get(pathname) ?? 'Library';
+  const queryClient = useQueryClient();
+  const [notice, setNotice] = useAtom(noticeAtom);
+  const [error, setError] = useAtom(errorAtom);
+  const [batchNavigationLocked, setBatchNavigationLocked] = useAtom(batchNavigationLockAtom);
+  const configHydrated = useRef(false);
+  const configQuery = useQuery({
+    queryKey: desktopConfigQueryKey,
+    queryFn: () => window.henshin.getConfig(),
+    staleTime: Infinity,
+  });
+  const config = configQuery.data ?? emptyConfig;
   const [connectionUrl, setConnectionUrl] = useState('');
   const [token, setToken] = useState('');
   const [health, setHealth] = useState('');
-  const [roots, setRoots] = useState<Array<Root>>([]);
-  const [scans, setScans] = useState<Array<Scan>>([]);
+  const serverOrigin = (() => {
+    try { return new URL(config.connection.url).origin; }
+    catch { return ''; }
+  })();
+  const rootsQuery = useQuery({
+    ...rootsQueryOptions(serverOrigin),
+    enabled: Boolean(serverOrigin),
+  });
+  const scansQuery = useQuery({
+    ...scansQueryOptions(serverOrigin),
+    enabled: Boolean(serverOrigin),
+  });
+  const roots = rootsQuery.data ?? [];
+  const scans = scansQuery.data ?? [];
   const scanStatus = scans.map((scanItem) => `${scanItem.id}:${scanItem.status}`).join(',');
   const [entries, setEntries] = useState<Array<Entry>>([]);
   const [batchSelectedIds, setBatchSelectedIds] = useState<Array<string>>([]);
@@ -162,8 +183,6 @@ function App() {
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [editTag, setEditTag] = useState('');
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
   const [rootId, setRootId] = useState('');
   const [status, setStatus] = useState('active');
   const [ehBindSource, setEhBindSource] = useState<'' | 'auto'>('');
@@ -206,7 +225,7 @@ function App() {
 
   const navigateToTab = (nextTab: View) => {
     const refreshLibrary = shouldRefreshOnTabChange(tab, nextTab, Boolean(config.connection.url));
-    setTab(nextTab);
+    void router.navigate({ to: routeByView[nextTab] });
     if (refreshLibrary) {
       void refreshCurrentRef.current();
     }
@@ -221,11 +240,10 @@ function App() {
       connection: { ...nextConfig.connection, token: nextToken },
     });
     if (!sameServerOrigin(config.connection.url, saved.connection.url)) {
+      queryClient.clear();
       refreshGeneration.current += 1;
       selectionGeneration.current += 1;
       selectedEntryIdRef.current = null;
-      setRoots([]);
-      setScans([]);
       setEntries([]);
       setSelected(null);
       setSelectedVersionId('');
@@ -239,21 +257,21 @@ function App() {
       setTagSuggestions([]);
       setHealth('');
     }
-    setConfig(saved);
+      queryClient.setQueryData(desktopConfigQueryKey, saved);
     setConnectionUrl(saved.connection.url);
     setToken('');
     return saved;
   };
 
-  const refresh = async (rootFilter = rootId, pageOffset = offset) => {
+  const refresh = async (rootFilter = rootId, pageOffset = offset, connectionOrigin = serverOrigin) => {
     const generation = ++refreshGeneration.current;
     setError('');
     try {
       const filters = { q: query, includeTags, excludeTags, rootId: rootFilter, status, sort, limit: 100, offset: pageOffset };
       const queryString = libraryQuery(ehBindSource ? { ...filters, ehBindSource } : filters);
-      const [rootResult, scanResult] = await Promise.all([
-        call<{ roots: Array<Root> }>('/api/roots'),
-        call<{ scans: Array<Scan> }>('/api/scans'),
+      await Promise.all([
+        queryClient.fetchQuery(rootsQueryOptions(connectionOrigin)),
+        queryClient.fetchQuery(scansQueryOptions(connectionOrigin)),
       ]);
       if (generation !== refreshGeneration.current) {
         return;
@@ -262,12 +280,10 @@ function App() {
       if (generation !== refreshGeneration.current) {
         return;
       }
-      setRoots(rootResult.roots);
       setEntries(entryResult.entries);
       const pageEntryIds = new Set(entryResult.entries.map((entry) => entry.id));
       setBatchSelectedIds((current) => current.filter((id) => pageEntryIds.has(id)));
       setTotal(entryResult.total);
-      setScans(scanResult.scans);
       const selectedId = selectedEntryIdRef.current;
       if (selectedId) {
         const selectionVersion = selectionGeneration.current;
@@ -307,8 +323,9 @@ function App() {
   };
 
   useEffect(() => {
-    void window.henshin.getConfig().then((savedConfig: Config) => {
-      setConfig(savedConfig);
+    const savedConfig = configQuery.data;
+    if (savedConfig && !configHydrated.current) {
+      configHydrated.current = true;
       setConnectionUrl(savedConfig.connection.url);
       if (savedConfig.connection.url) {
         void refreshCurrentRef.current();
@@ -321,8 +338,8 @@ function App() {
         setReader(defaultReader);
         setReaderArgs(defaultReader.args.join('\n'));
       }
-    });
-  }, []);
+    }
+  }, [configQuery.data]);
 
   useEffect(() => {
     setBatchSelectedIds([]);
@@ -374,12 +391,11 @@ function App() {
       );
       setHealth(`Connected to ${result.serverId} · v${result.version}`);
       setNotice('Connection tested successfully.');
-      setConfig(savedConfig);
       if (sameServer) {
         await refreshCurrentRef.current();
       }
       else {
-        await refresh('', 0);
+        await refresh('', 0, new URL(savedConfig.connection.url).origin);
       }
       await loadEhSettings();
     } catch (error_) {
@@ -456,7 +472,7 @@ function App() {
         savedReader,
       ];
       await window.henshin.saveReaders(readers);
-      setConfig({ ...config, readers });
+      queryClient.setQueryData(desktopConfigQueryKey, { ...config, readers });
       setReader(savedReader);
       setNotice('Reader saved on this device.');
     } catch (error_) {
@@ -509,7 +525,7 @@ function App() {
       }
 
       const mappings = await window.henshin.mapRoot(id, folder);
-      setConfig({ ...config, mappings });
+      queryClient.setQueryData(desktopConfigQueryKey, { ...config, mappings });
       setNotice('Local folder mapping saved on this device.');
     } catch (error_) {
       setError(errorMessage(error_));
@@ -521,7 +537,7 @@ function App() {
     setNotice('');
     try {
       await window.henshin.saveReaders(readers);
-      setConfig({ ...config, readers });
+      queryClient.setQueryData(desktopConfigQueryKey, { ...config, readers });
       setNotice('Reader settings saved on this device.');
     } catch (error_) {
       setError(errorMessage(error_));
@@ -692,6 +708,7 @@ function App() {
       return;
     }
     batchRunning.current = true;
+    setBatchNavigationLocked(true);
     batchCancelled.current = false;
     setEhBatchProgress({ running: true, total: batchEntries.length, processed: 0, preparing: true, results: [] });
     try {
@@ -758,6 +775,7 @@ function App() {
       } : current);
     } finally {
       batchRunning.current = false;
+      setBatchNavigationLocked(false);
       batchWait.current = null;
     }
   };
@@ -967,7 +985,7 @@ function App() {
             <button type="button"
               key={view}
               className={tab === view ? 'active' : ''}
-              disabled={ehBatchProgress?.running}
+              disabled={batchNavigationLocked}
               onClick={() => navigateToTab(view)}
             >
               {view}
@@ -1512,6 +1530,7 @@ function App() {
           </section>
         </main>
       )}
+      <Outlet />
     </div>
   );
 }
@@ -1546,4 +1565,26 @@ const root = document.getElementById('root');
 if (!root) {
   throw new Error('Could not find the renderer root element.');
 }
-createRoot(root).render(<App />);
+const rootRoute = createRootRoute({ component: App });
+const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: 'library', component: () => null });
+const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'roots', component: () => null });
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'settings', component: () => null });
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  beforeLoad: () => redirect({ to: '/library' }),
+});
+const routeTree = rootRoute.addChildren([libraryRoute, rootsRoute, settingsRoute, indexRoute]);
+const router = createRouter({ routeTree, history: createHashHistory() });
+
+declare module '@tanstack/react-router' {
+  interface Register { router: typeof router }
+}
+
+createRoot(root).render(
+  <QueryClientProvider client={queryClient}>
+    <JotaiProvider>
+      <RouterProvider router={router} />
+    </JotaiProvider>
+  </QueryClientProvider>,
+);

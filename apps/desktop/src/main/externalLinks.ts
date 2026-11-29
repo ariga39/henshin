@@ -32,6 +32,13 @@ export type ExternalNavigationContents = {
   on(event: 'will-navigate', listener: (event: NavigationEvent, url: string) => void): void;
 };
 
+function isAppRoute(url: string, appUrl: string): boolean {
+  return url === appUrl
+    || url === `${appUrl}#/library`
+    || url === `${appUrl}#/roots`
+    || url === `${appUrl}#/settings`;
+}
+
 export function installExternalNavigationPolicy(
   contents: ExternalNavigationContents,
   appUrl: string,
@@ -48,7 +55,7 @@ export function installExternalNavigationPolicy(
     return { action: 'deny' };
   });
   contents.on('will-navigate', (event, url) => {
-    if (url === appUrl) {
+    if (isAppRoute(url, appUrl)) {
       return;
     }
     event.preventDefault();
