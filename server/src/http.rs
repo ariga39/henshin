@@ -2698,10 +2698,12 @@ mod tests {
 
     #[tokio::test]
     async fn manual_and_automatic_title_queries_use_their_intended_search_expressions() {
-        let (base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 2).await;
+        let metadata = r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Book","tags":[]}]}"#;
+        let (base, mock) = mock_auto_lookup(metadata.into(), 3).await;
+        let api_base = format!("{base}/api.php");
         let temp = tempfile::tempdir().unwrap();
         let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
-        state.eh = EhClient::new(&base, &base).unwrap();
+        state.eh = EhClient::with_bases(&base, &base, &api_base).unwrap();
         {
             let conn = state.db.lock().unwrap();
             conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
@@ -2710,7 +2712,7 @@ mod tests {
             seed_entry(&conn, "auto", "root", "auto.zip", "A \"Quoted\" Book");
         }
         let app = router(Arc::new(state));
-        let (status, _) = api(
+        let (status, manual) = api(
             app.clone(),
             "POST",
             "/api/entries/manual/eh-lookup",
@@ -2718,7 +2720,7 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        let (status, _) = api(
+        let (status, auto) = api(
             app,
             "POST",
             "/api/entries/auto/eh-lookup",
@@ -2726,11 +2728,18 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(manual["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(manual["entry"]["ehGid"], Value::Null);
+        assert_eq!(auto["autoBound"], true);
+        assert_eq!(auto["entry"]["ehBindSource"], "auto");
         let requests = mock.await.unwrap();
+        assert_eq!(requests.len(), 3);
         assert!(requests[0].contains("f_search=Manual+search+expression"));
         assert!(!requests[0].contains("f_search=%22Manual"));
         assert!(requests[1].contains("f_search=%22A+Quoted+Book%22"));
         assert!(!requests[1].contains("%22Quoted%22"));
+        assert!(requests[2].starts_with("POST /api.php"));
+        assert!(requests[2].contains(r#""gidlist":[[9,"deadbeef00"]]"#));
     }
 
     #[tokio::test]
@@ -2738,7 +2747,7 @@ mod tests {
         let (base, mut mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 1).await;
         let temp = tempfile::tempdir().unwrap();
         let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
-        state.eh = EhClient::new(&base, &base).unwrap();
+        state.eh = EhClient::with_bases(&base, &base, &base).unwrap();
         state.eh_settings.lock().unwrap().site = "exhentai.org".into();
         {
             let conn = state.db.lock().unwrap();

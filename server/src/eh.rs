@@ -40,7 +40,7 @@ impl EhClient {
         Self::with_bases(site_base, "https://exhentai.org", api_base)
     }
 
-    fn with_bases(
+    pub(crate) fn with_bases(
         site_base: &str,
         exhentai_base: &str,
         api_base: &str,
