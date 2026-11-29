@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyExecutableSelection, createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
+import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
 import type { ReaderDraft } from './reader-settings-state.js';
 import { createStore } from 'jotai';
 
@@ -12,6 +12,63 @@ function createPickerResponse() {
 
 void test('a new reader draft has an id before the first save', () => {
   assert.match(createInitialReaderDraft().reader.id, /^[0-9a-f-]{36}$/i);
+});
+
+void test('reader names are required in both modes and executable mode requires a path', () => {
+  const reader = createInitialReaderDraft().reader;
+  assert.equal(readerValidationError(reader), 'Enter a reader name.');
+  assert.equal(readerValidationError({ ...reader, name: ' Reader ' }), 'Choose an executable path.');
+  assert.equal(readerValidationError({ ...reader, name: ' Reader ', executable: '/reader' }), undefined);
+  assert.equal(readerValidationError({ ...reader, mode: 'system', name: 'System app' }), undefined);
+});
+
+void test('deleting the default promotes the first remaining reader', () => {
+  const readers = [
+    { id: 'one', name: 'One', mode: 'system' as const, args: [], isDefault: true },
+    { id: 'two', name: 'Two', mode: 'system' as const, args: [], isDefault: false },
+  ];
+  assert.deepEqual(deleteReaderProfiles(readers, 'one').map(({ id, isDefault }) => ({ id, isDefault })), [
+    { id: 'two', isDefault: true },
+  ]);
+  assert.deepEqual(deleteReaderProfiles(readers.slice(0, 1), 'one'), []);
+});
+
+void test('deleting the default reconciles an edited reader draft before saving it', () => {
+  const readers = [
+    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
+    { id: 'b', name: 'Reader B', mode: 'executable' as const, executable: '/reader-b', args: [], isDefault: false },
+  ];
+  const editingB: ReaderDraft = {
+    reader: { ...readers[1], name: 'Edited B', executable: '/edited-reader-b' },
+    readerArgs: '--page\n3',
+    readerInitialized: true,
+  };
+
+  const afterDelete = deleteReaderProfiles(readers, 'a');
+  const reconciledDraft = reconcileReaderDraftDefault(editingB, afterDelete);
+  assert.equal(reconciledDraft.reader.name, 'Edited B');
+  assert.equal(reconciledDraft.reader.executable, '/edited-reader-b');
+  assert.equal(reconciledDraft.readerArgs, '--page\n3');
+  assert.equal(reconciledDraft.reader.isDefault, true);
+
+  const saved = upsertReaderProfile(afterDelete, {
+    ...reconciledDraft.reader,
+    args: reconciledDraft.readerArgs.split('\n').filter(Boolean),
+  });
+  assert.deepEqual(saved.map(({ id, name, args, isDefault }) => ({ id, name, args, isDefault })), [
+    { id: 'b', name: 'Edited B', args: ['--page', '3'], isDefault: true },
+  ]);
+});
+
+void test('deleting the profile being edited clears its draft', () => {
+  const initial = createInitialReaderDraft();
+  const editing = { ...initial, reader: { ...initial.reader, id: 'one', name: 'One' }, readerArgs: '--page 4', readerInitialized: true };
+  const cleared = clearDeletedReaderDraft(editing, 'one', true);
+  assert.notEqual(cleared.reader.id, 'one');
+  assert.equal(cleared.reader.name, '');
+  assert.equal(cleared.readerArgs, '');
+  assert.equal(cleared.reader.isDefault, false);
+  assert.equal(clearDeletedReaderDraft(editing, 'other', true), editing);
 });
 
 void test('reader draft survives outside the Settings route', () => {
