@@ -1,6 +1,14 @@
 import type { DesktopConfigView } from '../shared/ipc.js';
 
 export type Root = { id: string; label: string; serverPath: string; exclusions: Array<string> };
+export type Scan = {
+  id: string;
+  rootId: string;
+  status: string;
+  found: number;
+  indexed: number;
+  errors: number | Array<string>;
+};
 export type EhSettings = {
   site: 'e-hentai.org' | 'exhentai.org';
   credentialsConfigured: boolean;
@@ -27,6 +35,12 @@ export const desktopConfigQueryOptions = () => ({
 export const rootsQueryOptions = (serverOrigin: string) => ({
   queryKey: rootsQueryKey(serverOrigin),
   queryFn: async () => (await window.henshin.request<{ roots: Array<Root> }>('/api/roots')).roots,
+  enabled: Boolean(serverOrigin),
+});
+
+export const scansQueryOptions = (serverOrigin: string) => ({
+  queryKey: ['server', serverOrigin, 'scans'] as const,
+  queryFn: async () => (await window.henshin.request<{ scans: Array<Scan> }>('/api/scans')).scans,
   enabled: Boolean(serverOrigin),
 });
 

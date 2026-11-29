@@ -4,13 +4,14 @@ import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tan
 import { Provider as JotaiProvider, createStore, useAtom } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRouteWithContext, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
-import { batchNavigationLockAtom, connectionTestedAtom, errorAtom, noticeAtom } from './appState.js';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, nextConnectionRequestIdentity, serverOriginOf, isCurrentSelection, libraryQuery, personalEditorDisabled, refreshEntryDraft, runEhLookupBatch, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { batchNavigationLockAtom, connectionTestedAtom, errorAtom, newRootDraftAtom, noticeAtom, rootEditDraftAtom } from './appState.js';
+import { RootsScansPage } from './roots-scans.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, nextConnectionRequestIdentity, serverOriginOf, isCurrentSelection, libraryQuery, personalEditorDisabled, refreshEntryDraft, runEhLookupBatch, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { ConnectionRequestIdentity, EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
 import { SettingsPage } from './settings-page.js';
-import { desktopConfigQueryOptions, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
+import { desktopConfigQueryOptions, ehSettingsQueryOptions, rootsQueryOptions, scansQueryOptions } from './queryOptions.js';
 
 declare global {
   interface Window {
@@ -18,12 +19,6 @@ declare global {
   }
 }
 
-type Root = {
-  id: string;
-  label: string;
-  serverPath: string;
-  exclusions: Array<string>;
-};
 type Entry = {
   id: string;
   rootId: string;
@@ -59,22 +54,9 @@ type Entry = {
 type EhCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 type EhSettings = EhSettingsValues & { credentialsConfigured: boolean };
 type Config = DesktopConfigView;
-type Scan = {
-  id: string;
-  rootId: string;
-  status: string;
-  found: number;
-  indexed: number;
-  errors: number | Array<string>;
-};
 type RootRouteContext = { confirmDraftDiscard: () => boolean };
 type ConfirmDraftDiscardRef = { current: () => boolean };
 const confirmDraftDiscardRef: ConfirmDraftDiscardRef = { current: () => true };
-
-const scansQueryOptions = (serverOrigin: string) => ({
-  queryKey: ['server', serverOrigin, 'scans'] as const,
-  queryFn: async () => (await window.henshin.request<{ scans: Array<Scan> }>('/api/scans')).scans,
-});
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -84,9 +66,6 @@ async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> 
 
 const formatTimestamp = (seconds?: number | null) =>
   seconds ? new Date(seconds * 1000).toLocaleString() : 'Never';
-
-const scanErrorCount = (errors: Scan['errors']) =>
-  typeof errors === 'number' ? errors : errors.length;
 
 const emptyConfig: Config = {
   connection: { url: '', tokenConfigured: false },
@@ -123,6 +102,8 @@ function App() {
   const [error, setError] = useAtom(errorAtom);
   const [batchNavigationLocked, setBatchNavigationLocked] = useAtom(batchNavigationLockAtom);
   const [connectionTestVersion] = useAtom(connectionTestedAtom);
+  const [, setNewRootDraft] = useAtom(newRootDraftAtom);
+  const [, setRootEditDraft] = useAtom(rootEditDraftAtom);
   const configQuery = useQuery(desktopConfigQueryOptions());
   const config = configQuery.data ?? emptyConfig;
   const serverOrigin = serverOriginOf(config.connection.url);
@@ -132,7 +113,7 @@ function App() {
   });
   const scansQuery = useQuery({
     ...scansQueryOptions(serverOrigin),
-    enabled: Boolean(serverOrigin),
+    refetchInterval: (query) => query.state.data?.some((scanItem) => scanItem.status === 'running') ? 1300 : false,
   });
   const roots = rootsQuery.data ?? [];
   const scans = scansQuery.data ?? [];
@@ -177,16 +158,6 @@ function App() {
   const [ehBusy, setEhBusy] = useState(false);
   const [ehMessage, setEhMessage] = useState('');
   const [ehLookupSite, setEhLookupSite] = useState<'' | EhSettings['site']>('');
-  const [newRoot, setNewRoot] = useState({
-    label: '',
-    serverPath: '',
-    exclusions: '',
-  });
-  const [rootEdit, setRootEdit] = useState<{
-    id: string;
-    label: string;
-    exclusions: string;
-  } | null>(null);
   const refreshGeneration = useRef(0);
   const previousServerOrigin = useRef('');
   const selectionGeneration = useRef(0);
@@ -274,6 +245,8 @@ function App() {
     const previousOrigin = previousServerOrigin.current;
     const serverChanged = Boolean(previousOrigin && previousOrigin !== serverOrigin);
     if (serverChanged) {
+      setNewRootDraft({ label: '', serverPath: '', exclusions: '' });
+      setRootEditDraft(null);
       refreshGeneration.current += 1;
       selectionGeneration.current += 1;
       selectedEntryIdRef.current = null;
@@ -297,7 +270,7 @@ function App() {
         void refreshCurrentRef.current();
       }
     }
-  }, [config.connection.url, serverOrigin, status, rootId, query, includeTags, excludeTags, sort, offset, ehBindSource, connectionTestVersion]);
+  }, [config.connection.url, serverOrigin, status, rootId, query, includeTags, excludeTags, sort, offset, ehBindSource, connectionTestVersion, setNewRootDraft, setRootEditDraft]);
 
   useEffect(() => {
     if (composing) {
@@ -317,41 +290,20 @@ function App() {
   }, [config.connection.url, entries.length, selectedEntryId, scanStatus]);
 
   const hasRunningScan = scans.some((scanItem) => scanItem.status === 'running');
+  const wasScanning = useRef(false);
+  const scanOrigin = useRef(serverOrigin);
   useEffect(() => {
-    if (!hasRunningScan) {
-      return;
+    if (scanOrigin.current !== serverOrigin) {
+      scanOrigin.current = serverOrigin;
+      wasScanning.current = false;
     }
-
-    const timer = setInterval(currentRefreshPoll(refreshCurrentRef), 1300);
-    return () => clearInterval(timer);
-  }, [hasRunningScan]);
-
-  const addRoot = async () => {
-    try {
-      await call('/api/roots', 'POST', {
-        label: newRoot.label,
-        serverPath: newRoot.serverPath,
-        exclusions: newRoot.exclusions
-          .split(',')
-          .map((item) => item.trim())
-          .filter(Boolean),
-      });
-      setNewRoot({ label: '', serverPath: '', exclusions: '' });
-      await refresh();
-      setNotice('Root added.');
-    } catch (error_) {
-      setError(errorMessage(error_));
+    if (scansQuery.isSuccess && wasScanning.current && !hasRunningScan) {
+      void refreshCurrentRef.current();
     }
-  };
-
-  const startScan = async (id: string) => {
-    try {
-      await call(`/api/roots/${encodeURIComponent(id)}/scan`, 'POST');
-      await refresh();
-    } catch (error_) {
-      setError(errorMessage(error_));
+    if (scansQuery.isSuccess) {
+      wasScanning.current = hasRunningScan;
     }
-  };
+  }, [hasRunningScan, scanStatus, scansQuery.isSuccess, serverOrigin]);
 
   const openEntry = async (entry: Entry) => {
     setError('');
@@ -370,42 +322,6 @@ function App() {
 
       setNotice('Reader launched. Open count updated.');
       await refreshCurrentRef.current();
-    } catch (error_) {
-      setError(errorMessage(error_));
-    }
-  };
-
-  const removeRoot = async (root: Root) => {
-    const accepted = confirm(
-      `Remove root “${root.label}” from Henshin? Files are not changed.`,
-    );
-    if (!accepted) {
-      return;
-    }
-
-    try {
-      await call(`/api/roots/${encodeURIComponent(root.id)}`, 'DELETE');
-      await refresh();
-    } catch (error_) {
-      setError(errorMessage(error_));
-    }
-  };
-
-  const saveRootEdit = async () => {
-    if (!rootEdit) {
-      return;
-    }
-    try {
-      await call(`/api/roots/${encodeURIComponent(rootEdit.id)}`, 'PATCH', {
-        label: rootEdit.label,
-        exclusions: rootEdit.exclusions
-          .split(',')
-          .map((item) => item.trim())
-          .filter(Boolean),
-      });
-      setRootEdit(null);
-      await refresh();
-      setNotice('Root updated.');
     } catch (error_) {
       setError(errorMessage(error_));
     }
@@ -1052,145 +968,8 @@ function App() {
         </main>
       )}
 
-      {tab === 'Roots & Scans' && (
-        <main className="content">
-          <section className="section">
-            <h2>Server roots</h2>
-            {roots.map((root) => (
-              <div className="scan" key={root.id}>
-                <div className="row">
-                  <strong>{root.label}</strong>
-                  <span className="muted">{root.serverPath}</span>
-                  <button type="button"
-                    onClick={() =>
-                      setRootEdit({
-                        id: root.id,
-                        label: root.label,
-                        exclusions: root.exclusions.join(', '),
-                      })
-                    }
-                  >
-                    Edit
-                  </button>
-                  <button type="button" onClick={() => void startScan(root.id)}>Scan now</button>
-                  <button type="button" className="danger" onClick={() => void removeRoot(root)}>
-                    Remove
-                  </button>
-                </div>
-                <div className="muted">
-                  Exclusions: {root.exclusions.join(', ') || 'None'}
-                </div>
-                {rootEdit?.id === root.id && (
-                  <div className="form-grid">
-                    <Field
-                      label="Label"
-                      value={rootEdit.label}
-                      set={(label) => setRootEdit({ ...rootEdit, label })}
-                    />
-                    <Field
-                      label="Excluded folders (comma separated)"
-                      value={rootEdit.exclusions}
-                      set={(exclusions) =>
-                        setRootEdit({ ...rootEdit, exclusions })
-                      }
-                    />
-                    <div className="row">
-                      <button type="button" className="primary" onClick={() => void saveRootEdit()}>
-                        Save changes
-                      </button>
-                      <button type="button" onClick={() => setRootEdit(null)}>Cancel</button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
-          </section>
-
-          <section className="form">
-            <h2>Add a server root</h2>
-            <div className="form-grid">
-              <Field
-                label="Label"
-                value={newRoot.label}
-                set={(value) => setNewRoot({ ...newRoot, label: value })}
-              />
-              <Field
-                label="Server path"
-                value={newRoot.serverPath}
-                set={(value) => setNewRoot({ ...newRoot, serverPath: value })}
-              />
-              <Field
-                label="Excluded folders (comma separated)"
-                value={newRoot.exclusions}
-                set={(value) => setNewRoot({ ...newRoot, exclusions: value })}
-              />
-            </div>
-            <button type="button" className="primary" onClick={() => void addRoot()}>
-              Add root
-            </button>
-          </section>
-
-          <section className="section">
-            <h2>Recent scans</h2>
-            {scans.length === 0 ? (
-              <p className="muted">No scans yet.</p>
-            ) : (
-              scans.map((scanItem) => (
-                <div className="scan" key={scanItem.id}>
-                  <strong>
-                    {roots.find((root) => root.id === scanItem.rootId)?.label ??
-                      scanItem.rootId}
-                  </strong>{' '}
-                  <span className="status">{scanItem.status}</span>
-                  <div className="muted">
-                    Found {scanItem.found} · Indexed {scanItem.indexed} · Errors{' '}
-                    {scanErrorCount(scanItem.errors)}
-                  </div>
-                  {scanErrorCount(scanItem.errors) > 0 && (
-                    Array.isArray(scanItem.errors) ? (
-                      <ul className="muted">
-                        {scanItem.errors.map((scanError, index) => (
-                          <li key={`${index}-${scanError}`}>{scanError}</li>
-                        ))}
-                      </ul>
-                    ) : null
-                  )}
-                </div>
-              ))
-            )}
-          </section>
-        </main>
-      )}
-
-
       <Outlet />
     </div>
-  );
-}
-
-function Field({
-  label,
-  value,
-  set,
-  type = 'text',
-  placeholder,
-}: {
-  label: string;
-  value: string;
-  set: (value: string) => void;
-  type?: string;
-  placeholder?: string;
-}) {
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        onChange={(event) => set(event.target.value)}
-      />
-    </label>
   );
 }
 
@@ -1203,7 +982,7 @@ const guardLockedNavigation = () => appStateStore.get(batchNavigationLockAtom)
   ? redirect({ to: '/library' })
   : undefined;
 const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: 'library', component: () => null });
-const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'roots', beforeLoad: guardLockedNavigation, component: () => null });
+const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'roots', beforeLoad: guardLockedNavigation, component: RootsScansRoute });
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'settings', beforeLoad: guardLockedNavigation, component: SettingsPage });
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -1228,3 +1007,10 @@ createRoot(root).render(
     </JotaiProvider>
   </QueryClientProvider>,
 );
+
+function RootsScansRoute() {
+  const config = useQuery(desktopConfigQueryOptions());
+  let serverOrigin = '';
+  try { serverOrigin = new URL(config.data?.connection.url ?? '').origin; } catch { /* No server URL is configured yet. */ }
+  return <RootsScansPage serverOrigin={serverOrigin} />;
+}
