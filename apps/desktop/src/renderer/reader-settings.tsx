@@ -22,7 +22,7 @@ export function ReaderSettings({ className }: { className?: string }) {
   const config = configQuery.data ?? emptyConfig;
 
   useEffect(() => {
-    if (!config.readers.length || draft.readerInitialized) return;
+    if (!config.readers.length || draft.readerInitialized) { return; }
     const selected = config.readers.find((reader) => reader.isDefault) ?? config.readers[0];
     setDraft((current) => ({
       ...current,
@@ -79,9 +79,9 @@ export function ReaderSettings({ className }: { className?: string }) {
   const chooseExecutable = async () => {
     try {
       const executable = await window.henshin.chooseExecutable();
-      if (executable) updateDraft({ ...draft.reader, executable });
-    } catch (cause) {
-      setError(errorMessage(cause));
+      if (executable) { updateDraft({ ...draft.reader, executable }); }
+    } catch (error) {
+      setError(errorMessage(error));
     }
   };
   const editReader = (reader: ReaderProfile) => {

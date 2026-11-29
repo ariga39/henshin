@@ -31,7 +31,7 @@ export function resetEhDraftForOrigin(_current: EhDraft, origin: string): EhDraf
 }
 
 export function rebaseEhDraftForOrigin(current: EhDraft, activeOrigin: string, resultOrigin: string, updated: EhSettingsValues): EhDraft {
-  if (activeOrigin !== resultOrigin) return current;
+  if (activeOrigin !== resultOrigin) { return current; }
   if (current.ehOrigin !== resultOrigin) {
     return {
       ...current,
@@ -42,7 +42,7 @@ export function rebaseEhDraftForOrigin(current: EhDraft, activeOrigin: string, r
       ehOrigin: resultOrigin,
     };
   }
-  if (JSON.stringify(current.ehBaseline) === JSON.stringify(updated)) return current;
+  if (JSON.stringify(current.ehBaseline) === JSON.stringify(updated)) { return current; }
   return {
     ...current,
     ehSettings: rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, updated),

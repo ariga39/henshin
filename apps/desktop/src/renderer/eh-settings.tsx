@@ -39,12 +39,13 @@ export function EhSettings() {
     activeOrigin.current = origin;
   }, [draft.ehOrigin, origin, setDraft]);
   useEffect(() => {
-    if (!settingsQuery.data) return;
+    const loadedSettings = settingsQuery.data;
+    if (!loadedSettings) { return; }
     setDraft((current) => rebaseEhDraftForOrigin(
       current,
       activeOrigin.current,
       origin,
-      ehValues(settingsQuery.data!),
+      ehValues(loadedSettings),
     ));
   }, [settingsQuery.data, origin, setDraft]);
 
@@ -71,7 +72,7 @@ export function EhSettings() {
     setSaving(true);
     try {
       const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', body);
-      if (activeOrigin.current !== requestOrigin || generation.current !== requestGeneration) return;
+      if (activeOrigin.current !== requestOrigin || generation.current !== requestGeneration) { return; }
       queryClient.setQueryData(ehSettingsQueryKey(requestOrigin), updated);
       setDraft((current) => rebaseEhDraftForOrigin(
         current,
@@ -79,14 +80,14 @@ export function EhSettings() {
         requestOrigin,
         ehValues(updated),
       ));
-      if (submittedCookie) setCookie((current) => current === submittedCookie ? '' : current);
+      if (submittedCookie) { setCookie((current) => current === submittedCookie ? '' : current); }
       setMessage(clearCredentials ? 'Credentials cleared.' : 'Settings saved.');
-    } catch (cause) {
+    } catch (error) {
       if (activeOrigin.current === requestOrigin && generation.current === requestGeneration) {
-        setMessage(errorMessage(cause));
+        setMessage(errorMessage(error));
       }
     } finally {
-      if (activeOrigin.current === requestOrigin && generation.current === requestGeneration) setSaving(false);
+      if (activeOrigin.current === requestOrigin && generation.current === requestGeneration) { setSaving(false); }
     }
   };
 

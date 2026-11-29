@@ -1,59 +1,119 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Provider as JotaiProvider } from 'jotai';
+import type { Decorator, Meta, StoryObj } from '@storybook/react';
+import { createStore, Provider } from 'jotai';
 import { useMemo } from 'react';
-import type { ReactNode } from 'react';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { PropsWithChildren } from 'react';
 import { ConnectionSettings } from './connection-settings.js';
+import { connectionDraftAtom } from './connection-settings-state.js';
 import { EhSettings } from './eh-settings.js';
-import { ReaderSettings } from './reader-settings.js';
-import { RootMappings } from './root-mappings.js';
-import type { DesktopBridge, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
+import { ehDraftAtom, ehDefaults } from './eh-settings-state.js';
+import { desktopConfigQueryKey, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
 import type { EhSettings as EhSettingsData, Root } from './queryOptions.js';
+import { ReaderSettings } from './reader-settings.js';
+import { createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
+import { RootMappings } from './root-mappings.js';
+import type { DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
 
-const config: DesktopConfigView = {
-  connection: { url: 'http://127.0.0.1:4317', tokenConfigured: true },
-  mappings: { 'demo-root': '/media/demo-comics' },
-  readers: [{ id: 'demo-reader', name: 'Demo Reader', mode: 'executable', executable: '/usr/bin/demo-reader', args: ['--open'], isDefault: true }],
+const origin = 'http://settings-story.local';
+const sampleReader: ReaderProfile = {
+  id: 'demo-reader',
+  name: 'Demo Reader',
+  mode: 'executable',
+  executable: '/usr/bin/demo-reader',
+  args: ['--open'],
+  isDefault: true,
 };
-const root: Root = { id: 'demo-root', label: 'Comics', serverPath: '/srv/comics', exclusions: ['.staging'] };
-const eh: EhSettingsData = {
-  site: 'e-hentai.org', credentialsConfigured: true, language: 'English', useThumbnails: true,
-  searchGid: true, preferOriginalTitle: false, additionalTags: true, includeExpunged: false,
-  interval: 4, sendCookiesToEHentai: false,
+const sampleRoot: Root = {
+  id: 'demo-root',
+  label: 'Comics',
+  serverPath: '/srv/comics',
+  exclusions: ['.staging'],
+};
+const sampleConfig: DesktopConfigView = {
+  connection: { url: origin, tokenConfigured: true },
+  mappings: { [sampleRoot.id]: '/media/demo-comics' },
+  readers: [sampleReader],
+};
+const sampleEhSettings: EhSettingsData = {
+  ...ehDefaults,
+  credentialsConfigured: true,
+  language: 'English',
+  useThumbnails: true,
+  searchGid: true,
+  additionalTags: true,
 };
 
-function StoryHarness({ children }: { children: ReactNode }) {
-  const client = useMemo(() => new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), []);
-  let currentConfig = config;
-  let currentEh = { ...eh };
-  const bridge = {
-    getConfig: async () => currentConfig,
-    saveConfig: async (next: DesktopConfigView) => { currentConfig = next; return next; },
-    saveReaders: async (readers: Array<ReaderProfile>) => { currentConfig = { ...currentConfig, readers }; return readers; },
-    mapRoot: async (_id: string, folder: string) => { currentConfig = { ...currentConfig, mappings: { ...currentConfig.mappings, 'demo-root': folder } }; return currentConfig.mappings; },
-    chooseDirectory: async () => '/media/demo-comics',
-    chooseExecutable: async () => '/usr/bin/demo-reader',
-    request: async (path: string, method?: string, body?: unknown) => {
-      if (path === '/api/roots') return { roots: [root] };
-      if (path === '/api/settings/eh' && method === 'PUT') {
-        const update = body as Partial<EhSettingsData> & { cookieHeader?: string; clearCredentials?: boolean };
-        currentEh = { ...currentEh, ...update, credentialsConfigured: update.clearCredentials ? false : Boolean(update.cookieHeader) || currentEh.credentialsConfigured };
-        return currentEh;
-      }
-      if (path === '/api/settings/eh') return currentEh;
-      if (path === '/api/health') return { serverId: 'demo-server', version: '1.0.0' };
-      return {};
-    },
-  } as unknown as DesktopBridge;
-  Object.assign(window, { henshin: bridge });
-  return <QueryClientProvider client={client}><JotaiProvider>{children}</JotaiProvider></QueryClientProvider>;
+const withSettingsFixture: Decorator = (Story, context) => (
+  <SettingsScenario scenario={context.name}>
+    <Story />
+  </SettingsScenario>
+);
+
+function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: string }>) {
+  const { queryClient, store } = useMemo(() => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          staleTime: Infinity,
+          refetchOnMount: false,
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+        },
+        mutations: { retry: false },
+      },
+    });
+    const store = createStore();
+    const config = sampleConfig;
+    const reader = scenario === 'Reader' ? sampleReader : createInitialReaderDraft().reader;
+    const ehSettings = scenario === 'Gallery Preferences And Credentials'
+      ? sampleEhSettings
+      : ehDefaults;
+
+    queryClient.setQueryData(desktopConfigQueryKey, config);
+    queryClient.setQueryData(rootsQueryOptions(origin).queryKey, [sampleRoot]);
+    queryClient.setQueryData(ehSettingsQueryOptions(origin).queryKey, sampleEhSettings);
+    store.set(connectionDraftAtom, {
+      connectionUrl: scenario === 'Connection' ? origin : '',
+      connectionInitialized: scenario === 'Connection',
+    });
+    store.set(ehDraftAtom, {
+      ehSettings,
+      ehBaseline: sampleEhSettings,
+      ehOrigin: origin,
+    });
+    store.set(readerDraftAtom, {
+      reader,
+      readerArgs: reader.args.join('\n'),
+      readerInitialized: true,
+    });
+    return { queryClient, store };
+  }, [scenario]);
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <Provider store={store}>{children}</Provider>
+    </QueryClientProvider>
+  );
 }
 
-const meta = { title: 'Settings/Sections', parameters: { layout: 'fullscreen' } } satisfies Meta;
+const meta = {
+  title: 'Settings/Sections',
+  parameters: { layout: 'fullscreen' },
+  decorators: [withSettingsFixture],
+} satisfies Meta;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Connection: Story = { render: () => <StoryHarness><div className="content"><ConnectionSettings confirmDraftDiscard={() => true} /></div></StoryHarness> };
-export const GalleryPreferencesAndCredentials: Story = { render: () => <StoryHarness><div className="content max-w-2xl"><EhSettings /></div></StoryHarness> };
-export const Reader: Story = { render: () => <StoryHarness><div className="content"><ReaderSettings /></div></StoryHarness> };
-export const Mapping: Story = { render: () => <StoryHarness><div className="content"><RootMappings /></div></StoryHarness> };
+export const Connection: Story = {
+  render: () => <div className="content"><ConnectionSettings confirmDraftDiscard={() => true} /></div>,
+};
+export const GalleryPreferencesAndCredentials: Story = {
+  render: () => <div className="content max-w-2xl"><EhSettings /></div>,
+};
+export const Reader: Story = {
+  render: () => <div className="content"><ReaderSettings /></div>,
+};
+export const Mapping: Story = {
+  render: () => <div className="content"><RootMappings /></div>,
+};

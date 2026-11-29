@@ -31,7 +31,7 @@ export function RootMappings() {
     setNotice('');
     try {
       const folder = await window.henshin.chooseDirectory();
-      if (folder) await saveMapping.mutateAsync({ rootId, folder });
+      if (folder) { await saveMapping.mutateAsync({ rootId, folder }); }
     } catch {
       // The mutation reports failures through the shared error notice.
     }

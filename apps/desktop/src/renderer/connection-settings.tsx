@@ -52,27 +52,27 @@ export function ConnectionSettings({ confirmDraftDiscard }: { confirmDraftDiscar
         ...config,
         connection: { ...config.connection, url: draft.connectionUrl, token },
       });
-      if (!sameServer) resetServerScopedState(queryClient, store);
+      if (!sameServer) { resetServerScopedState(queryClient, store); }
       queryClient.setQueryData<Config>(configQueryKey, saved);
       setDraft((current) => ({ ...current, connectionUrl: saved.connection.url }));
       setToken('');
 
       const result = await window.henshin.request<{ serverId: string; version: string }>('/api/health');
-      if (generation !== requestGeneration.current) return;
+      if (generation !== requestGeneration.current) { return; }
       setHealth(`Connected to ${result.serverId} · v${result.version}`);
       setNotice('Connection tested successfully.');
 
       const origin = new URL(saved.connection.url).origin;
       void queryClient.invalidateQueries({ queryKey: rootsQueryOptions(origin).queryKey })
-        .catch((cause: unknown) => setError(errorMessage(cause)));
+        .catch((error: unknown) => setError(errorMessage(error)));
       await refreshOptionalEhSettings(() => queryClient.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey }));
-    } catch (cause) {
+    } catch (error) {
       if (generation === requestGeneration.current) {
         setHealth('');
-        setError(errorMessage(cause));
+        setError(errorMessage(error));
       }
     } finally {
-      if (generation === requestGeneration.current) setBusy(false);
+      if (generation === requestGeneration.current) { setBusy(false); }
     }
   };
 
