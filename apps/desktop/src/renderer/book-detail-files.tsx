@@ -7,7 +7,7 @@ import { ehBatchProgressAtom } from './appState.js';
 import { desktopConfigQueryOptions, entryDetailQueryOptions, entriesQueryPrefix } from './queryOptions.js';
 import type { LibraryEntry } from './queryOptions.js';
 import { activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
-import { bookDetailGalleryMutationKey, lookupSessionAtom } from './book-detail-state.js';
+import { bookDetailGalleryMutationKeyAtom, lookupSessionAtom } from './book-detail-state.js';
 import { errorAtom, noticeAtom } from './appState.js';
 
 type Version = LibraryEntry & { versionId: string };
@@ -29,7 +29,8 @@ export function BookDetailFiles({
   const batchProgress = useAtomValue(ehBatchProgressAtom);
   const [readerId, setReaderId] = useState('');
   const lookup = useAtomValue(lookupSessionAtom);
-  const galleryMutations = useIsMutating({ mutationKey: bookDetailGalleryMutationKey(origin, book.id) });
+  const galleryMutationKey = useAtomValue(bookDetailGalleryMutationKeyAtom);
+  const galleryMutations = useIsMutating({ mutationKey: galleryMutationKey });
   const galleryBusy = Boolean(batchProgress?.running) || galleryMutations > 0;
   const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);

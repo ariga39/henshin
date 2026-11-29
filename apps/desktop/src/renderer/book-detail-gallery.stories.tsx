@@ -3,6 +3,7 @@ import { createStore, Provider } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
 import { BookDetailGallery } from './book-detail-gallery.js';
+import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { lookupSessionAtom } from './book-detail-state.js';
 import type { LibraryEntry } from './queryOptions.js';
 
@@ -26,9 +27,12 @@ const version = {
   ehBindSource: 'auto' as const,
   ehDisplayTitle: 'Sample Gallery',
 };
+const origin = 'http://storybook.invalid';
 const store = createStore();
+activateBookSelection(store, origin, book.id);
+activateBookVersion(store, origin, book.id, version.versionId);
 store.set(lookupSessionAtom, {
-  scope: { origin: 'http://storybook.invalid', entryId: book.id, versionId: version.versionId },
+  scope: { origin, entryId: book.id, versionId: version.versionId },
   pending: false,
   candidates: [
     {
@@ -53,7 +57,7 @@ const meta = {
   title: 'Library/Book detail/Gallery',
   component: BookDetailGallery,
   parameters: { layout: 'padded' },
-  args: { origin: 'http://storybook.invalid', book, version, versions: [version] },
+  args: { origin, book, version, versions: [version] },
   decorators: [(Story: () => ReactNode) => (
     <QueryClientProvider client={new QueryClient()}>
       <Provider store={store}><Story /></Provider>

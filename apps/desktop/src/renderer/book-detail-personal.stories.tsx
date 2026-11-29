@@ -3,6 +3,7 @@ import { createStore, Provider } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
 import { BookDetailPersonal } from './book-detail-personal.js';
+import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { entryDraftAtom } from './book-detail-state.js';
 import { entryDraft, updateEntryDraft } from './libraryState.js';
 import type { LibraryEntry } from './queryOptions.js';
@@ -18,6 +19,8 @@ const book: LibraryEntry = {
   ehTags: ['artist:sample', 'language:english'],
 };
 const store = createStore();
+activateBookSelection(store, 'http://storybook.invalid', book.id);
+activateBookVersion(store, 'http://storybook.invalid', book.id, book.id);
 store.set(entryDraftAtom, updateEntryDraft(entryDraft(book), {
   customTitle: 'My reading title',
   note: 'Resume after the next volume.',

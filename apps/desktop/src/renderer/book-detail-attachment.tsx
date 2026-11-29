@@ -5,7 +5,7 @@ import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
 import { ehBatchProgressAtom, errorAtom, noticeAtom } from './appState.js';
 import { attachVersionBody, attachVersionPath } from '../shared/versions.js';
-import { bookDetailGalleryMutationKey, entryDraftAtom } from './book-detail-state.js';
+import { bookDetailGalleryMutationKeyAtom, entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTitle, entryDraft } from './libraryState.js';
 import { attachTargetsQueryOptions, entriesQueryPrefix, entryDetailQueryKey, tagsQueryKey } from './queryOptions.js';
@@ -35,7 +35,8 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
   const searching = active.isFetching || missing.isFetching;
   const saving = useIsMutating({ mutationKey: ['book-detail-save', origin, book.id], exact: true }) > 0;
   const attaching = useIsMutating({ mutationKey: ['book-detail-attach', origin, book.id], exact: true }) > 0;
-  const galleryMutations = useIsMutating({ mutationKey: bookDetailGalleryMutationKey(origin, book.id) });
+  const galleryMutationKey = useAtomValue(bookDetailGalleryMutationKeyAtom);
+  const galleryMutations = useIsMutating({ mutationKey: galleryMutationKey });
   const galleryBusy = Boolean(batchProgress?.running) || galleryMutations > 0;
   const locked = saving || attaching || galleryBusy;
   const mutation = useMutation({

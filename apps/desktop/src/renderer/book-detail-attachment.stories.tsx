@@ -3,6 +3,7 @@ import { createStore, Provider } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
 import { BookDetailAttachment } from './book-detail-attachment.js';
+import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { entryDraftAtom } from './book-detail-state.js';
 import { entryDraft } from './libraryState.js';
 import type { LibraryEntry } from './queryOptions.js';
@@ -18,6 +19,8 @@ const book: LibraryEntry = {
 };
 const version = { ...book, versionId: book.id };
 const store = createStore();
+activateBookSelection(store, 'http://storybook.invalid', book.id);
+activateBookVersion(store, 'http://storybook.invalid', book.id, version.versionId);
 store.set(entryDraftAtom, entryDraft(book));
 
 const meta = {
