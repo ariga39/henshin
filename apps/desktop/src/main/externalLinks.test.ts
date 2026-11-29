@@ -36,7 +36,14 @@ void test('denies child windows and external in-app navigation while opening onl
   let prevented = false;
   navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'file:///app/index.html');
   assert.equal(prevented, false);
+  navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'file:///app/index.html#/');
+  assert.equal(prevented, false);
+  navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'file:///app/index.html#/settings');
+  assert.equal(prevented, false);
   navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'https://example.com/');
+  assert.equal(prevented, true);
+  prevented = false;
+  navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'file:///app/index.html#/https://example.com/');
   assert.equal(prevented, true);
   navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'https://exhentai.org/g/8/abcdef/');
   assert.deepEqual(opened, ['https://e-hentai.org/g/7/abcdef/', 'https://exhentai.org/g/8/abcdef/']);

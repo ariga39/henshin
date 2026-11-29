@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, isCurrentSelection, libraryQuery, nextConnectionRequestIdentity, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, serverOriginOf, shouldRefreshOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -51,6 +51,28 @@ void test('library refreshes only when returning from another tab while connecte
   assert.equal(shouldRefreshOnTabChange('Library', 'Library', true), false);
   assert.equal(shouldRefreshOnTabChange('Library', 'Settings', true), false);
   assert.equal(shouldRefreshOnTabChange('Settings', 'Library', false), false);
+});
+
+void test('connection request identity rejects late replies across A to B to A switches', () => {
+  let current = { origin: serverOriginOf('http://alpha.local:4317'), generation: 0 };
+  const firstAlphaRequest = current;
+  current = nextConnectionRequestIdentity(current, serverOriginOf('http://beta.local:4317'));
+  const betaRequest = current;
+  const visibleSettings = { language: 'Beta' };
+  const visibleTags = ['Beta-only'];
+  current = nextConnectionRequestIdentity(current, serverOriginOf('http://alpha.local:4317'));
+
+  assert.equal(isCurrentConnectionRequest(firstAlphaRequest, current), false);
+  assert.equal(isCurrentConnectionRequest(betaRequest, current), false);
+  assert.equal(isCurrentConnectionRequest(current, current), true);
+  if (isCurrentConnectionRequest(firstAlphaRequest, current)) {
+    visibleSettings.language = 'Alpha';
+    visibleTags.splice(0, visibleTags.length, 'Alpha-only');
+  }
+  assert.deepEqual({ language: visibleSettings.language, tags: visibleTags }, {
+    language: 'Beta',
+    tags: ['Beta-only'],
+  });
 });
 
 void test('ordinary lookup uses server preferences and bound entries request alternatives', () => {

@@ -1,39 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Provider as JotaiProvider, createStore, useAtom } from 'jotai';
+import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
-import type { EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
+import { batchNavigationLockAtom, errorAtom, noticeAtom } from './appState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, isCurrentSelection, libraryQuery, nextConnectionRequestIdentity, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, serverOriginOf, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import type { ConnectionRequestIdentity, EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
+import type { DesktopBridge, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
 
 declare global {
   interface Window {
-    henshin: {
-      getConfig(): Promise<Config>;
-      saveConfig(config: {
-        connection: {
-          url: string;
-          token?: string;
-          tokenConfigured?: boolean;
-        };
-        mappings: Record<string, string>;
-        readers: Array<Reader>;
-      }): Promise<Config>;
-      request<T>(url: string, method?: string, body?: unknown): Promise<T>;
-      chooseDirectory(): Promise<string | null>;
-      chooseExecutable(): Promise<string | null>;
-      mapRoot(id: string, folder: string): Promise<Record<string, string>>;
-      saveReaders(readers: Array<Reader>): Promise<Array<Reader>>;
-      openEntry(entry: {
-        id: string;
-        rootId: string;
-        relativePath: string;
-        versionId: string;
-        readerId: string;
-      }): Promise<{
-        stats?: { openCount: number; lastOpenedAt: number | null };
-        warning?: string;
-      }>;
-    };
+    henshin: DesktopBridge;
   }
 }
 
@@ -77,19 +56,8 @@ type Entry = {
 
 type EhCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 type EhSettings = EhSettingsValues & { credentialsConfigured: boolean };
-type Reader = {
-  id: string;
-  name: string;
-  mode: 'executable' | 'system';
-  executable?: string;
-  args: Array<string>;
-  isDefault: boolean;
-};
-type Config = {
-  connection: { url: string; tokenConfigured: boolean };
-  mappings: Record<string, string>;
-  readers: Array<Reader>;
-};
+type Reader = ReaderProfile;
+type Config = DesktopConfigView;
 type Scan = {
   id: string;
   rootId: string;
@@ -98,6 +66,16 @@ type Scan = {
   indexed: number;
   errors: number | Array<string>;
 };
+
+const desktopConfigQueryKey = ['desktop', 'config'] as const;
+const rootsQueryOptions = (serverOrigin: string) => ({
+  queryKey: ['server', serverOrigin, 'roots'] as const,
+  queryFn: async () => (await window.henshin.request<{ roots: Array<Root> }>('/api/roots')).roots,
+});
+const scansQueryOptions = (serverOrigin: string) => ({
+  queryKey: ['server', serverOrigin, 'scans'] as const,
+  queryFn: async () => (await window.henshin.request<{ scans: Array<Scan> }>('/api/scans')).scans,
+});
 
 const defaultEhSettings: EhSettings = {
   site: 'e-hentai.org', credentialsConfigured: false, language: '', useThumbnails: false,
@@ -123,14 +101,56 @@ const emptyConfig: Config = {
   readers: [],
 };
 
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: { retry: false },
+    mutations: { retry: false },
+  },
+});
+const appStateStore = createStore();
+
+const routeByView: Record<View, '/library' | '/roots' | '/settings'> = {
+  Library: '/library',
+  'Roots & Scans': '/roots',
+  Settings: '/settings',
+};
+
+const viewByPath = new Map<string, View>([
+  ['/library', 'Library'],
+  ['/roots', 'Roots & Scans'],
+  ['/settings', 'Settings'],
+]);
+
 function App() {
-  const [tab, setTab] = useState<View>('Library');
-  const [config, setConfig] = useState<Config>(emptyConfig);
+  const router = useRouter();
+  const pathname = useRouterState({ select: state => state.location.pathname });
+  const tab = viewByPath.get(pathname) ?? 'Library';
+  const queryClient = useQueryClient();
+  const [notice, setNotice] = useAtom(noticeAtom);
+  const [error, setError] = useAtom(errorAtom);
+  const [batchNavigationLocked, setBatchNavigationLocked] = useAtom(batchNavigationLockAtom);
+  const configHydrated = useRef(false);
+  const configQuery = useQuery({
+    queryKey: desktopConfigQueryKey,
+    queryFn: () => window.henshin.getConfig(),
+    staleTime: Infinity,
+  });
+  const config = configQuery.data ?? emptyConfig;
   const [connectionUrl, setConnectionUrl] = useState('');
   const [token, setToken] = useState('');
   const [health, setHealth] = useState('');
-  const [roots, setRoots] = useState<Array<Root>>([]);
-  const [scans, setScans] = useState<Array<Scan>>([]);
+  const serverOrigin = serverOriginOf(config.connection.url);
+  const connectionRequestIdentity = useRef<ConnectionRequestIdentity>({ origin: serverOrigin, generation: 0 });
+  const rootsQuery = useQuery({
+    ...rootsQueryOptions(serverOrigin),
+    enabled: Boolean(serverOrigin),
+  });
+  const scansQuery = useQuery({
+    ...scansQueryOptions(serverOrigin),
+    enabled: Boolean(serverOrigin),
+  });
+  const roots = rootsQuery.data ?? [];
+  const scans = scansQuery.data ?? [];
   const scanStatus = scans.map((scanItem) => `${scanItem.id}:${scanItem.status}`).join(',');
   const [entries, setEntries] = useState<Array<Entry>>([]);
   const [batchSelectedIds, setBatchSelectedIds] = useState<Array<string>>([]);
@@ -162,8 +182,6 @@ function App() {
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
   const [editTag, setEditTag] = useState('');
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
   const [rootId, setRootId] = useState('');
   const [status, setStatus] = useState('active');
   const [ehBindSource, setEhBindSource] = useState<'' | 'auto'>('');
@@ -206,7 +224,7 @@ function App() {
 
   const navigateToTab = (nextTab: View) => {
     const refreshLibrary = shouldRefreshOnTabChange(tab, nextTab, Boolean(config.connection.url));
-    setTab(nextTab);
+    void router.navigate({ to: routeByView[nextTab] });
     if (refreshLibrary) {
       void refreshCurrentRef.current();
     }
@@ -221,11 +239,14 @@ function App() {
       connection: { ...nextConfig.connection, token: nextToken },
     });
     if (!sameServerOrigin(config.connection.url, saved.connection.url)) {
+      connectionRequestIdentity.current = nextConnectionRequestIdentity(
+        connectionRequestIdentity.current,
+        serverOriginOf(saved.connection.url),
+      );
+      queryClient.clear();
       refreshGeneration.current += 1;
       selectionGeneration.current += 1;
       selectedEntryIdRef.current = null;
-      setRoots([]);
-      setScans([]);
       setEntries([]);
       setSelected(null);
       setSelectedVersionId('');
@@ -237,23 +258,27 @@ function App() {
       setTotal(0);
       setDraft(null);
       setTagSuggestions([]);
+      ehSettingsBaseline.current = defaultEhSettings;
+      setEhSettings(defaultEhSettings);
+      setEhCookieHeader('');
+      setEhSettingsMessage('');
       setHealth('');
     }
-    setConfig(saved);
+      queryClient.setQueryData(desktopConfigQueryKey, saved);
     setConnectionUrl(saved.connection.url);
     setToken('');
     return saved;
   };
 
-  const refresh = async (rootFilter = rootId, pageOffset = offset) => {
+  const refresh = async (rootFilter = rootId, pageOffset = offset, connectionOrigin = serverOrigin) => {
     const generation = ++refreshGeneration.current;
     setError('');
     try {
       const filters = { q: query, includeTags, excludeTags, rootId: rootFilter, status, sort, limit: 100, offset: pageOffset };
       const queryString = libraryQuery(ehBindSource ? { ...filters, ehBindSource } : filters);
-      const [rootResult, scanResult] = await Promise.all([
-        call<{ roots: Array<Root> }>('/api/roots'),
-        call<{ scans: Array<Scan> }>('/api/scans'),
+      await Promise.all([
+        queryClient.fetchQuery(rootsQueryOptions(connectionOrigin)),
+        queryClient.fetchQuery(scansQueryOptions(connectionOrigin)),
       ]);
       if (generation !== refreshGeneration.current) {
         return;
@@ -262,12 +287,10 @@ function App() {
       if (generation !== refreshGeneration.current) {
         return;
       }
-      setRoots(rootResult.roots);
       setEntries(entryResult.entries);
       const pageEntryIds = new Set(entryResult.entries.map((entry) => entry.id));
       setBatchSelectedIds((current) => current.filter((id) => pageEntryIds.has(id)));
       setTotal(entryResult.total);
-      setScans(scanResult.scans);
       const selectedId = selectedEntryIdRef.current;
       if (selectedId) {
         const selectionVersion = selectionGeneration.current;
@@ -298,17 +321,34 @@ function App() {
   };
   refreshCurrentRef.current = () => refresh();
 
-  const loadEhSettings = async () => {
+  const loadEhSettings = async (requestIdentity = connectionRequestIdentity.current) => {
     try {
       const settings = await window.henshin.request<EhSettings>('/api/settings/eh');
+      if (!isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
+        return;
+      }
       ehSettingsBaseline.current = settings;
       setEhSettings(settings);
     } catch { /* Older servers may not expose this endpoint. */ }
   };
 
+  const loadTagSuggestions = async (requestIdentity = connectionRequestIdentity.current) => {
+    try {
+      const result = await call<{ tags: Array<string> }>('/api/tags');
+      if (isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
+        setTagSuggestions(result.tags);
+      }
+    } catch { /* Existing suggestions remain usable when tag loading fails. */ }
+  };
+
   useEffect(() => {
-    void window.henshin.getConfig().then((savedConfig: Config) => {
-      setConfig(savedConfig);
+    const savedConfig = configQuery.data;
+    if (savedConfig && !configHydrated.current) {
+      configHydrated.current = true;
+      connectionRequestIdentity.current = {
+        origin: serverOriginOf(savedConfig.connection.url),
+        generation: connectionRequestIdentity.current.generation,
+      };
       setConnectionUrl(savedConfig.connection.url);
       if (savedConfig.connection.url) {
         void refreshCurrentRef.current();
@@ -321,8 +361,8 @@ function App() {
         setReader(defaultReader);
         setReaderArgs(defaultReader.args.join('\n'));
       }
-    });
-  }, []);
+    }
+  }, [configQuery.data]);
 
   useEffect(() => {
     setBatchSelectedIds([]);
@@ -345,7 +385,7 @@ function App() {
     if (!config.connection.url) {
       return;
     }
-    void call<{ tags: Array<string> }>('/api/tags').then((result) => setTagSuggestions(result.tags)).catch(() => undefined);
+    void loadTagSuggestions(connectionRequestIdentity.current);
   }, [config.connection.url, entries.length, selectedEntryId, scanStatus]);
 
   const hasRunningScan = scans.some((scanItem) => scanItem.status === 'running');
@@ -374,12 +414,11 @@ function App() {
       );
       setHealth(`Connected to ${result.serverId} · v${result.version}`);
       setNotice('Connection tested successfully.');
-      setConfig(savedConfig);
       if (sameServer) {
         await refreshCurrentRef.current();
       }
       else {
-        await refresh('', 0);
+        await refresh('', 0, new URL(savedConfig.connection.url).origin);
       }
       await loadEhSettings();
     } catch (error_) {
@@ -408,6 +447,7 @@ function App() {
 
   const saveEhSettings = async (clearCredentials = false) => {
     setEhSettingsMessage('');
+    const requestIdentity = connectionRequestIdentity.current;
     const baseline = ehSettingsBaseline.current;
     const cookieHeader = ehCookieHeader;
     const body = ehSettingsUpdateBody(ehSettings, baseline, clearCredentials, cookieHeader);
@@ -419,6 +459,9 @@ function App() {
       const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', {
         ...body,
       });
+      if (!isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
+        return;
+      }
       ehSettingsBaseline.current = updated;
       setEhSettings((current) => ({
         ...rebaseEhSettingsDraft(current, baseline, updated),
@@ -428,7 +471,11 @@ function App() {
         setEhCookieHeader((current) => current === cookieHeader ? '' : current);
       }
       setEhSettingsMessage(clearCredentials ? 'Credentials cleared.' : 'Settings saved.');
-    } catch (error_) { setEhSettingsMessage(errorMessage(error_)); }
+    } catch (error_) {
+      if (isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
+        setEhSettingsMessage(errorMessage(error_));
+      }
+    }
   };
 
   const startScan = async (id: string) => {
@@ -455,8 +502,10 @@ function App() {
           })),
         savedReader,
       ];
-      await window.henshin.saveReaders(readers);
-      setConfig({ ...config, readers });
+      const savedReaders = await window.henshin.saveReaders(readers);
+      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
+        ? { ...current, readers: savedReaders }
+        : current);
       setReader(savedReader);
       setNotice('Reader saved on this device.');
     } catch (error_) {
@@ -509,7 +558,9 @@ function App() {
       }
 
       const mappings = await window.henshin.mapRoot(id, folder);
-      setConfig({ ...config, mappings });
+      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
+        ? { ...current, mappings }
+        : current);
       setNotice('Local folder mapping saved on this device.');
     } catch (error_) {
       setError(errorMessage(error_));
@@ -520,8 +571,10 @@ function App() {
     setError('');
     setNotice('');
     try {
-      await window.henshin.saveReaders(readers);
-      setConfig({ ...config, readers });
+      const savedReaders = await window.henshin.saveReaders(readers);
+      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
+        ? { ...current, readers: savedReaders }
+        : current);
       setNotice('Reader settings saved on this device.');
     } catch (error_) {
       setError(errorMessage(error_));
@@ -691,7 +744,9 @@ function App() {
     if (batchEntries.length === 0) {
       return;
     }
+    const requestIdentity = connectionRequestIdentity.current;
     batchRunning.current = true;
+    setBatchNavigationLocked(true);
     batchCancelled.current = false;
     setEhBatchProgress({ running: true, total: batchEntries.length, processed: 0, preparing: true, results: [] });
     try {
@@ -743,10 +798,7 @@ function App() {
       } : current);
       if (summary.processed > 0) {
         await refreshCurrentRef.current();
-        try {
-          const tags = await call<{ tags: Array<string> }>('/api/tags');
-          setTagSuggestions(tags.tags);
-        } catch { /* Batch results remain useful if tag suggestions fail to refresh. */ }
+        await loadTagSuggestions(requestIdentity);
       }
     } catch (error_) {
       setEhBatchProgress((current) => current ? {
@@ -758,6 +810,7 @@ function App() {
       } : current);
     } finally {
       batchRunning.current = false;
+      setBatchNavigationLocked(false);
       batchWait.current = null;
     }
   };
@@ -766,6 +819,7 @@ function App() {
     if (!selected || !selectedVersion) {
       return;
     }
+    const requestIdentity = connectionRequestIdentity.current;
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
@@ -798,7 +852,7 @@ function App() {
       } else {
         await refreshCurrentRef.current();
       }
-      try { const tags = await call<{ tags: Array<string> }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
+      await loadTagSuggestions(requestIdentity);
     } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
@@ -817,6 +871,7 @@ function App() {
     if (!selected || !selectedVersion) {
       return;
     }
+    const requestIdentity = connectionRequestIdentity.current;
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
@@ -828,7 +883,7 @@ function App() {
       setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
       setEhMessage(updated.ehError || 'Metadata refreshed.');
       await refreshCurrentRef.current();
-      try { const tags = await call<{ tags: Array<string> }>('/api/tags'); setTagSuggestions(tags.tags); } catch { /* Existing suggestions remain usable. */ }
+      await loadTagSuggestions(requestIdentity);
     } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
@@ -927,6 +982,7 @@ function App() {
       return;
     }
     const generation = selectionGeneration.current;
+    const requestIdentity = connectionRequestIdentity.current;
     const entryId = draft.entryId;
     const patch = entryPatch(draft);
     if (Object.keys(patch).length === 0) {
@@ -950,12 +1006,7 @@ function App() {
     }
     setNotice('Personal details saved.');
     await refreshCurrentRef.current();
-    try {
-      const tags = await call<{ tags: Array<string> }>('/api/tags');
-      setTagSuggestions(tags.tags);
-    } catch {
-      // Tag suggestions are independent of saving personal details.
-    }
+    await loadTagSuggestions(requestIdentity);
   };
 
   return (
@@ -967,7 +1018,7 @@ function App() {
             <button type="button"
               key={view}
               className={tab === view ? 'active' : ''}
-              disabled={ehBatchProgress?.running}
+              disabled={batchNavigationLocked}
               onClick={() => navigateToTab(view)}
             >
               {view}
@@ -1512,6 +1563,7 @@ function App() {
           </section>
         </main>
       )}
+      <Outlet />
     </div>
   );
 }
@@ -1546,4 +1598,29 @@ const root = document.getElementById('root');
 if (!root) {
   throw new Error('Could not find the renderer root element.');
 }
-createRoot(root).render(<App />);
+const rootRoute = createRootRoute({ component: App });
+const guardLockedNavigation = () => appStateStore.get(batchNavigationLockAtom)
+  ? redirect({ to: '/library' })
+  : undefined;
+const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: 'library', component: () => null });
+const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'roots', beforeLoad: guardLockedNavigation, component: () => null });
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'settings', beforeLoad: guardLockedNavigation, component: () => null });
+const indexRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/',
+  beforeLoad: () => redirect({ to: '/library' }),
+});
+const routeTree = rootRoute.addChildren([libraryRoute, rootsRoute, settingsRoute, indexRoute]);
+const router = createRouter({ routeTree, history: createHashHistory() });
+
+declare module '@tanstack/react-router' {
+  interface Register { router: typeof router }
+}
+
+createRoot(root).render(
+  <QueryClientProvider client={queryClient}>
+    <JotaiProvider store={appStateStore}>
+      <RouterProvider router={router} />
+    </JotaiProvider>
+  </QueryClientProvider>,
+);
