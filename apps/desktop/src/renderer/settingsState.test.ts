@@ -36,17 +36,12 @@ void test('late EH results from server A do not change the active server B draft
   assert.equal(rebaseEhDraftForOrigin(draft, 'http://server-b.test', 'http://server-a.test', fromA), draft);
 });
 
-void test('changing origin clears only EH lookup draft state, even before the new settings load', () => {
+void test('changing origin clears the isolated EH lookup draft before the new settings load', () => {
   const draft = {
     ...createInitialSettingsDraft(),
-    connectionUrl: 'http://server-b.test',
-    connectionInitialized: true,
     ehOrigin: 'http://server-a.test',
     ehSettings: { ...serverSettings, language: 'Japanese' },
     ehBaseline: serverSettings,
-    reader: { id: 'reader-id', name: 'Draft reader', mode: 'executable' as const, executable: '/reader', args: [], isDefault: true },
-    readerArgs: '--draft-argument',
-    readerInitialized: true,
   };
 
   const next = resetEhDraftForOrigin(draft, 'http://server-b.test');
@@ -54,10 +49,6 @@ void test('changing origin clears only EH lookup draft state, even before the ne
   assert.equal(next.ehOrigin, 'http://server-b.test');
   assert.equal(next.ehSettings.language, '');
   assert.equal(next.ehBaseline.language, '');
-  assert.equal(next.connectionUrl, draft.connectionUrl);
-  assert.equal(next.reader.name, draft.reader.name);
-  assert.equal(next.readerArgs, draft.readerArgs);
-  assert.equal(next.readerInitialized, true);
 });
 
 void test('same-origin EH results rebase remote changes without dropping local edits', () => {

@@ -3,16 +3,24 @@ import type { ReaderProfile } from '../shared/ipc.js';
 import type { EhSettingsValues } from './libraryState.js';
 import { rebaseEhSettingsDraft, sameServerOrigin } from './libraryState.js';
 
-export type SettingsDraft = {
+export type ConnectionDraft = {
   connectionUrl: string;
   connectionInitialized: boolean;
+};
+
+export type EhDraft = {
   ehSettings: EhSettingsValues;
   ehBaseline: EhSettingsValues;
   ehOrigin: string;
+};
+
+export type ReaderDraft = {
   reader: ReaderProfile;
   readerArgs: string;
   readerInitialized: boolean;
 };
+
+export type SettingsDraft = ConnectionDraft & EhDraft & ReaderDraft;
 
 export function createInitialSettingsDraft(): SettingsDraft {
   const initialEhSettings: EhSettingsValues = {
@@ -32,7 +40,21 @@ export function createInitialSettingsDraft(): SettingsDraft {
   };
 }
 
-export const settingsDraftAtom = atom(createInitialSettingsDraft());
+const initialDraft = createInitialSettingsDraft();
+export const connectionDraftAtom = atom<ConnectionDraft>({
+  connectionUrl: initialDraft.connectionUrl,
+  connectionInitialized: initialDraft.connectionInitialized,
+});
+export const ehDraftAtom = atom<EhDraft>({
+  ehSettings: initialDraft.ehSettings,
+  ehBaseline: initialDraft.ehBaseline,
+  ehOrigin: initialDraft.ehOrigin,
+});
+export const readerDraftAtom = atom<ReaderDraft>({
+  reader: initialDraft.reader,
+  readerArgs: initialDraft.readerArgs,
+  readerInitialized: initialDraft.readerInitialized,
+});
 
 export function canChangeServer(
   currentUrl: string,
@@ -42,14 +64,13 @@ export function canChangeServer(
   return sameServerOrigin(currentUrl, nextUrl) || confirmDraftDiscard();
 }
 
-export function resetEhDraftForOrigin(current: SettingsDraft, origin: string): SettingsDraft {
+export function resetEhDraftForOrigin(current: EhDraft, origin: string): EhDraft {
   const defaults: EhSettingsValues = {
     site: 'e-hentai.org', language: '', useThumbnails: false, searchGid: false,
     preferOriginalTitle: false, additionalTags: false, includeExpunged: false,
     interval: 4, sendCookiesToEHentai: false,
   };
   return {
-    ...current,
     ehSettings: defaults,
     ehBaseline: defaults,
     ehOrigin: origin,
@@ -61,11 +82,11 @@ export async function refreshOptionalEhSettings(refresh: () => Promise<void>): P
 }
 
 export function rebaseEhDraftForOrigin(
-  current: SettingsDraft,
+  current: EhDraft,
   activeOrigin: string,
   resultOrigin: string,
   updated: EhSettingsValues,
-): SettingsDraft {
+): EhDraft {
   if (activeOrigin !== resultOrigin) { return current; }
   if (current.ehOrigin !== resultOrigin) {
     return {
