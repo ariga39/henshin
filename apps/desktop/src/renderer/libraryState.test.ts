@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
-test('library query preserves repeated tag filters and all list controls', () => {
+void test('library query preserves repeated tag filters and all list controls', () => {
   const query = new URLSearchParams(libraryQuery({
     q: '猫', includeTags: ['artist:foo', 'language:japanese'], excludeTags: ['female:sole female'],
     rootId: 'root/1', status: 'missing', sort: 'lastOpened', limit: 25, offset: 50,
@@ -18,7 +18,7 @@ test('library query preserves repeated tag filters and all list controls', () =>
   assert.equal(query.get('offset'), '50');
 });
 
-test('library query can restrict results to auto-matched galleries', () => {
+void test('library query can restrict results to auto-matched galleries', () => {
   const query = new URLSearchParams(libraryQuery({
     q: '', includeTags: [], excludeTags: [], rootId: '', status: 'active', sort: 'added',
     limit: 100, offset: 0, ehBindSource: 'auto',
@@ -26,13 +26,13 @@ test('library query can restrict results to auto-matched galleries', () => {
   assert.equal(query.get('ehBindSource'), 'auto');
 });
 
-test('library offset stays on a populated page and clamps when the last page empties', () => {
+void test('library offset stays on a populated page and clamps when the last page empties', () => {
   assert.equal(clampLibraryOffset(100, 200, 100), 100);
   assert.equal(clampLibraryOffset(100, 100, 100), 0);
 });
 
-test('scan polling invokes the latest refresh after filter and page changes', () => {
-  const calls: string[] = [];
+void test('scan polling invokes the latest refresh after filter and page changes', () => {
+  const calls: Array<string> = [];
   const refreshCurrentRef = { current: async () => { calls.push('status=active&offset=0'); } };
   const poll = currentRefreshPoll(refreshCurrentRef);
 
@@ -45,7 +45,7 @@ test('scan polling invokes the latest refresh after filter and page changes', ()
   assert.deepEqual(calls, ['status=active&offset=0', 'status=missing&offset=0', 'status=missing&offset=100']);
 });
 
-test('library refreshes only when returning from another tab while connected', () => {
+void test('library refreshes only when returning from another tab while connected', () => {
   assert.equal(shouldRefreshOnTabChange('Roots & Scans', 'Library', true), true);
   assert.equal(shouldRefreshOnTabChange('Settings', 'Library', true), true);
   assert.equal(shouldRefreshOnTabChange('Library', 'Library', true), false);
@@ -53,7 +53,7 @@ test('library refreshes only when returning from another tab while connected', (
   assert.equal(shouldRefreshOnTabChange('Settings', 'Library', false), false);
 });
 
-test('ordinary lookup uses server preferences and bound entries request alternatives', () => {
+void test('ordinary lookup uses server preferences and bound entries request alternatives', () => {
   assert.deepEqual(ehLookupBody('auto', '', '', false), { mode: 'auto' });
   assert.deepEqual(ehLookupBody('auto', '', 'exhentai.org', true), {
     mode: 'auto', autoBind: false,
@@ -69,11 +69,11 @@ test('ordinary lookup uses server preferences and bound entries request alternat
   });
 });
 
-test('batch requests auto-lookup and let the server refresh existing bindings', () => {
+void test('batch requests auto-lookup and let the server refresh existing bindings', () => {
   assert.deepEqual(ehBatchLookupBody(), { mode: 'auto', autoBind: true });
 });
 
-test('EH settings saves send changed fields only and clear credentials separately', () => {
+void test('EH settings saves send changed fields only and clear credentials separately', () => {
   const baseline: EhSettingsValues = {
     site: 'e-hentai.org', language: '', useThumbnails: false, searchGid: false,
     preferOriginalTitle: false, additionalTags: false, includeExpunged: false,
@@ -84,7 +84,7 @@ test('EH settings saves send changed fields only and clear credentials separatel
   assert.deepEqual(ehSettingsUpdateBody(draft, baseline, true, 'unsaved cookie draft'), { clearCredentials: true });
 });
 
-test('rebasing settings adopts remote changes while preserving unsaved preference drafts', () => {
+void test('rebasing settings adopts remote changes while preserving unsaved preference drafts', () => {
   const baseline: EhSettingsValues = {
     site: 'e-hentai.org', language: '', useThumbnails: false, searchGid: false,
     preferOriginalTitle: false, additionalTags: false, includeExpunged: false,
@@ -98,20 +98,20 @@ test('rebasing settings adopts remote changes while preserving unsaved preferenc
   });
 });
 
-test('previewing an existing auto-match does not announce a new match', () => {
+void test('previewing an existing auto-match does not announce a new match', () => {
   assert.equal(ehLookupMessage(true, 1), 'Auto-matched the first candidate. Confirm it or choose another gallery.');
   assert.equal(ehLookupMessage(false, 1), '');
   assert.equal(ehLookupMessage(undefined, 0), 'No matching galleries found.');
 });
 
-test('manual confirmation removes auto-bound entries from the auto-only filter', () => {
+void test('manual confirmation removes auto-bound entries from the auto-only filter', () => {
   assert.equal(shouldRemoveFromAutoFilter('auto', ['book'], 'book', 'manual'), true);
   assert.equal(shouldRemoveFromAutoFilter('auto', ['book'], 'book', 'auto'), false);
   assert.equal(shouldRemoveFromAutoFilter('', ['book'], 'book', 'manual'), false);
   assert.equal(shouldRemoveFromAutoFilter('auto', [], 'book', 'manual'), false);
 });
 
-test('auto-only filter follows the projected active version when its binding changes', () => {
+void test('auto-only filter follows the projected active version when its binding changes', () => {
   const versions = [
     { versionId: 'older', status: 'missing', ehBindSource: 'auto' as const },
     { versionId: 'active', status: 'active', ehBindSource: 'auto' as const },
@@ -126,7 +126,7 @@ test('auto-only filter follows the projected active version when its binding cha
   assert.equal(clampLibraryOffset(100, Math.max(0, 101 - 1), 100), 0);
 });
 
-test('attachment locks its source editor but a stale response cannot replace another book draft', () => {
+void test('attachment locks its source editor but a stale response cannot replace another book draft', () => {
   assert.equal(personalEditorDisabled('A', null, 'A'), true);
   assert.equal(personalEditorDisabled('B', null, 'A'), false);
 
@@ -139,7 +139,7 @@ test('attachment locks its source editor but a stale response cannot replace ano
   assert.equal(draft.note, 'Unsaved edit');
 });
 
-test('attach guidance excludes saved source fields and tags but permits previous opens', () => {
+void test('attach guidance excludes saved source fields and tags but permits previous opens', () => {
   const openedSource = {
     versions: [{ versionId: 'v1' }], customTitle: null, note: '',
     localTags: [], hiddenTags: [], openCount: 3, lastOpenedAt: 123,
@@ -152,8 +152,8 @@ test('attach guidance excludes saved source fields and tags but permits previous
   assert.equal(canAttachSingleVersionSource({ ...openedSource, versions: [{}, {}] }), false);
 });
 
-test('batch lookup is sequential, waits after nonterminal failures, and skips the final wait', async () => {
-  const events: string[] = [];
+void test('batch lookup is sequential, waits after nonterminal failures, and skips the final wait', async () => {
+  const events: Array<string> = [];
   const results: Array<{ kind: string; item: string }> = [];
   let settingsReads = 0;
   const summary = await runEhLookupBatch(
@@ -161,7 +161,9 @@ test('batch lookup is sequential, waits after nonterminal failures, and skips th
     async () => { settingsReads += 1; return 2; },
     async (item) => {
       events.push(`lookup:${item}`);
-      if (item === 'failed') throw new Error('temporary connection failure');
+      if (item === 'failed') {
+        throw new Error('temporary connection failure');
+      }
       return item === 'matched'
         ? { candidates: [{ gid: '1' }], autoBound: true }
         : { candidates: [] };
@@ -186,7 +188,7 @@ test('batch lookup is sequential, waits after nonterminal failures, and skips th
   assert.deepEqual(summary, { processed: 3, cancelled: false, blocked: false });
 });
 
-test('batch reports a new binding with metadata error and does not call it a refresh', async () => {
+void test('batch reports a new binding with metadata error and does not call it a refresh', async () => {
   const results: Array<{ kind: string; message?: string }> = [];
   await runEhLookupBatch(
     ['new', 'existing'],
@@ -205,7 +207,7 @@ test('batch reports a new binding with metadata error and does not call it a ref
   ]);
 });
 
-test('batch refreshes bound entries without changing their binding provenance', async () => {
+void test('batch refreshes bound entries without changing their binding provenance', async () => {
   const provenance: Array<[string, string | null | undefined]> = [];
   await runEhLookupBatch(
     [
@@ -225,8 +227,8 @@ test('batch refreshes bound entries without changing their binding provenance', 
   assert.deepEqual(provenance, [['manual', 'manual'], ['auto', 'auto'], ['unbound', 'auto']]);
 });
 
-test('batch cancel ends the wait and prevents future lookup calls', async () => {
-  const events: string[] = [];
+void test('batch cancel ends the wait and prevents future lookup calls', async () => {
+  const events: Array<string> = [];
   let cancelled = false;
   const summary = await runEhLookupBatch(
     ['first', 'second'],
@@ -241,9 +243,9 @@ test('batch cancel ends the wait and prevents future lookup calls', async () => 
   assert.deepEqual(summary, { processed: 1, cancelled: true, blocked: false });
 });
 
-test('batch stops immediately on an explicit upstream access or rate block', async () => {
-  const events: string[] = [];
-  const results: string[] = [];
+void test('batch stops immediately on an explicit upstream access or rate block', async () => {
+  const events: Array<string> = [];
+  const results: Array<string> = [];
   const summary = await runEhLookupBatch(
     ['first', 'second'],
     4,
@@ -258,8 +260,8 @@ test('batch stops immediately on an explicit upstream access or rate block', asy
   assert.deepEqual(summary, { processed: 1, cancelled: false, blocked: true });
 });
 
-test('batch stops when the desktop server rejects its bearer token', async () => {
-  const calls: string[] = [];
+void test('batch stops when the desktop server rejects its bearer token', async () => {
+  const calls: Array<string> = [];
   const summary = await runEhLookupBatch(
     ['first', 'second'],
     4,
@@ -273,7 +275,7 @@ test('batch stops when the desktop server rejects its bearer token', async () =>
   assert.deepEqual(summary, { processed: 1, cancelled: false, blocked: true });
 });
 
-test('entry draft starts isolated from subsequent server snapshots', () => {
+void test('entry draft starts isolated from subsequent server snapshots', () => {
   const draft = updateEntryDraft(
     entryDraft({ id: 'entry', customTitle: 'Personal', note: 'Note', localTags: ['local:x'] }),
     { customTitle: 'Unsaved', note: 'Unsaved note' },
@@ -285,7 +287,7 @@ test('entry draft starts isolated from subsequent server snapshots', () => {
   assert.equal(draft.dirty, true);
 });
 
-test('late selection and save responses are ignored after another entry is selected', () => {
+void test('late selection and save responses are ignored after another entry is selected', () => {
   const selectionA = { entryId: 'A', generation: 1 };
   const selectionB = { entryId: 'B', generation: 2 };
 
@@ -298,7 +300,7 @@ test('late selection and save responses are ignored after another entry is selec
   assert.equal(entryPath(draft.entryId), '/api/entries/B');
 });
 
-test('same-server connection checks preserve the selected library and IME Enter is ignored', () => {
+void test('same-server connection checks preserve the selected library and IME Enter is ignored', () => {
   assert.equal(sameServerOrigin('http://library.local:4317', 'http://library.local:4317/'), true);
   assert.equal(sameServerOrigin('http://library.local:4317', 'http://other.local:4317'), false);
   assert.equal(isComposingEnter('Enter', true, 13), true);
@@ -307,7 +309,7 @@ test('same-server connection checks preserve the selected library and IME Enter 
   assert.equal(isComposingEnter('a', true, 65), false);
 });
 
-test('refresh updates selected entry facts without replacing its personal draft fields', () => {
+void test('refresh updates selected entry facts without replacing its personal draft fields', () => {
   const refreshed = {
     id: 'B', title: 'Updated source title', customTitle: 'Older saved title', note: 'Older saved note',
     localTags: ['local:old'], hiddenTags: [], openCount: 3,
@@ -321,7 +323,7 @@ test('refresh updates selected entry facts without replacing its personal draft 
   assert.equal(dirtyDraft.note, 'Unsaved note');
 });
 
-test('two desktop edits to different personal fields produce non-overlapping patches', () => {
+void test('two desktop edits to different personal fields produce non-overlapping patches', () => {
   const initial = { id: 'B', customTitle: 'Old title', note: 'Old note', localTags: ['local:a'], hiddenTags: [] };
   const firstPatch = entryPatch(updateEntryDraft(entryDraft(initial), { note: 'Note from desktop A' }));
   assert.deepEqual(firstPatch, { note: 'Note from desktop A' });
@@ -338,7 +340,7 @@ test('two desktop edits to different personal fields produce non-overlapping pat
   });
 });
 
-test('personal title precedence and effective tag origins are preserved', () => {
+void test('personal title precedence and effective tag origins are preserved', () => {
   assert.equal(effectiveTitle({ customTitle: 'Personal', ehTitleJpn: 'Japanese', ehTitle: 'English', title: 'Filename' }), 'Personal');
   assert.equal(effectiveTitle({ ehDisplayTitle: 'Server preferred', ehTitleJpn: 'Japanese', ehTitle: 'English', title: 'Filename' }), 'Server preferred');
   assert.equal(effectiveTitle({ ehTitleJpn: 'Japanese', ehTitle: 'English', title: 'Filename' }), 'Japanese');

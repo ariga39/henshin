@@ -5,27 +5,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { relativePathParts, resolveLocalPath } from './paths.js';
 
-test('relative path syntax follows platform filename rules', () => {
+void test('relative path syntax follows platform filename rules', () => {
   assert.deepEqual(
-    relativePathParts('C:comic\\chapter.zip', 'darwin'),
-    ['C:comic\\chapter.zip'],
+    relativePathParts(String.raw`C:comic\chapter.zip`, 'darwin'),
+    [String.raw`C:comic\chapter.zip`],
   );
-  assert.throws(() => relativePathParts('C:comic\\chapter.zip', 'win32'));
+  assert.throws(() => relativePathParts(String.raw`C:comic\chapter.zip`, 'win32'));
   assert.throws(() => relativePathParts('folder/../outside.zip', 'win32'));
   assert.throws(() => relativePathParts('folder/C:outside.zip', 'win32'));
 });
 
-test('resolves files inside a mapped root and rejects traversal and symlink escape', async () => {
+void test('resolves files inside a mapped root and rejects traversal and symlink escape', async () => {
   const base = await mkdtemp(path.join(os.tmpdir(), 'henshin-path-'));
   const root = path.join(base, 'root'); await mkdir(root); await writeFile(path.join(root, 'book (1).zip'), 'zip');
   await writeFile(path.join(base, 'outside.zip'), 'outside'); await symlink(path.join(base, 'outside.zip'), path.join(root, 'link.zip'));
   try {
     assert.equal(await resolveLocalPath({ r: root }, 'r', 'book (1).zip'), path.join(await realpath(root), 'book (1).zip'));
-    for (const bad of ['../outside.zip','/etc/passwd','','a//b','./x']) await assert.rejects(resolveLocalPath({ r: root }, 'r', bad));
+    for (const bad of ['../outside.zip','/etc/passwd','','a//b','./x']) {
+      await assert.rejects(resolveLocalPath({ r: root }, 'r', bad));
+    }
     if (process.platform === 'win32') {
-      for (const bad of ['C:\\Windows', 'a\\b']) await assert.rejects(resolveLocalPath({ r: root }, 'r', bad));
+      for (const bad of [String.raw`C:\Windows`, String.raw`a\b`]) {
+        await assert.rejects(resolveLocalPath({ r: root }, 'r', bad));
+      }
     } else {
-      const unixName = 'C:comic\\chapter.zip';
+      const unixName = String.raw`C:comic\chapter.zip`;
       await writeFile(path.join(root, unixName), 'zip');
       assert.equal(
         await resolveLocalPath({ r: root }, 'r', unixName),

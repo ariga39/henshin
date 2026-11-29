@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { request } from './api.js';
 
-test('API bridge sends bearer authorization only to the configured origin', async () => {
+void test('API bridge sends bearer authorization only to the configured origin', async () => {
   const original = globalThis.fetch;
   let seen: RequestInit | undefined;
   let requestedUrl = '';
@@ -11,7 +11,7 @@ test('API bridge sends bearer authorization only to the configured origin', asyn
       requestedUrl = String(input);
       seen = init;
       return Response.json({ serverId: 'local', version: '1' });
-    }) as typeof fetch;
+    });
 
     const health = await request<{ serverId: string }>(
       {
@@ -27,7 +27,7 @@ test('API bridge sends bearer authorization only to the configured origin', asyn
     assert.equal(new URL(requestedUrl).username, '');
     assert.equal(requestedUrl.includes('private-token'), false);
     assert.equal(
-      (seen?.headers as Record<string, string>).Authorization,
+      new Headers(seen?.headers).get('Authorization'),
       'Bearer private-token',
     );
   } finally {
@@ -35,14 +35,14 @@ test('API bridge sends bearer authorization only to the configured origin', asyn
   }
 });
 
-test('API bridge rejects a URL outside the configured server before sending the token', async () => {
+void test('API bridge rejects a URL outside the configured server before sending the token', async () => {
   const original = globalThis.fetch;
   let fetchCalled = false;
   try {
     globalThis.fetch = (async () => {
       fetchCalled = true;
       return Response.json({});
-    }) as typeof fetch;
+    });
 
     await assert.rejects(
       request(
@@ -57,12 +57,12 @@ test('API bridge rejects a URL outside the configured server before sending the 
   }
 });
 
-test('API bridge preserves the server detail for a 409 conflict', async () => {
+void test('API bridge preserves the server detail for a 409 conflict', async () => {
   const original = globalThis.fetch;
   const detail = 'This root cannot be deleted because its indexed history must be preserved.';
   try {
     globalThis.fetch = (async () =>
-      Response.json({ error: detail }, { status: 409 })) as typeof fetch;
+      Response.json({ error: detail }, { status: 409 }));
 
     await assert.rejects(
       request(
@@ -77,7 +77,7 @@ test('API bridge preserves the server detail for a 409 conflict', async () => {
   }
 });
 
-test('API bridge gives readable errors for common statuses and unreachable servers', async () => {
+void test('API bridge gives readable errors for common statuses and unreachable servers', async () => {
   const original = globalThis.fetch;
   try {
     for (const [status, message] of [
@@ -86,14 +86,14 @@ test('API bridge gives readable errors for common statuses and unreachable serve
       [409, /conflict/],
       [503, /HTTP 503/],
     ] as const) {
-      globalThis.fetch = (async () => new Response('{}', { status })) as typeof fetch;
+      globalThis.fetch = (async () => new Response('{}', { status }));
       await assert.rejects(
         request({ url: 'http://server', token: 'test-token' }, '/api/test'),
         message,
       );
     }
 
-    globalThis.fetch = (async () => Response.json({ error: 'Bearer token expired.' }, { status: 401 })) as typeof fetch;
+    globalThis.fetch = (async () => Response.json({ error: 'Bearer token expired.' }, { status: 401 }));
     await assert.rejects(
       request({ url: 'http://server', token: 'test-token' }, '/api/test'),
       /HTTP 401: Bearer token expired\./,
@@ -101,7 +101,7 @@ test('API bridge gives readable errors for common statuses and unreachable serve
 
     globalThis.fetch = (async () => {
       throw new Error('private transport detail');
-    }) as typeof fetch;
+    });
     await assert.rejects(
       request({ url: 'http://server', token: 'test-token' }, '/api/test'),
       /Could not reach/,
@@ -111,14 +111,14 @@ test('API bridge gives readable errors for common statuses and unreachable serve
   }
 });
 
-test('generic API requests leave response fields unchanged', async () => {
+void test('generic API requests leave response fields unchanged', async () => {
   const original = globalThis.fetch;
   try {
     globalThis.fetch = (async (_input, init) => {
       assert.equal(init?.method, 'POST');
       assert.equal(init?.redirect, undefined);
       return Response.json({ open_count: 7, last_opened_at: 1_795_697_000 });
-    }) as typeof fetch;
+    });
 
     const stats = await request<{ open_count: number; last_opened_at: number }>(
       { url: 'http://127.0.0.1:4317', token: 'local-test' },
@@ -132,17 +132,19 @@ test('generic API requests leave response fields unchanged', async () => {
   }
 });
 
-test('credential settings writes reject redirects before a cookie body can be forwarded', async () => {
+void test('credential settings writes reject redirects before a cookie body can be forwarded', async () => {
   const original = globalThis.fetch;
   let seen: RequestInit | undefined;
   let redirectedRequestCount = 0;
   try {
     globalThis.fetch = (async (_input, init) => {
       seen = init;
-      if (init?.redirect === 'error') throw new TypeError('redirect blocked');
+      if (init?.redirect === 'error') {
+        throw new TypeError('redirect blocked');
+      }
       redirectedRequestCount += 1;
       return Response.json({ site: 'exhentai.org', credentialsConfigured: true });
-    }) as typeof fetch;
+    });
 
     await assert.rejects(
       request(

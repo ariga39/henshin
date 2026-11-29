@@ -4,6 +4,22 @@ export type VersionOpenBody = {
   versionId: string;
 };
 
+type VersionBook = {
+  id: string;
+  versions?: Array<{ versionId?: string }>;
+  customTitle?: string;
+  note?: string;
+  localTags?: Array<string>;
+  hiddenTags?: Array<string>;
+  openCount?: number;
+  lastOpenedAt?: number | null;
+};
+
+type VersionUpdate = { id?: string; title?: string; ehGid?: string };
+
+export type EhBatchLookup = { versionId: string; path: string };
+export type AttachVersionBody = { versionId: string };
+
 export function defaultVersionId(bookId: string, versions?: Array<{ versionId?: string; status: string }>): string {
   const activeVersionId = versions?.find((version) => version.status === 'active')?.versionId;
   return activeVersionId || versions?.[0]?.versionId || bookId;
@@ -22,7 +38,7 @@ export function versionPath(versionId: string): string {
   return `/api/versions/${encodeURIComponent(versionId)}`;
 }
 
-export function batchEhLookup(bookId: string, versions?: Array<{ versionId?: string; status: string }>): { versionId: string; path: string } {
+export function batchEhLookup(bookId: string, versions?: Array<{ versionId?: string; status: string }>): EhBatchLookup {
   const versionId = defaultVersionId(bookId, versions);
   return { versionId, path: `${versionPath(versionId)}/eh-lookup` };
 }
@@ -31,7 +47,7 @@ export function attachVersionPath(bookId: string): string {
   return `/api/entries/${encodeURIComponent(bookId)}/versions`;
 }
 
-export function attachVersionBody(versionId: string): { versionId: string } {
+export function attachVersionBody(versionId: string): AttachVersionBody {
   return { versionId };
 }
 
@@ -39,26 +55,24 @@ export function versionOpenBody(versionId: string, eventId: string, openedAt: nu
   return { eventId, openedAt, versionId };
 }
 
-export function mergeVersionDetails<T extends object>(book: T, updated: object, versionId: string): T {
-  const source = book as T & { id: string; versions?: Array<Record<string, unknown> & { versionId: string }> };
-  const common = source as unknown as Record<string, unknown>;
-  const versions = source.versions?.length ? source.versions : [{ ...source, versionId: source.id }];
+export function mergeVersionDetails<T extends VersionBook>(book: T, updated: VersionUpdate, versionId: string): T {
+  const versions = book.versions?.length ? book.versions : [{ ...book, versionId: book.id }];
   const result = {
-    ...source,
+    ...book,
     versions: versions.map((version) => version.versionId === versionId
       ? {
           ...version,
           ...updated,
-          id: source.id,
+          id: book.id,
           versionId,
-          customTitle: common.customTitle,
-          note: common.note,
-          localTags: common.localTags,
-          hiddenTags: common.hiddenTags,
-          openCount: common.openCount,
-          lastOpenedAt: common.lastOpenedAt,
+          customTitle: book.customTitle,
+          note: book.note,
+          localTags: book.localTags,
+          hiddenTags: book.hiddenTags,
+          openCount: book.openCount,
+          lastOpenedAt: book.lastOpenedAt,
         }
       : version),
   };
-  return result as T;
+  return result;
 }

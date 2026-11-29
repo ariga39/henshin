@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { externalGalleryUrl, installExternalNavigationPolicy, type ExternalNavigationContents } from './externalLinks.js';
+import { externalGalleryUrl, installExternalNavigationPolicy } from './externalLinks.js';
+import type { ExternalNavigationContents } from './externalLinks.js';
 
-test('only canonical E-Hentai and ExHentai gallery URLs are external targets', () => {
+void test('only canonical E-Hentai and ExHentai gallery URLs are external targets', () => {
   assert.equal(externalGalleryUrl('http://g.e-hentai.org/g/000618395/0439FA3666/?from=search'), 'https://e-hentai.org/g/618395/0439fa3666/');
   assert.equal(externalGalleryUrl('https://exhentai.org/g/42/abcdef/'), 'https://exhentai.org/g/42/abcdef/');
   for (const url of [
@@ -13,14 +14,16 @@ test('only canonical E-Hentai and ExHentai gallery URLs are external targets', (
     'https://user@e-hentai.org/g/1/abc/',
     'https://e-hentai.org:8443/g/1/abc/',
     'javascript:alert(1)',
-  ]) assert.equal(externalGalleryUrl(url), null, url);
+  ]) {
+    assert.equal(externalGalleryUrl(url), null, url);
+  }
   assert.equal(externalGalleryUrl('https://e-hentai.org:443/g/1/abc/'), 'https://e-hentai.org/g/1/abc/');
 });
 
-test('denies child windows and external in-app navigation while opening only gallery targets externally', () => {
+void test('denies child windows and external in-app navigation while opening only gallery targets externally', () => {
   let openHandler: ((details: { url: string }) => { action: 'deny' }) | undefined;
   let navigationHandler: ((event: { preventDefault(): void }, url: string) => void) | undefined;
-  const opened: string[] = [];
+  const opened: Array<string> = [];
   const contents: ExternalNavigationContents = {
     setWindowOpenHandler: handler => { openHandler = handler; },
     on: (_event, listener) => { navigationHandler = listener; },
