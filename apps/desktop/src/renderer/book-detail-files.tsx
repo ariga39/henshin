@@ -1,12 +1,13 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../components/ui/button.js';
 import { Label } from '../components/ui/label.js';
+import { ehBatchProgressAtom } from './appState.js';
 import { desktopConfigQueryOptions, entryDetailQueryOptions, entriesQueryPrefix } from './queryOptions.js';
 import type { LibraryEntry } from './queryOptions.js';
 import { activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
-import { lookupSessionAtom } from './book-detail-state.js';
+import { bookDetailGalleryMutationKey, lookupSessionAtom } from './book-detail-state.js';
 import { errorAtom, noticeAtom } from './appState.js';
 
 type Version = LibraryEntry & { versionId: string };
@@ -25,8 +26,11 @@ export function BookDetailFiles({
 }) {
   const client = useQueryClient();
   const store = useStore();
+  const batchProgress = useAtomValue(ehBatchProgressAtom);
   const [readerId, setReaderId] = useState('');
   const lookup = useAtomValue(lookupSessionAtom);
+  const galleryMutations = useIsMutating({ mutationKey: bookDetailGalleryMutationKey(origin, book.id) });
+  const galleryBusy = Boolean(batchProgress?.running) || galleryMutations > 0;
   const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);
   const config = useQuery(desktopConfigQueryOptions());
@@ -82,7 +86,7 @@ export function BookDetailFiles({
       {versions.length > 1 && <div className="grid min-w-0 gap-1.5">
         <Label htmlFor="detail-version">File version</Label>
         <select id="detail-version" aria-label="File version" value={version.versionId}
-          disabled={lookup.pending} onChange={(event) => selectVersion(event.target.value)}>
+          disabled={lookup.pending || galleryBusy} onChange={(event) => selectVersion(event.target.value)}>
           {versions.map((item) => <option key={item.versionId} value={item.versionId}>
             {item.title} · {item.status}{item.indexError ? ' · index failed' : ''} · {item.relativePath}
           </option>)}

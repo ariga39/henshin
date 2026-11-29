@@ -24,7 +24,7 @@ export { bookDetailLookupQueryAtom, entryDraftAtom, lookupSessionAtom, selectedE
 export function BookDetail({ serverOrigin }: { serverOrigin: string }) {
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   if (!selectedEntryId) { return null; }
-  return <SelectedBookDetail serverOrigin={serverOrigin} entryId={selectedEntryId} />;
+  return <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} entryId={selectedEntryId} />;
 }
 
 function SelectedBookDetail({ serverOrigin, entryId }: { serverOrigin: string; entryId: string }) {
@@ -81,7 +81,7 @@ function SelectedBookDetail({ serverOrigin, entryId }: { serverOrigin: string; e
           Could not refresh book details: {errorMessage(query.error)}
         </p>}
         <BookDetailFiles origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
-        <BookDetailGallery origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
+        <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
         <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} />
         {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} book={book} version={selectedVersion}
           allowed={canAttachSingleVersionSource(book)} />}

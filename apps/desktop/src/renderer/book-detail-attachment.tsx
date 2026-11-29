@@ -3,9 +3,9 @@ import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
-import { noticeAtom } from './appState.js';
+import { ehBatchProgressAtom, noticeAtom } from './appState.js';
 import { attachVersionBody, attachVersionPath } from '../shared/versions.js';
-import { entryDraftAtom } from './book-detail-state.js';
+import { bookDetailGalleryMutationKey, entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTitle, entryDraft } from './libraryState.js';
 import { attachTargetsQueryOptions, entriesQueryPrefix, entryDetailQueryKey, tagsQueryKey } from './queryOptions.js';
@@ -18,6 +18,7 @@ type Candidate = Pick<LibraryEntry, 'id' | 'status' | 'relativePath'> & { title:
 export function BookDetailAttachment({ origin, book, version, allowed }: { origin: string; book: LibraryEntry; version: Version; allowed: boolean }) {
   const client = useQueryClient();
   const store = useStore();
+  const batchProgress = useAtomValue(ehBatchProgressAtom);
   const draft = useAtomValue(entryDraftAtom);
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
@@ -32,7 +33,9 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
   const searching = active.isFetching || missing.isFetching;
   const saving = useIsMutating({ mutationKey: ['book-detail-save', origin, book.id], exact: true }) > 0;
   const attaching = useIsMutating({ mutationKey: ['book-detail-attach', origin, book.id], exact: true }) > 0;
-  const locked = saving || attaching;
+  const galleryMutations = useIsMutating({ mutationKey: bookDetailGalleryMutationKey(origin, book.id) });
+  const galleryBusy = Boolean(batchProgress?.running) || galleryMutations > 0;
+  const locked = saving || attaching || galleryBusy;
   const mutation = useMutation({
     mutationKey: ['book-detail-attach', origin, book.id],
     mutationFn: ({ action, targetId }: { action: ReturnType<typeof captureBookDetailAction>; targetId: string }) => {

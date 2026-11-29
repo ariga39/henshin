@@ -17,7 +17,7 @@ import {
   librarySortAtom,
   libraryStatusAtom,
 } from './appState.js';
-import { bookDetailLookupQueryAtom, lookupSessionAtom, recordLookupFeedback } from './book-detail-state.js';
+import { bookDetailGalleryMutationKey, bookDetailLookupQueryAtom, lookupSessionAtom, recordLookupFeedback } from './book-detail-state.js';
 import type { LookupCandidate } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from './queryOptions.js';
@@ -71,6 +71,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     setSession((current) => recordLookupFeedback(current, sessionScope(action), message));
   };
   const lookup = useMutation({
+    mutationKey: [...bookDetailGalleryMutationKey(origin, book.id), 'lookup'],
     mutationFn: async ({ action, mode, query, requestedSite, hasBinding }: {
       action: ReturnType<typeof captureBookDetailAction>; mode: 'auto' | 'title' | 'cover'; query: string;
       requestedSite: '' | 'e-hentai.org' | 'exhentai.org'; hasBinding: boolean;
@@ -107,6 +108,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     },
   });
   const bind = useMutation({
+    mutationKey: [...bookDetailGalleryMutationKey(origin, book.id), 'bind'],
     mutationFn: ({ action, binding }: { action: ReturnType<typeof captureBookDetailAction>; binding: Binding }) => {
       if (!isCurrentBookDetailAction(store, action) || !action.versionId) { throw new Error('The selected file version changed before it could be bound.'); }
       return call<LibraryEntry>(`${versionPath(action.versionId)}/eh-bind`, 'POST', binding);
@@ -144,6 +146,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     },
   });
   const refresh = useMutation({
+    mutationKey: [...bookDetailGalleryMutationKey(origin, book.id), 'refresh'],
     mutationFn: (action: ReturnType<typeof captureBookDetailAction>) => {
       if (!isCurrentBookDetailAction(store, action) || !action.versionId) { throw new Error('The selected file version changed before metadata refresh started.'); }
       return call<LibraryEntry>(`${versionPath(action.versionId)}/eh-refresh`, 'POST', {});

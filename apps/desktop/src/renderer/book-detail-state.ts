@@ -13,6 +13,8 @@ export const selectedEntryIdAtom = atom((get) => get(bookDetailSessionAtom).entr
 export const selectedVersionIdAtom = atom((get) => get(bookDetailSessionAtom).versionId);
 export const bookDetailLookupQueryAtom = atom('');
 export const entryDraftAtom = atom<EntryDraft | null>(null);
+export const bookDetailGalleryMutationKey = (origin: string, entryId: string) =>
+  ['book-detail-gallery', origin, entryId] as const;
 export type LookupCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 export type LookupSession = {
   scope: { origin: string; entryId: string; versionId: string } | null;
