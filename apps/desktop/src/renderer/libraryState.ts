@@ -268,6 +268,19 @@ export type EhBatchResult<T> = {
   blocked: boolean;
 };
 
+export type EhBatchProgress = {
+  running: boolean;
+  total: number;
+  processed: number;
+  currentTitle?: string;
+  preparing?: boolean;
+  error?: string;
+  cancelled?: boolean;
+  cancelRequested?: boolean;
+  blocked?: boolean;
+  results: Array<{ id: string; title: string; kind: EhBatchResult<unknown>['kind']; message?: string }>;
+};
+
 export function isEhAccessOrRateBlock(message: string): boolean {
   const text = message.toLowerCase();
   return [

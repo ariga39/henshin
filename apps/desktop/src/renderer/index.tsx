@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { BatchSummary } from './batch-summary.js';
 import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
-import type { EhBatchResult, EntryDraft, EhSettingsValues, View } from './libraryState.js';
+import type { EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 
 declare global {
@@ -75,18 +76,6 @@ type Entry = {
 };
 
 type EhCandidate = { gid: string; token: string; domain: string; url: string; title: string };
-type EhBatchProgress = {
-  running: boolean;
-  total: number;
-  processed: number;
-  currentTitle?: string;
-  preparing?: boolean;
-  error?: string;
-  cancelled?: boolean;
-  cancelRequested?: boolean;
-  blocked?: boolean;
-  results: Array<{ id: string; title: string; kind: EhBatchResult<Entry>['kind']; message?: string }>;
-};
 type EhSettings = EhSettingsValues & { credentialsConfigured: boolean };
 type Reader = {
   id: string;
@@ -1013,24 +1002,7 @@ function App() {
               ? <button type="button" className="danger" onClick={cancelEhBatch}>Cancel batch</button>
               : <button type="button" className="primary" disabled={!config.connection.url || !config.connection.tokenConfigured || batchSelectedIds.length === 0} onClick={() => void runEhBatch()}>Look up selected</button>}
           </div>
-          {ehBatchProgress && <section className="batch-summary" role="status" aria-live="polite">
-            <p>{ehBatchProgress.running
-              ? ehBatchProgress.preparing
-                ? ehBatchProgress.cancelRequested ? 'Cancelling before the first lookup.' : 'Reading current server lookup settings…'
-                : ehBatchProgress.cancelRequested
-                ? `Finishing the current lookup; no further books will start (${ehBatchProgress.processed} of ${ehBatchProgress.total} complete).`
-                : ehBatchProgress.currentTitle
-                  ? `Processing ${ehBatchProgress.processed + 1} of ${ehBatchProgress.total}: ${ehBatchProgress.currentTitle}`
-                  : `Completed ${ehBatchProgress.processed} of ${ehBatchProgress.total}; waiting before the next book.`
-              : ehBatchProgress.error
-                ? `Batch could not start: ${ehBatchProgress.error}`
-              : ehBatchProgress.blocked
-                ? `Stopped after an upstream access or rate block (${ehBatchProgress.processed} of ${ehBatchProgress.total} books).`
-                : ehBatchProgress.cancelled
-                  ? `Cancelled after ${ehBatchProgress.processed} of ${ehBatchProgress.total} books.`
-                  : `Completed ${ehBatchProgress.processed} of ${ehBatchProgress.total} books.`}</p>
-            {!!ehBatchProgress.results.length && <ul>{ehBatchProgress.results.map((result) => <li key={result.id}>{result.title} — {result.message}</li>)}</ul>}
-          </section>}
+          {ehBatchProgress && <BatchSummary progress={ehBatchProgress} />}
           <div className="toolbar search-toolbar">
             <form className="search-form" onSubmit={(event) => { event.preventDefault(); setQuery(searchText.trim()); setOffset(0); }}>
               <input aria-label="Search titles and filenames" placeholder="Search titles and filenames" value={searchText}
