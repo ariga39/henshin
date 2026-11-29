@@ -1,17 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Provider as JotaiProvider, createStore, useAtom } from 'jotai';
+import { Provider as JotaiProvider, createStore, useAtom, useAtomValue } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRouteWithContext, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
-import { BatchSummary } from './batch-summary.js';
-import { batchNavigationLockAtom, connectionTestedAtom, errorAtom, newRootDraftAtom, noticeAtom, rootEditDraftAtom } from './appState.js';
+import { batchNavigationLockAtom, errorAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, noticeAtom } from './appState.js';
 import { RootsScansPage } from './roots-scans.js';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, nextConnectionRequestIdentity, serverOriginOf, isCurrentSelection, libraryQuery, personalEditorDisabled, refreshEntryDraft, runEhLookupBatch, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
-import type { ConnectionRequestIdentity, EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, personalEditorDisabled, refreshEntryDraft, runEhLookupBatch, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import type { EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
 import { SettingsPage } from './settings-page.js';
-import { desktopConfigQueryOptions, ehSettingsQueryOptions, rootsQueryOptions, scansQueryOptions } from './queryOptions.js';
+import { desktopConfigQueryOptions, ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, scansQueryOptions, tagsQueryOptions } from './queryOptions.js';
+import type { LibraryEntry } from './queryOptions.js';
+import { LibraryPage, currentLibraryFilters } from './library.js';
 
 declare global {
   interface Window {
@@ -19,45 +20,12 @@ declare global {
   }
 }
 
-type Entry = {
-  id: string;
-  rootId: string;
-  relativePath: string;
-  status: string;
-  title: string;
-  customTitle?: string;
-  ehTitle?: string;
-  ehTitleJpn?: string;
-  pageCount: number;
-  coverKey?: string;
-  openCount: number;
-  lastOpenedAt?: number | null;
-  note?: string;
-  effectiveTitle?: string;
-  ehDisplayTitle?: string;
-  tags?: Array<string>;
-  ehTags?: Array<string>;
-  localTags?: Array<string>;
-  hiddenTags?: Array<string>;
-  ehGid?: string;
-  ehToken?: string;
-  ehDomain?: string;
-  ehBindSource?: 'auto' | 'manual' | null;
-  ehRefreshedAt?: number | null;
-  ehError?: string | null;
-  coverSha1?: string | null;
-  indexError?: string | null;
-  versionId?: string;
-  versions?: Array<Entry>;
-};
-
+type Entry = LibraryEntry;
 type EhCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 type EhSettings = EhSettingsValues & { credentialsConfigured: boolean };
 type Config = DesktopConfigView;
 type RootRouteContext = { confirmDraftDiscard: () => boolean };
-type ConfirmDraftDiscardRef = { current: () => boolean };
-const confirmDraftDiscardRef: ConfirmDraftDiscardRef = { current: () => true };
-
+const confirmDraftDiscardRef: { current: () => boolean } = { current: () => true };
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
@@ -93,6 +61,14 @@ const viewByPath = new Map<string, View>([
   ['/settings', 'Settings'],
 ]);
 
+
+type LibraryRouteValue = {
+  serverOrigin: string; connected: boolean; selectedIds: Array<string>; batchProgress: EhBatchProgress | null;
+  onSelectedIdsChange: (ids: Array<string>) => void; onRunBatch: () => void; onCancelBatch: () => void;
+  onSelectEntry: (entry: LibraryEntry) => void; detailPanel: React.ReactNode;
+};
+const LibraryRouteContext = createContext<LibraryRouteValue | null>(null);
+
 function App() {
   const router = useRouter();
   const pathname = useRouterState({ select: state => state.location.pathname });
@@ -101,24 +77,18 @@ function App() {
   const [notice, setNotice] = useAtom(noticeAtom);
   const [error, setError] = useAtom(errorAtom);
   const [batchNavigationLocked, setBatchNavigationLocked] = useAtom(batchNavigationLockAtom);
-  const [connectionTestVersion] = useAtom(connectionTestedAtom);
-  const [, setNewRootDraft] = useAtom(newRootDraftAtom);
-  const [, setRootEditDraft] = useAtom(rootEditDraftAtom);
   const configQuery = useQuery(desktopConfigQueryOptions());
   const config = configQuery.data ?? emptyConfig;
-  const serverOrigin = serverOriginOf(config.connection.url);
-  const connectionRequestIdentity = useRef<ConnectionRequestIdentity>({ origin: serverOrigin, generation: 0 });
-  const rootsQuery = useQuery({
-    ...rootsQueryOptions(serverOrigin),
-  });
+  const serverOrigin = (() => {
+    try { return new URL(config.connection.url).origin; }
+    catch { return ''; }
+  })();
   const scansQuery = useQuery({
     ...scansQueryOptions(serverOrigin),
     refetchInterval: (query) => query.state.data?.some((scanItem) => scanItem.status === 'running') ? 1300 : false,
   });
-  const roots = rootsQuery.data ?? [];
-  const scans = scansQuery.data ?? [];
+  const scans = useMemo(() => scansQuery.data ?? [], [scansQuery.data]);
   const scanStatus = scans.map((scanItem) => `${scanItem.id}:${scanItem.status}`).join(',');
-  const [entries, setEntries] = useState<Array<Entry>>([]);
   const [batchSelectedIds, setBatchSelectedIds] = useState<Array<string>>([]);
   const [ehBatchProgress, setEhBatchProgress] = useState<EhBatchProgress | null>(null);
   const [selected, setSelected] = useState<Entry | null>(null);
@@ -129,28 +99,21 @@ function App() {
   const [attachTargets, setAttachTargets] = useState<Array<Entry>>([]);
   const [attachSearched, setAttachSearched] = useState(false);
   const [attachBusy, setAttachBusy] = useState(false);
-  const selectedEntryId = selected?.id;
   const selectedVersion = selected?.versions?.find((version) => version.versionId === selectedVersionId) ?? selected?.versions?.[0] ?? selected;
   const selectedEntryIdRef = useRef<string | null>(null);
   const [draft, setDraft] = useState<EntryDraft | null>(null);
   const [savingEntryId, setSavingEntryId] = useState<string | null>(null);
   const [attachingEntryId, setAttachingEntryId] = useState<string | null>(null);
   const personalDetailsDisabled = draft ? personalEditorDisabled(draft.entryId, savingEntryId, attachingEntryId) : false;
-  const [searchText, setSearchText] = useState('');
-  const [query, setQuery] = useState('');
-  const [composing, setComposing] = useState(false);
-  const [includeTags, setIncludeTags] = useState<Array<string>>([]);
-  const [excludeTags, setExcludeTags] = useState<Array<string>>([]);
-  const [tagInput, setTagInput] = useState('');
-  const [tagMode, setTagMode] = useState<'include' | 'exclude'>('include');
-  const [tagSuggestions, setTagSuggestions] = useState<Array<string>>([]);
-  const [sort, setSort] = useState('added');
-  const [offset, setOffset] = useState(0);
-  const [total, setTotal] = useState(0);
+  const query = useAtomValue(libraryQueryAtom);
+  const includeTags = useAtomValue(libraryIncludeTagsAtom);
+  const excludeTags = useAtomValue(libraryExcludeTagsAtom);
+  const sort = useAtomValue(librarySortAtom);
+  const [offset, setOffset] = useAtom(libraryOffsetAtom);
+  const rootId = useAtomValue(libraryRootIdAtom);
+  const status = useAtomValue(libraryStatusAtom);
+  const ehBindSource = useAtomValue(libraryEhBindSourceAtom);
   const [editTag, setEditTag] = useState('');
-  const [rootId, setRootId] = useState('');
-  const [status, setStatus] = useState('active');
-  const [ehBindSource, setEhBindSource] = useState<'' | 'auto'>('');
   const [readerId, setReaderId] = useState('');
   const [ehQuery, setEhQuery] = useState('');
   const [ehUrl, setEhUrl] = useState('');
@@ -158,149 +121,63 @@ function App() {
   const [ehBusy, setEhBusy] = useState(false);
   const [ehMessage, setEhMessage] = useState('');
   const [ehLookupSite, setEhLookupSite] = useState<'' | EhSettings['site']>('');
-  const refreshGeneration = useRef(0);
   const previousServerOrigin = useRef('');
   const selectionGeneration = useRef(0);
   const batchRunning = useRef(false);
   const batchCancelled = useRef(false);
   const batchWait = useRef<{ timer: ReturnType<typeof setTimeout>; resolve: () => void } | null>(null);
-  const refreshCurrentRef = useRef<() => Promise<void>>(() => Promise.resolve());
-  const refreshServerRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   const navigateToTab = (nextTab: View) => {
-    const refreshLibrary = shouldRefreshOnTabChange(tab, nextTab, Boolean(config.connection.url));
+    if (shouldRefreshSelectedOnTabChange(tab, nextTab, Boolean(config.connection.url))) { void refreshSelectedEntry(); }
     void router.navigate({ to: routeByView[nextTab] });
-    if (refreshLibrary) {
-      void refreshCurrentRef.current();
-    }
   };
 
-  const refresh = async (
-    rootFilter = rootId,
-    pageOffset = offset,
-    connectionOrigin = serverOrigin,
-    refreshServerQueries = true,
-  ) => {
-    const generation = ++refreshGeneration.current;
-    if (refreshServerQueries) {
-      setError('');
-    }
+  const filters = useMemo(
+    () => currentLibraryFilters({ query, includeTags, excludeTags, rootId, status, sort, offset, ehBindSource }),
+    [query, includeTags, excludeTags, rootId, status, sort, offset, ehBindSource],
+  );
+  const getCachedEntries = () => queryClient.getQueryData<{ entries: Array<Entry>; total: number }>(
+    entriesQueryOptions(serverOrigin, filters).queryKey,
+  );
+  const refreshSelectedEntry = useCallback(async (showError = true) => {
+    const selectedId = selectedEntryIdRef.current;
+    if (!selectedId || !serverOrigin) { return; }
+    const generation = selectionGeneration.current;
     try {
-      const filters = { q: query, includeTags, excludeTags, rootId: rootFilter, status, sort, limit: 100, offset: pageOffset };
-      const queryString = libraryQuery(ehBindSource ? { ...filters, ehBindSource } : filters);
-      if (refreshServerQueries) {
-        await Promise.all([
-          queryClient.fetchQuery(rootsQueryOptions(connectionOrigin)),
-          queryClient.fetchQuery(scansQueryOptions(connectionOrigin)),
-        ]);
-      }
-      if (generation !== refreshGeneration.current) {
-        return;
-      }
-      const entryResult = await call<{ entries: Array<Entry>; total: number }>(`/api/entries?${queryString}`);
-      if (generation !== refreshGeneration.current) {
-        return;
-      }
-      setEntries(entryResult.entries);
-      const pageEntryIds = new Set(entryResult.entries.map((entry) => entry.id));
-      setBatchSelectedIds((current) => current.filter((id) => pageEntryIds.has(id)));
-      setTotal(entryResult.total);
-      const selectedId = selectedEntryIdRef.current;
-      if (selectedId) {
-        const selectionVersion = selectionGeneration.current;
-        let refreshedEntry: Entry;
-        try {
-          refreshedEntry = await call<Entry>(entryPath(selectedId));
-        } catch (error_) {
-          if (generation === refreshGeneration.current
-            && isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) {
-            setError(errorMessage(error_));
-          }
-          return;
-        }
-        if (generation !== refreshGeneration.current
-          || !isCurrentSelection(selectedId, selectedEntryIdRef.current, selectionVersion, selectionGeneration.current)) {
-            return;
-          }
-        if (refreshedEntry) {
-          setSelected((current) => current?.id === selectedId ? refreshedEntry : current);
-          setDraft((current) => refreshEntryDraft(current, refreshedEntry));
-        }
+      const refreshedEntry = await call<Entry>(entryPath(selectedId));
+      if (isCurrentSelection(selectedId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
+        setSelected((current) => current?.id === selectedId ? refreshedEntry : current);
+        setDraft((current) => refreshEntryDraft(current, refreshedEntry));
       }
     } catch (error_) {
-      if (generation === refreshGeneration.current) {
+      if (showError && isCurrentSelection(selectedId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
         setError(errorMessage(error_));
       }
     }
-  };
-  refreshCurrentRef.current = () => refresh();
-  refreshServerRef.current = () => refresh('', 0, serverOrigin);
-  const refreshProgressRef = useRef<() => Promise<void>>(() => Promise.resolve());
-  refreshProgressRef.current = () => refresh(rootId, offset, serverOrigin, false);
-
-  const loadTagSuggestions = async (requestIdentity = connectionRequestIdentity.current) => {
-    try {
-      const result = await call<{ tags: Array<string> }>('/api/tags');
-      if (isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
-        setTagSuggestions(result.tags);
-      }
-    } catch { /* Existing suggestions remain usable when tag loading fails. */ }
-  };
+  }, [serverOrigin, setError]);
+  const invalidateLibrary = useCallback(() => queryClient.invalidateQueries({ queryKey: entriesQueryPrefix(serverOrigin) }), [queryClient, serverOrigin]);
+  const refreshLibraryTags = useCallback(() => queryClient.invalidateQueries({ queryKey: tagsQueryOptions(serverOrigin).queryKey }), [queryClient, serverOrigin]);
 
   const ehSettingsQuery = useQuery(ehSettingsQueryOptions(serverOrigin));
   const ehSettings = ehSettingsQuery.data ?? { site: 'e-hentai.org' as const, credentialsConfigured: false, language: '', useThumbnails: false, searchGid: false, preferOriginalTitle: false, additionalTags: false, includeExpunged: false, interval: 4, sendCookiesToEHentai: false };
 
   useEffect(() => {
-    setBatchSelectedIds([]);
-    connectionRequestIdentity.current = nextConnectionRequestIdentity(connectionRequestIdentity.current, serverOrigin);
     const previousOrigin = previousServerOrigin.current;
     const serverChanged = Boolean(previousOrigin && previousOrigin !== serverOrigin);
     if (serverChanged) {
-      setNewRootDraft({ label: '', serverPath: '', exclusions: '' });
-      setRootEditDraft(null);
-      refreshGeneration.current += 1;
       selectionGeneration.current += 1;
       selectedEntryIdRef.current = null;
-      setEntries([]);
       setSelected(null);
       setSelectedVersionId('');
       selectedVersionIdRef.current = '';
       versionSelectionGeneration.current += 1;
       setAttachTargets([]);
-      setRootId('');
-      setOffset(0);
-      setTotal(0);
       setDraft(null);
-      setTagSuggestions([]);
+      setBatchSelectedIds([]);
     }
     previousServerOrigin.current = serverOrigin;
-    if (config.connection.url) {
-      if (serverChanged) {
-        void refreshServerRef.current();
-      } else {
-        void refreshCurrentRef.current();
-      }
-    }
-  }, [config.connection.url, serverOrigin, status, rootId, query, includeTags, excludeTags, sort, offset, ehBindSource, connectionTestVersion, setNewRootDraft, setRootEditDraft]);
+  }, [serverOrigin]);
 
-  useEffect(() => {
-    if (composing) {
-      return;
-    }
-    const timer = setTimeout(() => {
-      if (query !== searchText.trim()) { setQuery(searchText.trim()); setOffset(0); }
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [query, searchText, composing]);
-
-  useEffect(() => {
-    if (!config.connection.url) {
-      return;
-    }
-    void loadTagSuggestions(connectionRequestIdentity.current);
-  }, [config.connection.url, entries.length, selectedEntryId, scanStatus]);
-
-  const hasRunningScan = scans.some((scanItem) => scanItem.status === 'running');
   const wasScanning = useRef(false);
   const scanOrigin = useRef(serverOrigin);
   useEffect(() => {
@@ -308,19 +185,18 @@ function App() {
       scanOrigin.current = serverOrigin;
       wasScanning.current = false;
     }
-    if (!scansQuery.isSuccess) {
-      return;
+    if (!scansQuery.isSuccess) { return; }
+    const observation = scanObservation(wasScanning.current, scans);
+    if (observation.settled) {
+      void queryClient.fetchQuery(entriesQueryOptions(serverOrigin, filters)).catch(() => undefined);
+      void refreshSelectedEntry(false);
+      void refreshLibraryTags();
+    } else if (observation.tick) {
+      void invalidateLibrary();
+      if (pathname === '/library') { void refreshSelectedEntry(false); }
     }
-    if (hasRunningScan) {
-      wasScanning.current = true;
-      void refreshProgressRef.current();
-      return;
-    }
-    if (wasScanning.current) {
-      wasScanning.current = false;
-      void refreshCurrentRef.current();
-    }
-  }, [hasRunningScan, scanStatus, scansQuery.dataUpdatedAt, scansQuery.isSuccess, serverOrigin]);
+    wasScanning.current = observation.running;
+  }, [scanStatus, scans, scansQuery.dataUpdatedAt, scansQuery.isSuccess, serverOrigin, pathname, queryClient, filters, refreshSelectedEntry, refreshLibraryTags, invalidateLibrary]);
 
   const openEntry = async (entry: Entry) => {
     setError('');
@@ -338,24 +214,11 @@ function App() {
       }
 
       setNotice('Reader launched. Open count updated.');
-      await refreshCurrentRef.current();
+      await invalidateLibrary();
+      await refreshSelectedEntry();
     } catch (error_) {
       setError(errorMessage(error_));
     }
-  };
-
-  const addFilterTag = () => {
-    const tag = tagInput.trim();
-    if (!tag) {
-      return;
-    }
-    if (tagMode === 'include') {
-      setIncludeTags((tags) => tags.includes(tag) ? tags : [...tags, tag]);
-    }
-    else {
-      setExcludeTags((tags) => tags.includes(tag) ? tags : [...tags, tag]);
-    }
-    setOffset(0); setTagInput('');
   };
 
   const confirmDraftDiscard = () =>
@@ -424,7 +287,8 @@ function App() {
       setEhCandidates(result.candidates);
       setEhMessage(ehLookupMessage(result.autoBound, result.candidates.length));
       if (result.entry) {
-        await refreshCurrentRef.current();
+        await invalidateLibrary();
+        await refreshLibraryTags();
       }
     } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
@@ -468,11 +332,10 @@ function App() {
       return;
     }
     const selectedIds = new Set(batchSelectedIds);
-    const batchEntries = entries.filter((entry) => selectedIds.has(entry.id));
+    const batchEntries = (getCachedEntries()?.entries ?? []).filter((entry) => selectedIds.has(entry.id));
     if (batchEntries.length === 0) {
       return;
     }
-    const requestIdentity = connectionRequestIdentity.current;
     batchRunning.current = true;
     setBatchNavigationLocked(true);
     batchCancelled.current = false;
@@ -525,8 +388,9 @@ function App() {
         blocked: summary.blocked,
       } : current);
       if (summary.processed > 0) {
-        await refreshCurrentRef.current();
-        await loadTagSuggestions(requestIdentity);
+        await invalidateLibrary();
+        await refreshLibraryTags();
+        await refreshSelectedEntry();
       }
     } catch (error_) {
       setEhBatchProgress((current) => current ? {
@@ -547,7 +411,6 @@ function App() {
     if (!selected || !selectedVersion) {
       return;
     }
-    const requestIdentity = connectionRequestIdentity.current;
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
@@ -558,7 +421,7 @@ function App() {
         }
       const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
         ehBindSource,
-        entries.map((item) => item.id),
+        (getCachedEntries()?.entries ?? []).map((item) => item.id),
         entryId,
         selected.versions || [],
         versionId,
@@ -570,17 +433,12 @@ function App() {
         : 'Gallery binding saved.'));
       if (removedFromAutoFilter) {
         setBatchSelectedIds((ids) => ids.filter((id) => id !== entryId));
-        const nextOffset = clampLibraryOffset(offset, Math.max(0, total - 1), 100);
-        if (nextOffset === offset) {
-          await refresh(rootId, nextOffset);
-        }
-        else {
-          setOffset(nextOffset);
-        }
-      } else {
-        await refreshCurrentRef.current();
+        const page = getCachedEntries();
+        setOffset(clampLibraryOffset(offset, Math.max(0, (page?.total ?? 0) - 1), 100));
       }
-      await loadTagSuggestions(requestIdentity);
+      await invalidateLibrary();
+      await refreshSelectedEntry();
+      await refreshLibraryTags();
     } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
@@ -599,7 +457,6 @@ function App() {
     if (!selected || !selectedVersion) {
       return;
     }
-    const requestIdentity = connectionRequestIdentity.current;
     const entryId = selected.id; const versionId = selectedVersion.versionId || selectedVersion.id; const generation = selectionGeneration.current; const versionGeneration = versionSelectionGeneration.current;
     setEhBusy(true); setEhMessage('');
     try {
@@ -610,8 +467,9 @@ function App() {
         }
       setSelected((current) => current?.id === entryId ? mergeVersionDetails(current, updated, versionId) : current);
       setEhMessage(updated.ehError || 'Metadata refreshed.');
-      await refreshCurrentRef.current();
-      await loadTagSuggestions(requestIdentity);
+      await invalidateLibrary();
+      await refreshSelectedEntry();
+      await refreshLibraryTags();
     } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         && isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
@@ -678,7 +536,7 @@ function App() {
       const updated = await call<Entry>(attachVersionPath(targetId), 'POST', attachVersionBody(versionId));
       if (!isCurrentSelection(sourceBookId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
-        await refreshCurrentRef.current();
+        await invalidateLibrary();
         setNotice('Version attached. Kept your current selection.');
         return;
       }
@@ -694,7 +552,8 @@ function App() {
       setAttachTargets([]);
       setAttachSearched(false);
       setNotice('Version attached. Its file and gallery details are now on the existing book.');
-      await refreshCurrentRef.current();
+      await invalidateLibrary();
+      await refreshLibraryTags();
     } catch (error_) {
       if (isCurrentSelection(sourceBookId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
         setError(errorMessage(error_));
@@ -710,7 +569,6 @@ function App() {
       return;
     }
     const generation = selectionGeneration.current;
-    const requestIdentity = connectionRequestIdentity.current;
     const entryId = draft.entryId;
     const patch = entryPatch(draft);
     if (Object.keys(patch).length === 0) {
@@ -733,156 +591,12 @@ function App() {
       setDraft(entryDraft(refreshedBook));
     }
     setNotice('Personal details saved.');
-    await refreshCurrentRef.current();
-    await loadTagSuggestions(requestIdentity);
+    await invalidateLibrary();
+    await refreshLibraryTags();
   };
 
-  return (
-    <div className="shell">
-      <header className="header">
-        <div className="brand">Henshin</div>
-        <nav className="nav">
-          {(['Library', 'Roots & Scans', 'Settings'] as const).map((view) => (
-            <button type="button"
-              key={view}
-              className={tab === view ? 'active' : ''}
-              disabled={batchNavigationLocked}
-              onClick={() => navigateToTab(view)}
-            >
-              {view}
-            </button>
-          ))}
-        </nav>
-      </header>
-
-      {(error || notice) && (
-        <div className={`notice ${error ? 'error' : 'success'}`}>
-          {error || notice}
-          <button type="button"
-            style={{ float: 'right', padding: '2px 7px' }}
-            onClick={() => {
-              setError('');
-              setNotice('');
-            }}
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      {tab === 'Library' && (
-        <main className="content">
-          <div className="row batch-toolbar">
-            <button type="button" disabled={ehBatchProgress?.running || entries.length === 0} onClick={() => setBatchSelectedIds(entries.map((entry) => entry.id))}>Select all on page</button>
-            <button type="button" disabled={ehBatchProgress?.running || !entries.some((entry) => !entry.ehGid || !entry.ehToken)} onClick={() => setBatchSelectedIds(entries.filter((entry) => !entry.ehGid || !entry.ehToken).map((entry) => entry.id))}>Select unbound</button>
-            <button type="button" disabled={ehBatchProgress?.running || batchSelectedIds.length === 0} onClick={() => setBatchSelectedIds([])}>Clear selection</button>
-            <span className="muted">{batchSelectedIds.length} selected on this page</span>
-            {ehBatchProgress?.running
-              ? <button type="button" className="danger" onClick={cancelEhBatch}>Cancel batch</button>
-              : <button type="button" className="primary" disabled={!config.connection.url || !config.connection.tokenConfigured || batchSelectedIds.length === 0} onClick={() => void runEhBatch()}>Look up selected</button>}
-          </div>
-          {ehBatchProgress && <BatchSummary progress={ehBatchProgress} />}
-          <div className="toolbar search-toolbar">
-            <form className="search-form" onSubmit={(event) => { event.preventDefault(); setQuery(searchText.trim()); setOffset(0); }}>
-              <input aria-label="Search titles and filenames" placeholder="Search titles and filenames" value={searchText}
-                onChange={(event) => setSearchText(event.target.value)}
-                onCompositionStart={() => setComposing(true)} onCompositionEnd={(event) => { const value = event.currentTarget.value; setComposing(false); setSearchText(value); setQuery(value.trim()); setOffset(0); }}
-                onKeyDown={(event) => { if (event.key === 'Enter' && (composing || event.nativeEvent.isComposing)) { event.preventDefault(); return; } if (event.key === 'Enter') { setQuery(searchText.trim()); setOffset(0); } }} />
-              <button type="submit">Search</button>
-              {searchText && <button type="button" onClick={() => { setSearchText(''); setQuery(''); setOffset(0); }}>Clear</button>}
-            </form>
-            <div className="tag-filter">
-              <select aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value === 'exclude' ? 'exclude' : 'include')}>
-                <option value="include">Include all</option><option value="exclude">Exclude</option>
-              </select>
-              <input list="tag-suggestions" aria-label="Filter by tag" placeholder="Type a tag and press Enter" value={tagInput}
-                onChange={(event) => setTagInput(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) {
-                  return;
-                } if (event.key === 'Enter') { event.preventDefault(); addFilterTag(); } }} />
-              <datalist id="tag-suggestions">{tagSuggestions.map((tag) => <option key={tag} value={tag} />)}</datalist>
-              <button type="button" onClick={addFilterTag}>Add tag</button>
-            </div>
-            <div className="chips">
-              {[...includeTags.map((tag) => ({ tag, mode: 'include' as const })), ...excludeTags.map((tag) => ({ tag, mode: 'exclude' as const }))].map(({ tag, mode }) => (
-                <button type="button" key={`${mode}:${tag}`} className="filter-chip" onClick={() => { (mode === 'include' ? setIncludeTags : setExcludeTags)((tags) => tags.filter((item) => item !== tag)); setOffset(0); }}>
-                  {mode === 'include' ? '＋' : '−'} {tag} ×
-                </button>
-              ))}
-            </div>
-            <select value={rootId} onChange={(event) => { setRootId(event.target.value); setOffset(0); }}>
-              <option value="">All roots</option>
-              {roots.map((root) => (
-                <option key={root.id} value={root.id}>
-                  {root.label}
-                </option>
-              ))}
-            </select>
-            <select value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
-              <option value="active">Active</option>
-              <option value="missing">Missing</option>
-            </select>
-            <select aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { setEhBindSource(event.target.value === 'auto' ? 'auto' : ''); setOffset(0); }}>
-              <option value="">All gallery bindings</option>
-              <option value="auto">Auto-matched only</option>
-            </select>
-            <select aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
-              <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
-            </select>
-            <button type="button" onClick={() => void refresh()}>Refresh</button>
-          </div>
-
-          {!config.connection.url ? (
-            <div className="empty">
-              Connect to your Henshin server in Settings to load your library.
-            </div>
-          ) : entries.length === 0 ? (
-            <div className="empty">
-              {offset > 0
-                ? 'No books on this page.'
-                : 'No entries found. Try another search or filter, or add and scan a root under Roots & Scans.'}
-            </div>
-          ) : (
-            <div className="book-grid">
-              {entries.map((entry) => (
-                <article
-                  className="card"
-                  key={entry.id}
-                  onClick={() => void selectEntry(entry)}
-                >
-                  <label className="card-selection" onClick={(event) => event.stopPropagation()}>
-                    <input type="checkbox" aria-label={`Select ${entry.effectiveTitle || effectiveTitle(entry)}`} checked={batchSelectedIds.includes(entry.id)} disabled={ehBatchProgress?.running} onChange={() => setBatchSelectedIds((ids) => ids.includes(entry.id) ? ids.filter((id) => id !== entry.id) : [...ids, entry.id])} />
-                    Select
-                  </label>
-                  <img
-                    src={
-                      entry.coverKey
-                        ? `henshin-cover://${encodeURIComponent(entry.coverKey)}`
-                        : ''
-                    }
-                    alt=""
-                  />
-                  <div className="meta">
-                    <h3>{entry.effectiveTitle || effectiveTitle(entry)}</h3>
-                    {entry.ehBindSource === 'auto' && <span className="status">Auto-matched</span>}
-                    {entry.indexError && <span className="status">Index failed</span>}
-                    {!!entry.tags?.length && <div className="muted">{entry.tags.slice(0, 4).join(' · ')}{entry.tags.length > 4 ? ` · +${entry.tags.length - 4}` : ''}</div>}
-                    <div className="muted">
-                      {!entry.coverKey && entry.pageCount === 0 && entry.indexError ? 'Indexing failed' : `${entry.pageCount} pages`} · Opened {entry.openCount}×
-                    </div>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-
-          {(total > 0 || offset > 0) && <div className="pagination">
-            {entries.length > 0 && <span className="muted">Showing {offset + 1}–{Math.min(offset + entries.length, total)} of {total}</span>}
-            <button type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 100))}>Previous</button>
-            <button type="button" disabled={offset + entries.length >= total} onClick={() => setOffset(offset + 100)}>Next</button>
-          </div>}
-
-          {selected && selectedVersion && draft && (
-            <div className="panel detail">
+  const detailPanel = selected && selectedVersion && draft ? (
+<div className="panel detail">
               <div>
                 {selectedVersion.coverKey && (
                   <img
@@ -981,11 +695,54 @@ function App() {
                 </section>}
               </div>
             </div>
-          )}
-        </main>
+  ) : null;
+
+  return (
+    <div className="shell">
+      <header className="header">
+        <div className="brand">Henshin</div>
+        <nav className="nav">
+          {(['Library', 'Roots & Scans', 'Settings'] as const).map((view) => (
+            <button type="button"
+              key={view}
+              className={tab === view ? 'active' : ''}
+              disabled={batchNavigationLocked}
+              onClick={() => navigateToTab(view)}
+            >
+              {view}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      {(error || notice) && (
+        <div className={`notice ${error ? 'error' : 'success'}`}>
+          {error || notice}
+          <button type="button"
+            style={{ float: 'right', padding: '2px 7px' }}
+            onClick={() => {
+              setError('');
+              setNotice('');
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
-      <Outlet />
+      <LibraryRouteContext.Provider value={{
+        serverOrigin,
+        connected: Boolean(config.connection.url),
+        selectedIds: batchSelectedIds,
+        batchProgress: ehBatchProgress,
+        onSelectedIdsChange: setBatchSelectedIds,
+        onRunBatch: () => { void runEhBatch(); },
+        onCancelBatch: cancelEhBatch,
+        onSelectEntry: (entry) => { void selectEntry(entry); },
+        detailPanel,
+      }}>
+        <Outlet />
+      </LibraryRouteContext.Provider>
     </div>
   );
 }
@@ -998,7 +755,7 @@ const rootRoute = createRootRouteWithContext<RootRouteContext>()({ component: Ap
 const guardLockedNavigation = () => appStateStore.get(batchNavigationLockAtom)
   ? redirect({ to: '/library' })
   : undefined;
-const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: 'library', component: () => null });
+const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: 'library', component: LibraryRoute });
 const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'roots', beforeLoad: guardLockedNavigation, component: RootsScansRoute });
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'settings', beforeLoad: guardLockedNavigation, component: SettingsPage });
 const indexRoute = createRoute({
@@ -1007,11 +764,7 @@ const indexRoute = createRoute({
   beforeLoad: () => redirect({ to: '/library' }),
 });
 const routeTree = rootRoute.addChildren([libraryRoute, rootsRoute, settingsRoute, indexRoute]);
-const router = createRouter({
-  routeTree,
-  history: createHashHistory(),
-  context: { confirmDraftDiscard: () => confirmDraftDiscardRef.current() },
-});
+const router = createRouter({ routeTree, history: createHashHistory(), context: { confirmDraftDiscard: () => confirmDraftDiscardRef.current() } });
 
 declare module '@tanstack/react-router' {
   interface Register { router: typeof router }
@@ -1030,4 +783,10 @@ function RootsScansRoute() {
   let serverOrigin = '';
   try { serverOrigin = new URL(config.data?.connection.url ?? '').origin; } catch { /* No server URL is configured yet. */ }
   return <RootsScansPage serverOrigin={serverOrigin} />;
+}
+
+function LibraryRoute() {
+  const value = useContext(LibraryRouteContext);
+  if (!value) { return null; }
+  return <LibraryPage {...value} />;
 }

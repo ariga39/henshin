@@ -1,4 +1,6 @@
 import type { DesktopConfigView } from '../shared/ipc.js';
+import { libraryQuery } from './libraryState.js';
+import type { LibraryFilters } from './libraryState.js';
 
 export type Root = { id: string; label: string; serverPath: string; exclusions: Array<string> };
 export type Scan = {
@@ -25,6 +27,10 @@ export type EhSettings = {
 export const desktopConfigQueryKey = ['desktop', 'config'] as const;
 export const rootsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'roots'] as const;
 export const ehSettingsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'settings', 'eh'] as const;
+export const entriesQueryKey = (serverOrigin: string, filters: LibraryFilters) =>
+  ['server', serverOrigin, 'entries', filters] as const;
+export const entriesQueryPrefix = (serverOrigin: string) => ['server', serverOrigin, 'entries'] as const;
+export const tagsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'tags'] as const;
 
 export const desktopConfigQueryOptions = () => ({
   queryKey: desktopConfigQueryKey,
@@ -42,6 +48,47 @@ export const scansQueryOptions = (serverOrigin: string) => ({
   queryKey: ['server', serverOrigin, 'scans'] as const,
   queryFn: async () => (await window.henshin.request<{ scans: Array<Scan> }>('/api/scans')).scans,
   enabled: Boolean(serverOrigin),
+});
+export const entriesQueryOptions = (serverOrigin: string, filters: LibraryFilters) => ({
+  queryKey: entriesQueryKey(serverOrigin, filters),
+  queryFn: async () => window.henshin.request<{ entries: Array<LibraryEntry>; total: number }>(
+    `/api/entries?${libraryQuery(filters)}`,
+  ),
+});
+export type LibraryEntry = {
+  id: string;
+  rootId: string;
+  relativePath: string;
+  status: string;
+  title: string;
+  customTitle?: string;
+  ehTitle?: string;
+  ehTitleJpn?: string;
+  pageCount: number;
+  coverKey?: string;
+  openCount: number;
+  lastOpenedAt?: number | null;
+  note?: string;
+  effectiveTitle?: string;
+  ehTags?: Array<string>;
+  tags?: Array<string>;
+  ehGid?: string;
+  ehToken?: string;
+  ehDomain?: string;
+  ehDisplayTitle?: string;
+  ehBindSource?: 'auto' | 'manual' | null;
+  ehRefreshedAt?: number | null;
+  ehError?: string | null;
+  coverSha1?: string | null;
+  indexError?: string | null;
+  localTags?: Array<string>;
+  hiddenTags?: Array<string>;
+  versionId?: string;
+  versions?: Array<LibraryEntry>;
+};
+export const tagsQueryOptions = (serverOrigin: string) => ({
+  queryKey: tagsQueryKey(serverOrigin),
+  queryFn: async () => (await window.henshin.request<{ tags: Array<string> }>('/api/tags')).tags,
 });
 
 export const ehSettingsQueryOptions = (serverOrigin: string) => ({
