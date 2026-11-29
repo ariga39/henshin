@@ -8,7 +8,7 @@ import { libraryCurrentFiltersAtom } from './library-browse-state.js';
 import { scanObservation, shouldRefreshSelectedOnTabChange } from '../domain/library-state.js';
 import type { View } from '../domain/library-state.js';
 
-const emptyScans: Array<{ id: string; status: string }> = [];
+const emptyScans: Array<{ id: string; status: string; indexed: number }> = [];
 import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, fetchFreshQuery, scansQueryOptions, tagsQueryKey } from '../domain/query-options.js';
 
 export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
@@ -24,6 +24,7 @@ export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: 
   const scans = scansQuery.data ?? emptyScans;
   const scanStatus = scans.map((scan) => `${scan.id}:${scan.status}`).join(',');
   const wasRunning = useRef(false);
+  const previousProgress = useRef('');
   const watcherOrigin = useRef(serverOrigin);
   const previousTab = useRef(tab);
 
@@ -31,11 +32,12 @@ export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: 
     if (watcherOrigin.current !== serverOrigin) {
       watcherOrigin.current = serverOrigin;
       wasRunning.current = false;
+      previousProgress.current = '';
       activateDetailOrigin(store, serverOrigin);
     }
     if (!scansQuery.isSuccess) { return; }
 
-    const observation = scanObservation(wasRunning.current, scans);
+    const observation = scanObservation(wasRunning.current, previousProgress.current, scans);
     const activeEntryId = store.get(bookDetailSessionAtom).entryId;
     if (observation.settled) {
       const filters = store.get(libraryCurrentFiltersAtom);
@@ -51,6 +53,7 @@ export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: 
       }
     }
     wasRunning.current = observation.running;
+    previousProgress.current = observation.progress;
   }, [scanStatus, scans, scansQuery.dataUpdatedAt, scansQuery.isSuccess, serverOrigin, pathname, queryClient, store]);
 
   useEffect(() => {

@@ -49,3 +49,15 @@ void test('preserves upstream errors without adding a cache policy', async () =>
   assert.equal(response.status, 400);
   assert.equal(response.headers.has('Cache-Control'), false);
 });
+
+void test('uses a finite timeout and reports cover request timeouts clearly', async () => {
+  let signal: AbortSignal | null | undefined;
+  const handle = createCoverRequestHandler(() => ({ url: 'http://henshin.local', token: 'secret' }), async (_input, init) => {
+    signal = init?.signal;
+    throw new DOMException('The operation timed out.', 'TimeoutError');
+  });
+  const response = await handle('henshin-cover://covers/book-123-456-789.jpg');
+  assert.ok(signal instanceof AbortSignal);
+  assert.equal(response.status, 503);
+  assert.equal(await response.text(), 'The cover request timed out. Check the Henshin server and try again.');
+});

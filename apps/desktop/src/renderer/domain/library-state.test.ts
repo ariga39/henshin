@@ -32,10 +32,12 @@ void test('library offset stays on a populated page and clamps when the last pag
 });
 
 void test('scan observation ticks while running and settles once after the final scan ends', () => {
-  assert.deepEqual(scanObservation(false, [{ status: 'running' }]), { running: true, tick: true, settled: false });
-  assert.deepEqual(scanObservation(true, [{ status: 'running' }]), { running: true, tick: true, settled: false });
-  assert.deepEqual(scanObservation(true, [{ status: 'complete' }]), { running: false, tick: false, settled: true });
-  assert.deepEqual(scanObservation(false, [{ status: 'complete' }]), { running: false, tick: false, settled: false });
+  const initial = [{ id: 'scan-1', status: 'running', indexed: 2 }];
+  assert.deepEqual(scanObservation(false, '', initial), { running: true, progress: 'scan-1:2', tick: true, settled: false });
+  assert.deepEqual(scanObservation(true, 'scan-1:2', initial), { running: true, progress: 'scan-1:2', tick: false, settled: false });
+  assert.deepEqual(scanObservation(true, 'scan-1:2', [{ ...initial[0], indexed: 3 }]), { running: true, progress: 'scan-1:3', tick: true, settled: false });
+  assert.deepEqual(scanObservation(true, 'scan-1:3', [{ ...initial[0], status: 'complete' }]), { running: false, progress: '', tick: false, settled: true });
+  assert.deepEqual(scanObservation(false, '', [{ ...initial[0], status: 'complete' }]), { running: false, progress: '', tick: false, settled: false });
 });
 
 void test('returning to Library refreshes only the selected detail in the shell', () => {

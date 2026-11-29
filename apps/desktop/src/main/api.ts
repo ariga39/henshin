@@ -43,8 +43,11 @@ export async function request<T>(connection: Connection, endpoint: string, init:
     if (credentialWrite) {
       requestInit.redirect = 'error';
     }
-    response = await fetch(url, requestInit);
-  } catch {
+    response = await fetch(url, { ...requestInit, signal: requestInit.signal ?? AbortSignal.timeout(15_000) });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'TimeoutError') {
+      throw new ApiError('The Henshin server request timed out. Check the server and try again.');
+    }
     throw new ApiError('Could not reach the Henshin server. Check that it is running and the URL is correct.');
   }
   if (!response.ok) {

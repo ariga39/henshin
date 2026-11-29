@@ -74,6 +74,10 @@ export function EhSettings() {
       const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', body);
       if (activeOrigin.current !== requestOrigin || generation.current !== requestGeneration) { return; }
       queryClient.setQueryData(ehSettingsQueryKey(requestOrigin), updated);
+      if (body.preferOriginalTitle !== undefined) {
+        await queryClient.invalidateQueries({ queryKey: ['server', requestOrigin, 'entries'] });
+        await queryClient.invalidateQueries({ queryKey: ['server', requestOrigin, 'entry'] });
+      }
       setDraft((current) => rebaseEhDraftForOrigin(
         current,
         activeOrigin.current,
@@ -103,6 +107,8 @@ export function EhSettings() {
       <CardDescription>Choose how Henshin looks up and refreshes gallery metadata.</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-4">
+      {settingsQuery.isPending && <p role="status" className="text-sm text-stone-500">Loading lookup settings…</p>}
+      {settingsQuery.isError && <p role="alert" className="text-sm text-destructive">Could not load lookup settings: {errorMessage(settingsQuery.error)}</p>}
       <Field label="Default site">
         <select
           className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"

@@ -60,7 +60,10 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
     <Card className="mb-[18px]">
       <CardHeader><CardTitle>Server roots</CardTitle></CardHeader>
       <CardContent>
-        {roots.length === 0 && <p className="text-xs leading-[normal] text-muted-foreground">No server roots configured.</p>}
+        {!serverOrigin && <p className="text-xs leading-[normal] text-muted-foreground">Connect to the server to load roots.</p>}
+        {serverOrigin && rootsQuery.isPending && <p role="status" className="text-xs leading-[normal] text-muted-foreground">Loading server roots…</p>}
+        {rootsQuery.isError && <p role="alert" className="text-xs leading-[normal] text-destructive">Could not load server roots: {errorMessage(rootsQuery.error)}</p>}
+        {serverOrigin && !rootsQuery.isPending && !rootsQuery.isError && roots.length === 0 && <p className="text-xs leading-[normal] text-muted-foreground">No server roots configured.</p>}
         {roots.map((root) => <div className="border-t border-[#eee] py-3" key={root.id}>
           <div className="flex flex-wrap items-center gap-[10px]">
             <strong>{root.label}</strong>

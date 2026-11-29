@@ -43,7 +43,10 @@ export function RootMappings() {
       <CardDescription>Choose the local folder that corresponds to each server root.</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-3">
-      {roots.length === 0 ? (
+      {!origin ? <p className="text-sm text-stone-500">Connect to the server to load roots.</p>
+      : rootsQuery.isPending ? <p role="status" className="text-sm text-stone-500">Loading roots…</p>
+      : rootsQuery.isError ? <p role="alert" className="text-sm text-destructive">Could not load roots: {rootsQuery.error instanceof Error ? rootsQuery.error.message : String(rootsQuery.error)}</p>
+      : roots.length === 0 ? (
         <p className="text-sm text-stone-500">Connect to the server to load roots.</p>
       ) : roots.map((root) => (
         <div className="flex flex-wrap items-center gap-3 border-t border-stone-100 pt-3" key={root.id}>
