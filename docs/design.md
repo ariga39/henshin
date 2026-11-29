@@ -310,6 +310,7 @@ All `/api/*` routes require `Authorization: Bearer <token>` and return JSON (exc
 | `POST /api/entries/:id/eh-lookup` | `mode:auto` uses saved preferences and binds the first result by default; `title` and `cover` return preview candidates only; `autoBind:false` returns auto-mode alternatives without replacing an existing binding |
 | `POST /api/entries/:id/eh-refresh` | Refresh EH metadata for the book's representative version. For a batch, `POST /api/eh/refresh` accepts book IDs in `entryIds` and refreshes their active bound versions |
 | `POST /api/versions/:id/eh-bind` | Bind or correct a gallery for one selected version |
+| `DELETE /api/versions/:id/eh-bind` | Remove one version's gallery metadata and imported tags |
 | `POST /api/versions/:id/eh-lookup` | Preview or auto-match candidates for one selected version |
 | `POST /api/versions/:id/eh-refresh` | Refresh metadata for one selected version |
 | `GET /api/settings/eh` | Read server-saved EH lookup preferences and credential status (never returns raw cookies) |

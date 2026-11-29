@@ -45,7 +45,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/entries/{id}", get(get_entry).patch(patch_entry))
         .route("/api/entries/{id}/versions", post(attach_version))
         .route("/api/versions/{id}/eh-lookup", post(eh_lookup))
-        .route("/api/versions/{id}/eh-bind", post(eh_bind))
+        .route(
+            "/api/versions/{id}/eh-bind",
+            post(eh_bind).delete(eh_unbind),
+        )
         .route("/api/versions/{id}/eh-refresh", post(eh_refresh))
         .route("/api/tags", get(list_tags))
         .route("/api/entries/{id}/open", post(open_entry))
@@ -1595,6 +1598,38 @@ async fn eh_bind(
     save_eh_result(&s, &id, &gallery, result, false)
 }
 
+async fn eh_unbind(State(s): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+    let mut conn = match s.db.lock() {
+        Ok(conn) => conn,
+        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
+    };
+    let tx = match conn.transaction() {
+        Ok(tx) => tx,
+        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    let exists = match tx.query_row("SELECT 1 FROM versions WHERE id=?1", [&id], |_| Ok(())) {
+        Ok(()) => true,
+        Err(rusqlite::Error::QueryReturnedNoRows) => false,
+        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    };
+    if !exists {
+        return err(StatusCode::NOT_FOUND, "entry not found");
+    }
+    if let Err(error) = tx.execute(
+        "UPDATE versions SET eh_gid=NULL,eh_token=NULL,eh_domain=NULL,eh_bind_source=NULL,eh_title=NULL,eh_title_jpn=NULL,eh_refreshed_at=NULL,eh_error=NULL,updated_at=?2 WHERE id=?1",
+        params![id, now()],
+    ) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+    if let Err(error) = tx.execute("DELETE FROM version_tags WHERE version_id=?1", [&id]) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+    match tx.commit() {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+    }
+}
+
 async fn eh_refresh_book(State(s): State<Arc<AppState>>, Path(book_id): Path<String>) -> Response {
     let version_id = match representative_version_id(&s, &book_id) {
         Ok(version_id) => version_id,
@@ -2518,6 +2553,109 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(detail["effectiveTitle"], "Personal title");
         assert_eq!(detail["versions"][0]["effectiveTitle"], "Personal title");
+    }
+
+    #[tokio::test]
+    async fn unbind_clears_only_one_version_and_auto_lookup_can_bind_it_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("library");
+        fs::create_dir(&root).unwrap();
+        let first_file = root.join("first.zip");
+        let second_file = root.join("second.zip");
+        fs::write(&first_file, b"first fixture file").unwrap();
+        fs::write(&second_file, b"second fixture file").unwrap();
+        let (api_base, mock) = mock_auto_lookup(
+            r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Fixture gallery","title_jpn":"Fixture gallery JP","category":"Manga","tags":["artist:fixture"]}]}"#.into(),
+            2,
+        )
+        .await;
+        let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh = EhClient::new(&api_base, &api_base).unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute(
+                "INSERT INTO roots VALUES('root','root',?1,'[]',0)",
+                [root.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO books(id,custom_title,note,open_count,last_opened_at,created_at,updated_at) VALUES('book','Personal title','Personal note',3,30,0,0)", []).unwrap();
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,page_count,eh_gid,eh_token,eh_domain,eh_bind_source,eh_title,eh_title_jpn,eh_refreshed_at,eh_error,created_at,updated_at) VALUES('first','book','root','first.zip','active','First',1,'1','aaaa','e-hentai.org','manual','Old gallery','古い',20,'old error',0,0)", []).unwrap();
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,page_count,eh_gid,eh_token,eh_domain,eh_bind_source,eh_title,created_at,updated_at) VALUES('second','book','root','second.zip','active','Second',2,'2','bbbb','exhentai.org','auto','Sibling gallery',0,0)", []).unwrap();
+            conn.execute("INSERT INTO version_tags VALUES('first','artist:first'),('second','artist:second')", []).unwrap();
+            conn.execute("INSERT INTO book_tags VALUES('book','series:personal','local'),('book','artist:hidden','hidden')", []).unwrap();
+            conn.execute("INSERT INTO open_events(id,book_id,version_id,opened_at) VALUES('opened-first','book','first',10),('opened-second','book','second',20)", []).unwrap();
+        }
+        let state = Arc::new(state);
+        let app = router(state.clone());
+        let (status, _) = api(app.clone(), "DELETE", "/api/versions/first/eh-bind", None).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let (status, _) = api(app.clone(), "DELETE", "/api/versions/missing/eh-bind", None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, detail) = api(app.clone(), "GET", "/api/entries/book", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(detail["customTitle"], "Personal title");
+        assert_eq!(detail["note"], "Personal note");
+        assert_eq!(detail["openCount"], 3);
+        assert_eq!(detail["localTags"], json!(["series:personal"]));
+        assert_eq!(detail["hiddenTags"], json!(["artist:hidden"]));
+        let first = detail["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|version| version["versionId"] == "first")
+            .unwrap();
+        for field in [
+            "ehGid",
+            "ehToken",
+            "ehDomain",
+            "ehBindSource",
+            "ehTitle",
+            "ehTitleJpn",
+            "ehRefreshedAt",
+            "ehError",
+        ] {
+            assert_eq!(first[field], Value::Null, "{field}");
+        }
+        assert_eq!(first["ehTags"], json!([]));
+        let second = detail["versions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|version| version["versionId"] == "second")
+            .unwrap();
+        assert_eq!(second["ehGid"], "2");
+        assert_eq!(second["ehTitle"], "Sibling gallery");
+        assert_eq!(second["ehTags"], json!(["artist:second"]));
+        {
+            let conn = state.db.lock().unwrap();
+            let history: i64 = conn
+                .query_row(
+                    "SELECT count(*) FROM open_events WHERE book_id='book'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(history, 2);
+        }
+        assert_eq!(fs::read(&first_file).unwrap(), b"first fixture file");
+        assert_eq!(fs::read(&second_file).unwrap(), b"second fixture file");
+
+        let (status, lookup) = api(
+            app,
+            "POST",
+            "/api/versions/first/eh-lookup",
+            Some(r#"{"mode":"auto"}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(lookup["autoBound"], true);
+        assert_eq!(lookup["entry"]["ehGid"], "9");
+        assert_eq!(lookup["entry"]["ehTitle"], "Fixture gallery");
+        assert_eq!(
+            lookup["entry"]["ehTags"],
+            json!(["artist:fixture", "category:manga"])
+        );
+        assert_eq!(mock.await.unwrap().len(), 2);
     }
 
     #[tokio::test]

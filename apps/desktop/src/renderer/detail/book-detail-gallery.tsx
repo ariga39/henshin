@@ -134,6 +134,19 @@ export function BookDetailGallery({ origin, book, version, versions }: {
       if (isCurrentBookDetailAction(store, variables.action)) { recordMessage(variables.action, errorMessage(cause)); }
     },
   });
+  const unbind = useMutation({
+    mutationKey: [...galleryMutationKey, 'unbind'],
+    mutationFn: (action: ReturnType<typeof captureBookDetailAction>) => {
+      if (!isCurrentBookDetailAction(store, action) || !action.versionId) { throw new Error('The selected file version changed before it could be unbound.'); }
+      return call<void>(`${versionPath(action.versionId)}/eh-bind`, 'DELETE');
+    },
+    onSuccess: async (_result, action) => {
+      if (!isCurrentBookDetailAction(store, action) || !await refreshDetail(action)) { return; }
+      setSession({ scope: sessionScope(action), pending: false, candidates: [], message: 'Gallery unbound.' });
+      await invalidateGalleryFacts(action);
+    },
+    onError: (cause, action) => { if (isCurrentBookDetailAction(store, action)) { recordMessage(action, errorMessage(cause)); } },
+  });
   const refresh = useMutation({
     mutationKey: [...galleryMutationKey, 'refresh'],
     mutationFn: (action: ReturnType<typeof captureBookDetailAction>) => {
@@ -191,6 +204,14 @@ export function BookDetailGallery({ origin, book, version, versions }: {
         <Button type="button" variant="outline" disabled={busy}
           onClick={() => refresh.mutate(captureBookDetailAction(store, origin, book.id, version.versionId))}>
           Refresh metadata
+        </Button>
+        <Button type="button" variant="outline" disabled={busy}
+          onClick={() => {
+            if (window.confirm('Unbind the gallery from this file version and remove its imported tags?')) {
+              unbind.mutate(captureBookDetailAction(store, origin, book.id, version.versionId));
+            }
+          }}>
+          Unbind gallery
         </Button>
       </> : <p className="m-0 text-sm text-muted-foreground">No gallery bound.</p>}
 
