@@ -10,7 +10,7 @@ import type { EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libr
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
 import { SettingsPage } from './settings-page.js';
-import { desktopConfigQueryOptions, ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, rootsQueryOptions, scansQueryOptions, tagsQueryOptions } from './queryOptions.js';
+import { desktopConfigQueryOptions, ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, fetchFreshQuery, rootsQueryOptions, scansQueryOptions, tagsQueryOptions } from './queryOptions.js';
 import type { LibraryEntry, LibraryListEntry } from './queryOptions.js';
 import { LibraryPage, currentLibraryFilters } from './library.js';
 
@@ -209,7 +209,7 @@ function App() {
     if (!scansQuery.isSuccess) { return; }
     const observation = scanObservation(wasScanning.current, scans);
     if (observation.settled) {
-      void queryClient.fetchQuery(entriesQueryOptions(serverOrigin, filters)).catch(() => undefined);
+      void fetchFreshQuery(queryClient, entriesQueryOptions(serverOrigin, filters)).catch(() => undefined);
       void refreshSelectedEntry(false);
       void refreshLibraryTags();
     } else if (observation.tick) {

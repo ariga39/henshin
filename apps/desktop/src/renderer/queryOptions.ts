@@ -1,6 +1,17 @@
 import type { DesktopConfigView } from '../shared/ipc.js';
+import type { FetchQueryOptions, QueryClient, QueryKey } from '@tanstack/react-query';
 import { libraryQuery } from './libraryState.js';
 import type { LibraryFilters } from './libraryState.js';
+
+export async function fetchFreshQuery<
+  TQueryFnData,
+  TError = Error,
+  TData = TQueryFnData,
+  TQueryKey extends QueryKey = QueryKey,
+>(queryClient: QueryClient, options: FetchQueryOptions<TQueryFnData, TError, TData, TQueryKey>) {
+  await queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
+  return queryClient.fetchQuery(options);
+}
 
 export type Root = { id: string; label: string; serverPath: string; exclusions: Array<string> };
 export type Scan = {

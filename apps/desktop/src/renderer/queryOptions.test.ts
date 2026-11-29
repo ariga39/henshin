@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient } from '@tanstack/react-query';
-import { entriesQueryOptions, entriesQueryKey, tagsQueryKey } from './queryOptions.js';
+import { entriesQueryOptions, entriesQueryKey, fetchFreshQuery, tagsQueryKey } from './queryOptions.js';
 import type { LibraryFilters } from './libraryState.js';
 
 const filters: LibraryFilters = {
@@ -32,5 +32,38 @@ void test('late page results stay under their filter key after a recent page cha
   assert.notDeepEqual(firstOptions.queryKey, nextOptions.queryKey);
   assert.notDeepEqual(entriesQueryKey('http://server-a', filters), entriesQueryKey('http://server-b', filters));
   assert.notDeepEqual(tagsQueryKey('http://server-a'), tagsQueryKey('http://server-b'));
+  client.clear();
+});
+
+void test('final scan fetch supersedes an in-flight list request for the same filter key', async () => {
+  type Result = { entries: Array<{ title: string }>; total: number };
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  let callCount = 0;
+  let releaseHeldRequest: ((result: Result) => void) | undefined;
+  let markHeldRequestStarted: (() => void) | undefined;
+  const heldRequestStarted = new Promise<void>((resolve) => { markHeldRequestStarted = resolve; });
+  const options = {
+    ...entriesQueryOptions('http://server-a', filters),
+    queryFn: async (): Promise<Result> => {
+      callCount += 1;
+      if (callCount === 1) {
+        markHeldRequestStarted?.();
+        return new Promise((resolve) => { releaseHeldRequest = resolve; });
+      }
+      return { entries: [{ title: 'Committed after scan' }], total: 1 };
+    },
+  };
+
+  const heldRequest = client.fetchQuery(options).catch(() => undefined);
+  await heldRequestStarted;
+  const finalFetch = fetchFreshQuery(client, options);
+  await new Promise<void>((resolve) => { setImmediate(resolve); });
+  releaseHeldRequest?.({ entries: [{ title: 'Held pre-settlement result' }], total: 1 });
+  const result = await finalFetch;
+  await heldRequest;
+
+  assert.equal(callCount, 2);
+  assert.equal(result.entries[0]?.title, 'Committed after scan');
+  assert.equal(client.getQueryData(options.queryKey), result);
   client.clear();
 });
