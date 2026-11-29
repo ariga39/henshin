@@ -29,9 +29,10 @@ export function activateDetailOrigin(store: DetailStore, origin: string): void {
 }
 
 export function activateBookSelection(store: DetailStore, origin: string, entryId: string | null): void {
+  const active = store.get(bookDetailSessionAtom);
+  if (active.origin === origin && active.entryId === entryId) { return; }
   activateDetailOrigin(store, origin);
   const current = store.get(bookDetailSessionAtom);
-  if (current.entryId === entryId) { return; }
   store.set(bookDetailSessionAtom, {
     ...current,
     entryId,
@@ -40,6 +41,7 @@ export function activateBookSelection(store: DetailStore, origin: string, entryI
     versionGeneration: current.versionGeneration + 1,
   });
   resetLookup(store);
+  store.set(entryDraftAtom, null);
 }
 
 export function activateBookVersion(store: DetailStore, origin: string, entryId: string, versionId: string): void {

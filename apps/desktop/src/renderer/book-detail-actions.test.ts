@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
+import { entryDraft, updateEntryDraft } from './libraryState.js';
+import { entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
 
@@ -23,6 +25,19 @@ void test('late book and version replies are rejected after selection, version, 
   assert.equal(isCurrentBookDetailAction(store, otherBook), true);
   activateDetailOrigin(store, 'http://server-b');
   assert.equal(isCurrentBookDetailAction(store, otherBook), false);
+});
+
+void test('book selection owns draft clearing and preserves same-book edits', () => {
+  const store = createStore();
+  activateBookSelection(store, 'http://server-a', 'book-a');
+  const draft = updateEntryDraft(entryDraft({ id: 'book-a' }), { note: 'Keep this edit.' });
+  store.set(entryDraftAtom, draft);
+
+  activateBookSelection(store, 'http://server-a', 'book-a');
+  assert.equal(store.get(entryDraftAtom), draft);
+
+  activateBookSelection(store, 'http://server-a', 'book-b');
+  assert.equal(store.get(entryDraftAtom), null);
 });
 
 void test('gallery feedback scopes a fresh refresh and preserves same-scope preview candidates', () => {

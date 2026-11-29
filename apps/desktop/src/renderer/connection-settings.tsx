@@ -9,8 +9,7 @@ import { canChangeServer, connectionDraftAtom, refreshOptionalEhSettings } from 
 import { sameServerOrigin } from './libraryState.js';
 import { desktopConfigQueryOptions, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from './book-detail-actions.js';
-import { cancelEhLookupBatch } from './eh-batch-runner.js';
-import { resetLibraryBatchState } from './library-batch-state.js';
+import { resetEhLookupBatchForServerSwitch } from './eh-batch-runner.js';
 import { resetLibraryBrowseState } from './library-browse-state.js';
 import { resetRootState } from './rootState.js';
 import { configQueryKey, emptyConfig, errorMessage, Field } from './settings-common.js';
@@ -57,10 +56,9 @@ export function ConnectionSettings() {
         connection: { ...config.connection, url: draft.connectionUrl, token },
       });
       if (!sameServer) {
-        cancelEhLookupBatch();
+        resetEhLookupBatchForServerSwitch(store);
         queryClient.removeQueries({ queryKey: ['server'] });
         resetBookDetailState(store);
-        resetLibraryBatchState(store);
         resetLibraryBrowseState(store);
         resetRootState(store);
       }

@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
-import { bookDetailSessionAtom, entryDraftAtom } from './book-detail-state.js';
+import { bookDetailSessionAtom } from './book-detail-state.js';
 import { activateBookSelection, confirmBookDetailDraftDiscard } from './book-detail-actions.js';
 import { libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
 import { Button } from '../components/ui/button.js';
@@ -41,7 +41,6 @@ export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect,
 
 export function LibraryResults({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
   const store = useStore();
-  const setEntryDraft = useSetAtom(entryDraftAtom);
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
   const batchProgress = useAtomValue(ehBatchProgressAtom);
   const filters = useAtomValue(libraryCurrentFiltersAtom);
@@ -65,7 +64,6 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
   const selectEntry = (entry: LibraryListEntry) => {
     if (entry.id === store.get(bookDetailSessionAtom).entryId || !confirmBookDetailDraftDiscard(store)) { return; }
     activateBookSelection(store, serverOrigin, entry.id);
-    setEntryDraft(null);
   };
 
   return <>

@@ -18,8 +18,6 @@ import { BookDetailPersonal } from './book-detail-personal.js';
 import { BookDetailAttachment } from './book-detail-attachment.js';
 import { BookDetailFiles } from './book-detail-files.js';
 
-export { bookDetailLookupQueryAtom, entryDraftAtom, lookupSessionAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './book-detail-state.js';
-
 export function BookDetail({ serverOrigin }: { serverOrigin: string }) {
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   if (!selectedEntryId) { return null; }
@@ -60,7 +58,6 @@ function SelectedBookDetail({ serverOrigin, entryId }: { serverOrigin: string; e
   const close = () => {
     if (!confirmBookDetailDraftDiscard(store)) { return; }
     activateBookSelection(store, serverOrigin, null);
-    setDraft(null);
   };
   const cover = selectedVersion.coverKey ? `henshin-cover://${encodeURIComponent(selectedVersion.coverKey)}` : undefined;
 

@@ -4,7 +4,8 @@ import { createStore } from 'jotai';
 import { entryDraft, updateEntryDraft } from './libraryState.js';
 import { bookDetailSessionAtom, entryDraftAtom, lookupSessionAtom } from './book-detail-state.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from './book-detail-actions.js';
-import { batchNavigationLockAtom, batchSelectedIdsAtom, ehBatchProgressAtom, resetLibraryBatchState } from './library-batch-state.js';
+import { batchNavigationLockAtom, batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
+import { resetEhLookupBatchForServerSwitch } from './eh-batch-runner.js';
 import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, resetLibraryBrowseState } from './library-browse-state.js';
 import { newRootDraftAtom, resetRootState, rootEditDraftAtom } from './rootState.js';
 
@@ -56,7 +57,7 @@ void test('server-bound feature resets clear only their own state', () => {
   assert.equal(store.get(newRootDraftAtom), rootDraft);
 
   assert.equal(store.get(batchNavigationLockAtom), true);
-  resetLibraryBatchState(store);
+  resetEhLookupBatchForServerSwitch(store);
   assert.deepEqual(store.get(batchSelectedIdsAtom), []);
   assert.equal(store.get(batchNavigationLockAtom), false);
   assert.equal(store.get(entryDraftAtom), bookDraft);
