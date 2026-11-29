@@ -1,9 +1,11 @@
 import React, { createContext, useContext } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { Provider as JotaiProvider, createStore, useAtom, useAtomValue } from 'jotai';
+import { Provider as JotaiProvider, createStore, useAtomValue } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { errorAtom, noticeAtom } from './shell-state.js';
+import { ShellFeedback } from './shell-feedback.js';
+import { selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { batchNavigationLockAtom } from '../library/library-batch-state.js';
 import { RootsScansPage } from '../roots-scans/roots-scans.js';
 import { LibraryScanRefresh } from '../library/library-scan-refresh.js';
@@ -43,8 +45,9 @@ function App() {
   const router = useRouter();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const tab = views.find(({ path }) => path === pathname)?.label ?? 'Library';
-  const [notice, setNotice] = useAtom(noticeAtom);
-  const [error, setError] = useAtom(errorAtom);
+  const notice = useAtomValue(noticeAtom);
+  const error = useAtomValue(errorAtom);
+  const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   const batchNavigationLocked = useAtomValue(batchNavigationLockAtom);
   const configQuery = useQuery(desktopConfigQueryOptions());
   const config = configQuery.data ?? emptyConfig;
@@ -76,12 +79,7 @@ function App() {
           </nav>
         </header>
 
-        {(error || notice) && (
-          <div className={`my-3 flex items-start justify-between gap-3 rounded-lg px-[14px] py-3 ${error ? 'bg-[#f8e8e5] text-[#812c26]' : 'bg-[#e6f1e8] text-[#285c35]'}`}>
-            <span>{error || notice}</span>
-            <button type="button" className="shrink-0 cursor-pointer rounded-lg border border-input bg-white px-[7px] py-[2px] text-inherit [font:inherit] focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { setError(''); setNotice(''); }}>Dismiss</button>
-          </div>
-        )}
+        {(error || notice) && !(tab === 'Library' && selectedEntryId) && <ShellFeedback />}
 
         <Outlet />
       </div>

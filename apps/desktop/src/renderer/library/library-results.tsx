@@ -28,7 +28,7 @@ export function LibraryBookCard({ entry, selected, active, disabled, onToggle, o
     <label className="flex items-center gap-1.5 px-[10px] py-2 text-xs leading-[normal] text-[#69655f]" onClick={(event) => event.stopPropagation()}>
       <input type="checkbox" aria-label={`Select ${entry.effectiveTitle || effectiveTitle(entry)}`} checked={selected} disabled={disabled} onChange={onToggle} /> Select
     </label>
-    <button type="button" id={`library-detail-trigger-${entry.id}`} aria-pressed={active} aria-label={`Show details for ${entry.effectiveTitle || effectiveTitle(entry)}`} onClick={onSelect} className="block w-full cursor-pointer text-left focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-primary">
+    <button type="button" id={`library-detail-trigger-${entry.id}`} aria-pressed={active} aria-label={`Show details for ${entry.effectiveTitle || effectiveTitle(entry)}`} onClick={onSelect} className="block w-full appearance-none cursor-pointer rounded-none border-0 bg-transparent p-0 text-left font-[inherit] text-inherit shadow-none focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-primary">
       {entry.coverKey ? <img className="h-[220px] w-full bg-[#e7e3dc] object-cover" src={coverSrc ?? `henshin-cover://${encodeURIComponent(entry.coverKey)}`} alt="" /> : <div className="grid h-[220px] place-items-center bg-[#e7e3dc] text-xs leading-[normal] text-muted-foreground" aria-hidden="true">No cover</div>}
       <div className="p-[11px]">
         <h3 className="m-0 mb-2 text-sm leading-[1.35]">{entry.effectiveTitle || effectiveTitle(entry)}</h3>
