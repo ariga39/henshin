@@ -3,9 +3,10 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useRouteContext } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
-import { BookDetailPanel } from './book-detail.js';
+import { BookDetail } from './book-detail.js';
 import { activateBookSelection } from './book-detail-actions.js';
-import { batchSelectedIdsAtom, bookDetailLookupQueryAtom, ehBatchProgressAtom, entryDraftAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './appState.js';
+import { batchSelectedIdsAtom, ehBatchProgressAtom } from './appState.js';
+import { entryDraftAtom, selectedEntryIdAtom } from './book-detail.js';
 import {
   libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom,
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
@@ -54,9 +55,6 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serv
   const store = useStore();
   const { confirmDraftDiscard } = useRouteContext({ from: '__root__' });
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
-  const setSelectedEntryId = useSetAtom(selectedEntryIdAtom);
-  const setSelectedVersionId = useSetAtom(selectedVersionIdAtom);
-  const setDetailLookupQuery = useSetAtom(bookDetailLookupQueryAtom);
   const setEntryDraft = useSetAtom(entryDraftAtom);
   const [selectedIds, onSelectedIdsChange] = useAtom(batchSelectedIdsAtom);
   const [batchProgress] = useAtom(ehBatchProgressAtom);
@@ -115,10 +113,7 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serv
 
   const selectEntry = (entry: LibraryListEntry) => {
     if (entry.id === selectedEntryId || !confirmDraftDiscard()) { return; }
-    activateBookSelection(serverOrigin, entry.id);
-    setSelectedEntryId(entry.id);
-    setSelectedVersionId('');
-    setDetailLookupQuery('');
+    activateBookSelection(store, serverOrigin, entry.id);
     setEntryDraft(null);
   };
 
@@ -187,6 +182,6 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serv
       <Button type="button" variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - pageSize))}>Previous</Button>
       <Button type="button" variant="outline" disabled={offset + entries.length >= total} onClick={() => setOffset(offset + pageSize)}>Next</Button>
     </div>}
-    <BookDetailPanel serverOrigin={serverOrigin} />
+    <BookDetail serverOrigin={serverOrigin} />
   </main>;
 }

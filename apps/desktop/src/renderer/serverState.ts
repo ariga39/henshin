@@ -3,21 +3,17 @@ import type { createStore } from 'jotai';
 import {
   libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom,
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
-  librarySortAtom, libraryStatusAtom,
-  selectedEntryIdAtom, selectedVersionIdAtom, entryDraftAtom, batchSelectedIdsAtom,
-  bookDetailLookupQueryAtom, ehBatchProgressAtom,
+  librarySortAtom, libraryStatusAtom, batchSelectedIdsAtom, ehBatchProgressAtom,
 } from './appState.js';
 import { newRootDraftAtom, rootEditDraftAtom } from './rootState.js';
+import { entryDraftAtom } from './book-detail.js';
 import { activateBookSelection } from './book-detail-actions.js';
 import { cancelEhLookupBatch } from './eh-batch-runner.js';
 
 export function resetServerScopedState(queryClient: QueryClient, store: ReturnType<typeof createStore>) {
   cancelEhLookupBatch();
   queryClient.removeQueries({ queryKey: ['server'] });
-  activateBookSelection('', null);
-  store.set(selectedEntryIdAtom, null);
-  store.set(selectedVersionIdAtom, '');
-  store.set(bookDetailLookupQueryAtom, '');
+  activateBookSelection(store, '', null);
   store.set(entryDraftAtom, null);
   store.set(batchSelectedIdsAtom, []);
   store.set(ehBatchProgressAtom, { type: 'reset' });

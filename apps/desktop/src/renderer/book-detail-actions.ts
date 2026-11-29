@@ -1,3 +1,8 @@
+import type { createStore } from 'jotai';
+import { bookDetailLookupQueryAtom, bookDetailSessionAtom, lookupSessionAtom } from './book-detail-state.js';
+
+type DetailStore = ReturnType<typeof createStore>;
+
 export type BookDetailActionScope = {
   origin: string;
   entryId: string;
@@ -6,58 +11,75 @@ export type BookDetailActionScope = {
   versionGeneration: number;
 };
 
-let activeOrigin = '';
-let activeEntryId: string | null = null;
-let activeVersionId = '';
-let selectionGeneration = 0;
-let versionGeneration = 0;
-
-export function activateDetailOrigin(origin: string): void {
-  if (activeOrigin === origin) { return; }
-  activeOrigin = origin;
-  activeEntryId = null;
-  activeVersionId = '';
-  selectionGeneration += 1;
-  versionGeneration += 1;
+function resetLookup(store: DetailStore): void {
+  store.set(bookDetailLookupQueryAtom, '');
+  store.set(lookupSessionAtom, { scope: null, pending: false, candidates: [], message: '' });
 }
 
-export function activateBookSelection(origin: string, entryId: string | null): void {
-  activateDetailOrigin(origin);
-  if (activeEntryId === entryId) { return; }
-  activeEntryId = entryId;
-  activeVersionId = '';
-  selectionGeneration += 1;
-  versionGeneration += 1;
+export function activateDetailOrigin(store: DetailStore, origin: string): void {
+  const current = store.get(bookDetailSessionAtom);
+  if (current.origin === origin) { return; }
+  store.set(bookDetailSessionAtom, {
+    ...current,
+    origin,
+    selectionGeneration: current.selectionGeneration + 1,
+    versionGeneration: current.versionGeneration + 1,
+  });
+  resetLookup(store);
 }
 
-export function activateBookVersion(origin: string, entryId: string, versionId: string): void {
-  activateDetailOrigin(origin);
-  if (activeEntryId !== entryId) {
-    activeEntryId = entryId;
-    selectionGeneration += 1;
-    versionGeneration += 1;
-  }
-  if (activeVersionId !== versionId) {
-    activeVersionId = versionId;
-    versionGeneration += 1;
-  }
+export function activateBookSelection(store: DetailStore, origin: string, entryId: string | null): void {
+  activateDetailOrigin(store, origin);
+  const current = store.get(bookDetailSessionAtom);
+  if (current.entryId === entryId) { return; }
+  store.set(bookDetailSessionAtom, {
+    ...current,
+    entryId,
+    versionId: '',
+    selectionGeneration: current.selectionGeneration + 1,
+    versionGeneration: current.versionGeneration + 1,
+  });
+  resetLookup(store);
+}
+
+export function activateBookVersion(store: DetailStore, origin: string, entryId: string, versionId: string): void {
+  activateDetailOrigin(store, origin);
+  const current = store.get(bookDetailSessionAtom);
+  const selectionChanged = current.entryId !== entryId;
+  const versionChanged = selectionChanged || current.versionId !== versionId;
+  if (!selectionChanged && !versionChanged) { return; }
+  store.set(bookDetailSessionAtom, {
+    ...current,
+    entryId,
+    versionId,
+    selectionGeneration: current.selectionGeneration + Number(selectionChanged),
+    versionGeneration: current.versionGeneration + Number(versionChanged),
+  });
+  if (versionChanged) { resetLookup(store); }
 }
 
 export function captureBookDetailAction(
+  store: DetailStore,
   origin: string,
   entryId: string,
   versionId?: string,
 ): BookDetailActionScope {
-  activateDetailOrigin(origin);
-  return { origin, entryId, versionId, selectionGeneration, versionGeneration };
+  const current = store.get(bookDetailSessionAtom);
+  return {
+    origin,
+    entryId,
+    versionId,
+    selectionGeneration: current.selectionGeneration,
+    versionGeneration: current.versionGeneration,
+  };
 }
 
-export function isCurrentBookDetailAction(scope: BookDetailActionScope): boolean {
-  return scope.origin === activeOrigin
-    && scope.entryId === activeEntryId
-    && scope.selectionGeneration === selectionGeneration
+export function isCurrentBookDetailAction(store: DetailStore, scope: BookDetailActionScope): boolean {
+  const current = store.get(bookDetailSessionAtom);
+  return scope.origin === current.origin
+    && scope.entryId === current.entryId
+    && scope.selectionGeneration === current.selectionGeneration
     && (scope.versionId === undefined || (
-      scope.versionId === activeVersionId && scope.versionGeneration === versionGeneration
+      scope.versionId === current.versionId && scope.versionGeneration === current.versionGeneration
     ));
 }
-
