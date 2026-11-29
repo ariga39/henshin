@@ -310,6 +310,7 @@ function App() {
       if (result.entry) {
         await invalidateLibrary();
         await refreshLibraryTags();
+        await refreshSelectedEntry();
       }
     } catch (error_) {
       if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
