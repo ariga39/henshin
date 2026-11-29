@@ -10,7 +10,7 @@ import type { EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libr
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
 import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
 import { SettingsPage } from './settings-page.js';
-import { desktopConfigQueryOptions, ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, scansQueryOptions, tagsQueryOptions } from './queryOptions.js';
+import { desktopConfigQueryOptions, ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, rootsQueryOptions, scansQueryOptions, tagsQueryOptions } from './queryOptions.js';
 import type { LibraryEntry, LibraryListEntry } from './queryOptions.js';
 import { LibraryPage, currentLibraryFilters } from './library.js';
 
@@ -66,7 +66,7 @@ const viewByPath = new Map<string, View>([
 type LibraryRouteValue = {
   serverOrigin: string; connected: boolean; selectedIds: Array<string>; batchProgress: EhBatchProgress | null;
   onSelectedIdsChange: (ids: Array<string>) => void; onRunBatch: () => void; onCancelBatch: () => void;
-  onSelectEntry: (entry: LibraryListEntry) => void; detailPanel: React.ReactNode;
+  onSelectEntry: (entry: LibraryListEntry) => void; onRefresh: () => Promise<void>; detailPanel: React.ReactNode;
 };
 const LibraryRouteContext = createContext<LibraryRouteValue | null>(null);
 
@@ -124,6 +124,7 @@ function App() {
   const [ehLookupSite, setEhLookupSite] = useState<'' | EhSettings['site']>('');
   const previousServerOrigin = useRef('');
   const selectionGeneration = useRef(0);
+  const selectedRefreshGeneration = useRef(0);
   const batchRunning = useRef(false);
   const batchCancelled = useRef(false);
   const batchWait = useRef<{ timer: ReturnType<typeof setTimeout>; resolve: () => void } | null>(null);
@@ -144,18 +145,37 @@ function App() {
     const selectedId = selectedEntryIdRef.current;
     if (!selectedId || !serverOrigin) { return; }
     const generation = selectionGeneration.current;
+    const refreshGeneration = ++selectedRefreshGeneration.current;
     try {
       const refreshedEntry = await call<Entry>(entryPath(selectedId));
-      if (isCurrentSelection(selectedId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
+      if (isCurrentSelection(selectedId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        && refreshGeneration === selectedRefreshGeneration.current) {
         setSelected((current) => current?.id === selectedId ? refreshedEntry : current);
         setDraft((current) => refreshEntryDraft(current, refreshedEntry));
       }
     } catch (error_) {
-      if (showError && isCurrentSelection(selectedId, selectedEntryIdRef.current, generation, selectionGeneration.current)) {
+      if (showError && isCurrentSelection(selectedId, selectedEntryIdRef.current, generation, selectionGeneration.current)
+        && refreshGeneration === selectedRefreshGeneration.current) {
         setError(errorMessage(error_));
       }
     }
   }, [serverOrigin, setError]);
+  const refreshLibrary = useCallback(async () => {
+    if (!serverOrigin) { return; }
+    setError('');
+    const roots = rootsQueryOptions(serverOrigin);
+    const scans = scansQueryOptions(serverOrigin);
+    try {
+      await Promise.all([
+        queryClient.fetchQuery(entriesQueryOptions(serverOrigin, filters)),
+        queryClient.fetchQuery({ queryKey: roots.queryKey, queryFn: roots.queryFn }),
+        queryClient.fetchQuery({ queryKey: scans.queryKey, queryFn: scans.queryFn }),
+        refreshSelectedEntry(),
+      ]);
+    } catch (error_) {
+      setError(errorMessage(error_));
+    }
+  }, [filters, queryClient, refreshSelectedEntry, serverOrigin, setError]);
   const invalidateLibrary = useCallback(() => queryClient.invalidateQueries({ queryKey: entriesQueryPrefix(serverOrigin) }), [queryClient, serverOrigin]);
   const refreshLibraryTags = useCallback(() => queryClient.invalidateQueries({ queryKey: tagsQueryOptions(serverOrigin).queryKey }), [queryClient, serverOrigin]);
 
@@ -587,6 +607,7 @@ function App() {
     }
     if (isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
       && draft.entryId === entryId && updated.id === entryId) {
+      selectedRefreshGeneration.current += 1;
       const refreshedBook = { ...updated, versions: selected.versions };
       setSelected(refreshedBook);
       setDraft(entryDraft(refreshedBook));
@@ -740,6 +761,7 @@ function App() {
         onRunBatch: () => { void runEhBatch(); },
         onCancelBatch: cancelEhBatch,
         onSelectEntry: (entry) => { void selectEntry(entry); },
+        onRefresh: refreshLibrary,
         detailPanel,
       }}>
         <Outlet />
