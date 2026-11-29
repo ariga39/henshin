@@ -34,6 +34,7 @@ export type ExternalNavigationContents = {
 
 function isAppRoute(url: string, appUrl: string): boolean {
   return url === appUrl
+    || url === `${appUrl}#/`
     || url === `${appUrl}#/library`
     || url === `${appUrl}#/roots`
     || url === `${appUrl}#/settings`;

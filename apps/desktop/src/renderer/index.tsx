@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Provider as JotaiProvider, useAtom } from 'jotai';
+import { Provider as JotaiProvider, createStore, useAtom, useSetAtom } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
-import { batchNavigationLockAtom, errorAtom, noticeAtom } from './appState.js';
+import { activeRouteAtom, batchNavigationLockAtom, errorAtom, noticeAtom } from './appState.js';
+import type { AppRoute } from './appState.js';
 import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
@@ -107,12 +108,17 @@ const queryClient = new QueryClient({
     mutations: { retry: false },
   },
 });
+const appStateStore = createStore();
 
 const routeByView: Record<View, '/library' | '/roots' | '/settings'> = {
   Library: '/library',
   'Roots & Scans': '/roots',
   Settings: '/settings',
 };
+
+function isAppRoutePath(pathname: string): pathname is AppRoute {
+  return pathname === '/library' || pathname === '/roots' || pathname === '/settings';
+}
 
 const viewByPath = new Map<string, View>([
   ['/library', 'Library'],
@@ -128,6 +134,7 @@ function App() {
   const [notice, setNotice] = useAtom(noticeAtom);
   const [error, setError] = useAtom(errorAtom);
   const [batchNavigationLocked, setBatchNavigationLocked] = useAtom(batchNavigationLockAtom);
+  const setActiveRoute = useSetAtom(activeRouteAtom);
   const configHydrated = useRef(false);
   const configQuery = useQuery({
     queryKey: desktopConfigQueryKey,
@@ -222,6 +229,10 @@ function App() {
   const batchCancelled = useRef(false);
   const batchWait = useRef<{ timer: ReturnType<typeof setTimeout>; resolve: () => void } | null>(null);
   const refreshCurrentRef = useRef<() => Promise<void>>(() => Promise.resolve());
+
+  useEffect(() => {
+    setActiveRoute(isAppRoutePath(pathname) ? pathname : '/library');
+  }, [pathname, setActiveRoute]);
 
   const navigateToTab = (nextTab: View) => {
     const refreshLibrary = shouldRefreshOnTabChange(tab, nextTab, Boolean(config.connection.url));
@@ -1566,9 +1577,15 @@ if (!root) {
   throw new Error('Could not find the renderer root element.');
 }
 const rootRoute = createRootRoute({ component: App });
-const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: 'library', component: () => null });
-const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'roots', component: () => null });
-const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'settings', component: () => null });
+const guardRouteChange = ({ location }: { location: { pathname: string } }) => {
+  const currentRoute = appStateStore.get(activeRouteAtom);
+  if (appStateStore.get(batchNavigationLockAtom) && location.pathname !== currentRoute) {
+    return redirect({ to: currentRoute });
+  }
+};
+const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: 'library', beforeLoad: guardRouteChange, component: () => null });
+const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'roots', beforeLoad: guardRouteChange, component: () => null });
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'settings', beforeLoad: guardRouteChange, component: () => null });
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
@@ -1583,7 +1600,7 @@ declare module '@tanstack/react-router' {
 
 createRoot(root).render(
   <QueryClientProvider client={queryClient}>
-    <JotaiProvider>
+    <JotaiProvider store={appStateStore}>
       <RouterProvider router={router} />
     </JotaiProvider>
   </QueryClientProvider>,
