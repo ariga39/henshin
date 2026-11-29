@@ -2,8 +2,9 @@ packages:
   - "apps/desktop"
 
 # Required native/binary build scripts. Explicit booleans for the pinned pnpm 11
-# `allowBuilds` form; electron downloads its runtime, esbuild links its binary.
+# `allowBuilds` form; Electron, esbuild, and Storybook's watcher need their binaries.
 allowBuilds:
+  '@parcel/watcher': true
   electron: true
   electron-winstaller: false
   esbuild: true

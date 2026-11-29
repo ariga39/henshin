@@ -66,7 +66,11 @@ From the repository root, use Node.js 24.19.0 or newer and pnpm 11 to install, b
 pnpm install --frozen-lockfile
 pnpm --filter @henshin/desktop build
 pnpm --filter @henshin/desktop start
+pnpm --filter @henshin/desktop storybook
+pnpm --filter @henshin/desktop storybook:build
 ```
+
+The interactive Storybook opens at `http://localhost:6006`. Its static build is written to `apps/desktop/storybook-static/`.
 
 In Settings, enter the running server’s HTTP address and bearer token. Map a library root to its folder on this device and select a local reader to open books.
 

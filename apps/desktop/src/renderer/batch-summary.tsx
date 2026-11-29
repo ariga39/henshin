@@ -1,0 +1,46 @@
+import { Card } from '@/components/ui/card';
+import type { EhBatchProgress } from './libraryState.js';
+
+function progressMessage(progress: EhBatchProgress): string {
+  if (progress.running && progress.preparing) {
+    return progress.cancelRequested
+      ? 'Cancelling before the first lookup.'
+      : 'Reading current server lookup settings…';
+  }
+
+  if (progress.running && progress.cancelRequested) {
+    return `Finishing the current lookup; no further books will start (${progress.processed} of ${progress.total} complete).`;
+  }
+
+  if (progress.running && progress.currentTitle) {
+    return `Processing ${progress.processed + 1} of ${progress.total}: ${progress.currentTitle}`;
+  }
+
+  if (progress.running) {
+    return `Completed ${progress.processed} of ${progress.total}; waiting before the next book.`;
+  }
+
+  if (progress.error) {
+    return `Batch could not start: ${progress.error}`;
+  }
+  if (progress.blocked) {
+    return `Stopped after an upstream access or rate block (${progress.processed} of ${progress.total} books).`;
+  }
+  if (progress.cancelled) {
+    return `Cancelled after ${progress.processed} of ${progress.total} books.`;
+  }
+  return `Completed ${progress.processed} of ${progress.total} books.`;
+}
+
+export function BatchSummary({ progress }: { progress: EhBatchProgress }) {
+  return (
+    <section role="status" aria-live="polite">
+      <Card className="batch-summary">
+        <p>{progressMessage(progress)}</p>
+        {!!progress.results.length && (
+          <ul>{progress.results.map((result) => <li key={result.id}>{result.title} — {result.message}</li>)}</ul>
+        )}
+      </Card>
+    </section>
+  );
+}
