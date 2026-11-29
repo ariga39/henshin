@@ -25,7 +25,8 @@ type EhCandidate = { gid: string; token: string; domain: string; url: string; ti
 type EhSettings = EhSettingsValues & { credentialsConfigured: boolean };
 type Config = DesktopConfigView;
 type RootRouteContext = { confirmDraftDiscard: () => boolean };
-const confirmDraftDiscardRef: { current: () => boolean } = { current: () => true };
+type ConfirmDraftDiscardRef = { current: () => boolean };
+const confirmDraftDiscardRef: ConfirmDraftDiscardRef = { current: () => true };
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 async function call<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
