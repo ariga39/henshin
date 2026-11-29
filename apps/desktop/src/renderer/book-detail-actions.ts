@@ -1,5 +1,5 @@
 import type { createStore } from 'jotai';
-import { bookDetailLookupQueryAtom, bookDetailSessionAtom, lookupSessionAtom } from './book-detail-state.js';
+import { bookDetailLookupQueryAtom, bookDetailSessionAtom, entryDraftAtom, lookupSessionAtom } from './book-detail-state.js';
 
 type DetailStore = ReturnType<typeof createStore>;
 
@@ -29,9 +29,10 @@ export function activateDetailOrigin(store: DetailStore, origin: string): void {
 }
 
 export function activateBookSelection(store: DetailStore, origin: string, entryId: string | null): void {
+  const active = store.get(bookDetailSessionAtom);
+  if (active.origin === origin && active.entryId === entryId) { return; }
   activateDetailOrigin(store, origin);
   const current = store.get(bookDetailSessionAtom);
-  if (current.entryId === entryId) { return; }
   store.set(bookDetailSessionAtom, {
     ...current,
     entryId,
@@ -40,6 +41,7 @@ export function activateBookSelection(store: DetailStore, origin: string, entryI
     versionGeneration: current.versionGeneration + 1,
   });
   resetLookup(store);
+  store.set(entryDraftAtom, null);
 }
 
 export function activateBookVersion(store: DetailStore, origin: string, entryId: string, versionId: string): void {
@@ -82,4 +84,15 @@ export function isCurrentBookDetailAction(store: DetailStore, scope: BookDetailA
     && (scope.versionId === undefined || (
       scope.versionId === current.versionId && scope.versionGeneration === current.versionGeneration
     ));
+}
+
+export function confirmBookDetailDraftDiscard(store: DetailStore): boolean {
+  return !store.get(entryDraftAtom)?.dirty || window.confirm('Discard unsaved personal changes?');
+}
+
+export function resetBookDetailState(store: DetailStore): void {
+  activateBookSelection(store, '', null);
+  store.set(bookDetailLookupQueryAtom, '');
+  store.set(entryDraftAtom, null);
+  store.set(lookupSessionAtom, { scope: null, pending: false, candidates: [], message: '' });
 }

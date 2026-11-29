@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import { useRouteContext } from '@tanstack/react-router';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect } from 'react';
 import { Button } from '../components/ui/button.js';
@@ -9,7 +8,7 @@ import {
   selectedEntryIdAtom,
   selectedVersionIdAtom,
 } from './book-detail-state.js';
-import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
+import { activateBookSelection, activateBookVersion, confirmBookDetailDraftDiscard } from './book-detail-actions.js';
 import { canAttachSingleVersionSource, entryDraft, effectiveTitle, refreshEntryDraft } from './libraryState.js';
 import { defaultVersionId } from '../shared/versions.js';
 import { entryDetailQueryOptions } from './queryOptions.js';
@@ -19,8 +18,6 @@ import { BookDetailPersonal } from './book-detail-personal.js';
 import { BookDetailAttachment } from './book-detail-attachment.js';
 import { BookDetailFiles } from './book-detail-files.js';
 
-export { bookDetailLookupQueryAtom, entryDraftAtom, lookupSessionAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './book-detail-state.js';
-
 export function BookDetail({ serverOrigin }: { serverOrigin: string }) {
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   if (!selectedEntryId) { return null; }
@@ -28,7 +25,6 @@ export function BookDetail({ serverOrigin }: { serverOrigin: string }) {
 }
 
 function SelectedBookDetail({ serverOrigin, entryId }: { serverOrigin: string; entryId: string }) {
-  const { confirmDraftDiscard } = useRouteContext({ from: '__root__' });
   const store = useStore();
   const setDraft = useSetAtom(entryDraftAtom);
   const versionId = useAtomValue(selectedVersionIdAtom);
@@ -60,9 +56,8 @@ function SelectedBookDetail({ serverOrigin, entryId }: { serverOrigin: string; e
     </Card>;
   }
   const close = () => {
-    if (!confirmDraftDiscard()) { return; }
+    if (!confirmBookDetailDraftDiscard(store)) { return; }
     activateBookSelection(store, serverOrigin, null);
-    setDraft(null);
   };
   const cover = selectedVersion.coverKey ? `henshin-cover://${encodeURIComponent(selectedVersion.coverKey)}` : undefined;
 

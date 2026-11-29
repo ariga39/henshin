@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
 import { ehBatchProgressAtom } from './library-batch-state.js';
-import { errorAtom, noticeAtom } from './appState.js';
+import { errorAtom, noticeAtom } from './shellState.js';
 import { attachVersionBody, attachVersionPath } from '../shared/versions.js';
 import { bookDetailGalleryMutationKeyAtom, entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';

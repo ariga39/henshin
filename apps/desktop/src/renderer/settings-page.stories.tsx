@@ -106,7 +106,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Connection: Story = {
-  render: () => <div className="content"><ConnectionSettings confirmDraftDiscard={() => true} /></div>,
+  render: () => <div className="content"><ConnectionSettings /></div>,
 };
 export const GalleryPreferencesAndCredentials: Story = {
   render: () => <div className="content max-w-2xl"><EhSettings /></div>,

@@ -1,4 +1,5 @@
 import { atom } from 'jotai';
+import type { createStore } from 'jotai';
 import { currentLibraryFilters } from './libraryState.js';
 
 export const librarySearchTextAtom = atom('');
@@ -10,6 +11,18 @@ export const libraryStatusAtom = atom('active');
 export const librarySortAtom = atom('added');
 export const libraryOffsetAtom = atom(0);
 export const libraryEhBindSourceAtom = atom<'' | 'auto'>('');
+
+export function resetLibraryBrowseState(store: ReturnType<typeof createStore>): void {
+  store.set(librarySearchTextAtom, '');
+  store.set(libraryQueryAtom, '');
+  store.set(libraryIncludeTagsAtom, []);
+  store.set(libraryExcludeTagsAtom, []);
+  store.set(libraryRootIdAtom, '');
+  store.set(libraryStatusAtom, 'active');
+  store.set(librarySortAtom, 'added');
+  store.set(libraryOffsetAtom, 0);
+  store.set(libraryEhBindSourceAtom, '');
+}
 
 export const libraryCurrentFiltersAtom = atom((get) => currentLibraryFilters({
   query: get(libraryQueryAtom),
