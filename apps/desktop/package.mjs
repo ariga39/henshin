@@ -29,7 +29,7 @@ function run(command, args, options = {}) {
 }
 
 run(process.execPath, ['build.mjs']);
-await build({ projectDir: appDir, publish: 'never' });
+await build({ projectDir: appDir });
 
 const ext = platform === 'linux' ? 'AppImage' : 'zip';
 const artifactPlatform = platform === 'darwin' ? 'darwin' : platform === 'win' ? 'windows' : 'linux';
