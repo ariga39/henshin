@@ -190,5 +190,5 @@ function LibraryRoute() {
   let serverOrigin = '';
   try { serverOrigin = new URL(config.data?.connection.url ?? '').origin; }
   catch { /* No server URL is configured yet. */ }
-  return <LibraryPage serverOrigin={serverOrigin} connected={Boolean(config.data?.connection.url)} />;
+  return <LibraryPage serverOrigin={serverOrigin} connected={Boolean(config.data?.connection.url)} tokenConfigured={Boolean(config.data?.connection.tokenConfigured)} />;
 }

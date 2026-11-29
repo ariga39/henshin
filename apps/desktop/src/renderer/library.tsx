@@ -49,7 +49,7 @@ export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect,
   </article>;
 }
 
-export function LibraryPage({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
+export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serverOrigin: string; connected: boolean; tokenConfigured: boolean }) {
   const queryClient = useQueryClient();
   const store = useStore();
   const { confirmDraftDiscard } = useRouteContext({ from: '__root__' });
@@ -120,7 +120,7 @@ export function LibraryPage({ serverOrigin, connected }: { serverOrigin: string;
     setEntryDraft(null);
   };
 
-  const runBatch = () => void runEhLookupBatchForPage({ origin: serverOrigin, filters, queryClient, store });
+  const runBatch = () => void runEhLookupBatchForPage({ origin: serverOrigin, filters, queryClient, store, tokenConfigured });
 
   return <main className="content">
     <div className="row batch-toolbar">
@@ -130,7 +130,7 @@ export function LibraryPage({ serverOrigin, connected }: { serverOrigin: string;
       <span className="muted">{selectedIds.length} selected on this page</span>
       {batchBusy
         ? <Button type="button" variant="destructive" onClick={cancelEhLookupBatch}>Cancel batch</Button>
-        : <Button type="button" disabled={!connected || selectedIds.length === 0 || entriesQuery.isPlaceholderData} onClick={runBatch}>Look up selected</Button>}
+        : <Button type="button" disabled={!connected || !tokenConfigured || selectedIds.length === 0 || entriesQuery.isPlaceholderData} onClick={runBatch}>Look up selected</Button>}
     </div>
     {batchProgress && <BatchSummary progress={batchProgress} />}
     <div className="toolbar search-toolbar">
@@ -171,7 +171,7 @@ export function LibraryPage({ serverOrigin, connected }: { serverOrigin: string;
       <select aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
         <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
       </select>
-      <Button type="button" variant="outline" onClick={() => void entriesQuery.refetch()}>Refresh</Button>
+      <Button type="button" variant="outline" onClick={() => void queryClient.refetchQueries({ queryKey: ['server', serverOrigin], type: 'active' })}>Refresh</Button>
     </div>
 
     {entriesQuery.isError ? <div className="empty notice error" role="alert">Could not load library: {entriesQuery.error instanceof Error ? entriesQuery.error.message : String(entriesQuery.error)}</div>

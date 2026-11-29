@@ -18,6 +18,7 @@ type BatchOptions = {
   filters: LibraryFilters;
   queryClient: QueryClient;
   store: ReturnType<typeof createStore>;
+  tokenConfigured: boolean;
 };
 
 const wait = (milliseconds: number) => new Promise<void>((resolve) => {
@@ -44,8 +45,8 @@ export function cancelEhLookupBatch(): void {
   wait.resolve();
 }
 
-export async function runEhLookupBatchForPage({ origin, filters, queryClient, store }: BatchOptions): Promise<void> {
-  if (running) { return; }
+export async function runEhLookupBatchForPage({ origin, filters, queryClient, store, tokenConfigured }: BatchOptions): Promise<void> {
+  if (!tokenConfigured || running) { return; }
   const selected = new Set(store.get(batchSelectedIdsAtom));
   const page = queryClient.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(entriesQueryOptions(origin, filters).queryKey);
   const entries = (page?.entries ?? []).filter((entry) => selected.has(entry.id));

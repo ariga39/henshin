@@ -119,9 +119,12 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       if (!isCurrentBookDetailAction(scope)) { throw new Error('The selected book changed before its details were saved.'); }
       return call<LibraryEntry>(entryPath(scope.entryId), 'PATCH', patch);
     },
-    onSuccess: (updated, variables) => {
+    onSuccess: async (updated, variables) => {
       if (!isCurrentBookDetailAction(variables.scope)) { return; }
-      queryClient.setQueryData(entryDetailQueryKey(variables.scope.origin, variables.scope.entryId), (current: LibraryEntry | undefined) =>
+      const detailKey = entryDetailQueryKey(variables.scope.origin, variables.scope.entryId);
+      await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+      if (!isCurrentBookDetailAction(variables.scope)) { return; }
+      queryClient.setQueryData(detailKey, (current: LibraryEntry | undefined) =>
         current ? { ...updated, versions: current.versions } : updated,
       );
       setDraft(entryDraft(updated));
