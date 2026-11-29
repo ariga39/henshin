@@ -9,6 +9,8 @@ use std::{
 };
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 
+const MAX_CONCURRENT_COVER_GENERATIONS: usize = 2;
+
 pub struct AppState {
     pub data_dir: PathBuf,
     pub covers_dir: PathBuf,
@@ -17,7 +19,10 @@ pub struct AppState {
     pub db: Mutex<Connection>,
     pub scans: Mutex<HashMap<String, scanner::ScanState>>,
     pub scan_gate: Arc<Semaphore>,
+    pub cover_generation_gate: Arc<Semaphore>,
     cover_locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    #[cfg(test)]
+    pub(crate) cover_generation_test_hook: Mutex<Option<CoverGenerationTestHook>>,
     pub eh: eh::EhClient,
     pub eh_settings: Mutex<EhSettings>,
     _lock: fs::File,
@@ -139,7 +144,10 @@ impl AppState {
             db: Mutex::new(connection),
             scans: Mutex::new(HashMap::new()),
             scan_gate: Arc::new(Semaphore::new(1)),
+            cover_generation_gate: Arc::new(Semaphore::new(MAX_CONCURRENT_COVER_GENERATIONS)),
             cover_locks: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            cover_generation_test_hook: Mutex::new(None),
             eh: eh::EhClient::new("https://e-hentai.org", "https://api.e-hentai.org/api.php")?,
             eh_settings: Mutex::new(eh_settings),
             _lock: lock,
@@ -156,6 +164,13 @@ impl AppState {
         locks.insert(version_id.to_owned(), Arc::downgrade(&lock));
         lock
     }
+}
+
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct CoverGenerationTestHook {
+    pub started: Arc<std::sync::Barrier>,
+    pub resume: Arc<std::sync::Barrier>,
 }
 
 #[cfg(unix)]

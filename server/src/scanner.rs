@@ -591,7 +591,13 @@ fn process_one(
         }
         return Ok(false);
     }
-    let cover = match cover::extract(path, &state.covers_dir, &id, modified, size) {
+    let cover_result = {
+        let _generation_permit = Arc::clone(&state.cover_generation_gate)
+            .blocking_acquire_owned()
+            .map_err(|_| "cover generation is unavailable")?;
+        cover::extract(path, &state.covers_dir, &id, modified, size)
+    };
+    let cover = match cover_result {
         Ok(cover) => cover,
         Err(error) if !is_new => {
             record_index_failure(
