@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Provider as JotaiProvider, createStore, useAtom, useAtomValue } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRouteWithContext, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
-import { batchNavigationLockAtom, entryDraftAtom, errorAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, noticeAtom, selectedEntryIdAtom } from './appState.js';
+import { batchNavigationLockAtom, errorAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, noticeAtom } from './appState.js';
 import { RootsScansPage } from './roots-scans.js';
 import { currentLibraryFilters, scanObservation, shouldRefreshSelectedOnTabChange } from './libraryState.js';
 import type { View } from './libraryState.js';
@@ -12,6 +12,7 @@ import { SettingsPage } from './settings-page.js';
 import { desktopConfigQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, fetchFreshQuery, scansQueryOptions, tagsQueryKey } from './queryOptions.js';
 import { LibraryPage } from './library.js';
 import { activateDetailOrigin } from './book-detail-actions.js';
+import { entryDraftAtom, selectedEntryIdAtom } from './book-detail.js';
 
 declare global {
   interface Window {

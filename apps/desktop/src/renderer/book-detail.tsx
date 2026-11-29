@@ -1,9 +1,10 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouteContext } from '@tanstack/react-router';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Card } from '../components/ui/card.js';
-import { batchSelectedIdsAtom, bookDetailLookupQueryAtom, ehBatchProgressAtom, entryDraftAtom, errorAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, noticeAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './appState.js';
+import { batchSelectedIdsAtom, ehBatchProgressAtom, errorAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, noticeAtom } from './appState.js';
+import { bookDetailLookupQueryAtom, entryDraftAtom, lookupSessionAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { BookDetailPanelView } from './book-detail-panel.js';
 import type { DetailAttachCandidate, DetailGalleryCandidate, DetailVersionView } from './book-detail-panel.js';
@@ -39,10 +40,12 @@ function toAttachCandidate(entry: LibraryEntry): DetailAttachCandidate {
   return { id: entry.id, title: entry.effectiveTitle || effectiveTitle(entry), status: entry.status, relativePath: entry.relativePath };
 }
 
+export { bookDetailLookupQueryAtom, entryDraftAtom, lookupSessionAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './book-detail-state.js';
+
 export function BookDetailPanel({ serverOrigin }: { serverOrigin: string }) {
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   if (!selectedEntryId) { return null; }
-  return <SelectedBookDetailPanel key={selectedEntryId} serverOrigin={serverOrigin} selectedEntryId={selectedEntryId} />;
+  return <SelectedBookDetailPanel serverOrigin={serverOrigin} selectedEntryId={selectedEntryId} />;
 }
 
 function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrigin: string; selectedEntryId: string }) {
@@ -70,10 +73,10 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   const [lookupQuery, setLookupQuery] = useAtom(bookDetailLookupQueryAtom);
   const [lookupSite, setLookupSite] = useState<'' | 'e-hentai.org' | 'exhentai.org'>('');
   const [bindUrl, setBindUrl] = useState('');
-  const [candidates, setCandidates] = useState<Array<DetailGalleryCandidate>>([]);
-  const [lookupMessage, setLookupMessage] = useState('');
+  const [lookupSession, setLookupSession] = useAtom(lookupSessionAtom);
   const [attachQuery, setAttachQuery] = useState('');
   const [submittedAttachQuery, setSubmittedAttachQuery] = useState('');
+  const previousScope = useRef('');
 
   const detail = detailQuery.data;
   const versions = detail ? detailVersions(detail) : [];
@@ -83,6 +86,23 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       : defaultVersionId(detail.id, versions)
     : '';
   const selectedVersion = versions.find((version) => version.versionId === resolvedVersionId);
+  const lookupMatchesSelection = lookupSession.scope?.origin === serverOrigin
+    && lookupSession.scope.entryId === selectedEntryId && lookupSession.scope.versionId === resolvedVersionId;
+  const candidates = lookupMatchesSelection ? lookupSession.candidates : [];
+  const lookupMessage = lookupMatchesSelection ? lookupSession.message : '';
+
+  useEffect(() => {
+    const nextScope = `${serverOrigin}\u0000${selectedEntryId}\u0000${resolvedVersionId}`;
+    if (previousScope.current && previousScope.current !== nextScope) {
+      setTagInput('');
+      setLookupSite('');
+      setBindUrl('');
+      setLookupSession({ scope: null, pending: false, candidates: [], message: '' });
+      setAttachQuery('');
+      setSubmittedAttachQuery('');
+    }
+    previousScope.current = nextScope;
+  }, [resolvedVersionId, selectedEntryId, serverOrigin, setLookupSession]);
 
   useEffect(() => {
     if (!detail || !selectedEntryId || detail.id !== selectedEntryId) { return; }
@@ -210,12 +230,11 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       if (!isCurrentBookDetailAction(variables.scope)) { return; }
       if (result.entry && !await refetchSelectedDetail(variables.scope)) { return; }
       if (!isCurrentBookDetailAction(variables.scope)) { return; }
-      setCandidates(result.candidates);
-      setLookupMessage(ehLookupMessage(result.autoBound, result.candidates.length));
+      setLookupSession({ scope: { origin: variables.scope.origin, entryId: variables.scope.entryId, versionId: variables.scope.versionId ?? '' }, pending: false, candidates: result.candidates, message: ehLookupMessage(result.autoBound, result.candidates.length) });
       if (result.entry) { await Promise.all([invalidateLibrary(variables.scope.origin), invalidateTags(variables.scope.origin)]); }
     },
     onError: (cause, variables) => {
-      if (isCurrentBookDetailAction(variables.scope)) { setLookupMessage(errorMessage(cause)); }
+      if (isCurrentBookDetailAction(variables.scope)) { setLookupSession({ scope: { origin: variables.scope.origin, entryId: variables.scope.entryId, versionId: variables.scope.versionId ?? '' }, pending: false, candidates: [], message: errorMessage(cause) }); }
     },
   });
 
@@ -248,11 +267,10 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
         versionId,
         updated.ehBindSource,
       );
-      setCandidates([]);
       setBindUrl('');
-      setLookupMessage(updated.ehError || (removedFromAutoFilter
+      setLookupSession({ scope: null, pending: false, candidates: [], message: updated.ehError || (removedFromAutoFilter
         ? 'Manual match saved; this entry no longer matches the auto-matched filter.'
-        : 'Gallery binding saved.'));
+        : 'Gallery binding saved.') });
       if (removedFromAutoFilter) {
         setBatchSelectedIds((ids) => ids.filter((id) => id !== variables.scope.entryId));
         const activeOffset = store.get(libraryOffsetAtom);
@@ -261,7 +279,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       await Promise.all([invalidateLibrary(variables.scope.origin), invalidateTags(variables.scope.origin)]);
     },
     onError: (cause, variables) => {
-      if (isCurrentBookDetailAction(variables.scope)) { setLookupMessage(errorMessage(cause)); }
+      if (isCurrentBookDetailAction(variables.scope)) { setLookupSession((current) => ({ ...current, pending: false, message: errorMessage(cause) })); }
     },
   });
 
@@ -275,10 +293,10 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       const versionId = scope.versionId;
       if (!isCurrentBookDetailAction(scope) || !versionId) { return; }
       if (!await refetchSelectedDetail(scope)) { return; }
-      setLookupMessage(updated.ehError || 'Metadata refreshed.');
+      setLookupSession((current) => ({ ...current, message: updated.ehError || 'Metadata refreshed.' }));
       await Promise.all([invalidateLibrary(scope.origin), invalidateTags(scope.origin)]);
     },
-    onError: (cause, scope) => { if (isCurrentBookDetailAction(scope)) { setLookupMessage(errorMessage(cause)); } },
+    onError: (cause, scope) => { if (isCurrentBookDetailAction(scope)) { setLookupSession((current) => ({ ...current, pending: false, message: errorMessage(cause) })); } },
   });
 
   const attachMutation = useMutation({
@@ -318,7 +336,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   });
 
   const setSelectedEntryIdAtom = useSetAtom(selectedEntryIdAtom);
-  const lookupBusy = Boolean(batchProgress?.running) || lookupMutation.isPending || bindMutation.isPending || refreshMutation.isPending;
+  const lookupBusy = Boolean(batchProgress?.running) || (lookupMatchesSelection && lookupSession.pending) || lookupMutation.isPending || bindMutation.isPending || refreshMutation.isPending;
   if (!selectedEntryId) { return null; }
   if (detailQuery.isPending && !detail) { return <Card className="my-3 p-5" role="status">Loading book details…</Card>; }
   if (!detail || !selectedVersion) {
@@ -333,8 +351,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   const selectVersion = (versionId: string) => {
     activateBookVersion(serverOrigin, detail.id, versionId);
     setSelectedVersionId(versionId);
-    setCandidates([]);
-    setLookupMessage('');
+    setLookupSession({ scope: null, pending: false, candidates: [], message: '' });
     setBindUrl('');
     setLookupQuery('');
     setLookupSite('');
@@ -401,8 +418,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     onLookupQueryChange={setLookupQuery}
     onLookupSiteChange={setLookupSite}
     onLookup={(mode) => {
-      setCandidates([]);
-      setLookupMessage('');
+      setLookupSession({ scope: { origin: serverOrigin, entryId: detail.id, versionId: selectedVersion.versionId }, pending: true, candidates: [], message: '' });
       lookupMutation.mutate({ scope: scopeForVersion(), mode, query: lookupQuery, site: lookupSite, hasBinding: Boolean(selectedVersion.ehGid && selectedVersion.ehToken) });
       setLookupSite('');
     }}

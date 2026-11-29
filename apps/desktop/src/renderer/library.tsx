@@ -5,7 +5,8 @@ import { useRouteContext } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
 import { BookDetailPanel } from './book-detail.js';
 import { activateBookSelection } from './book-detail-actions.js';
-import { batchSelectedIdsAtom, bookDetailLookupQueryAtom, ehBatchProgressAtom, entryDraftAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './appState.js';
+import { batchSelectedIdsAtom, ehBatchProgressAtom } from './appState.js';
+import { bookDetailLookupQueryAtom, entryDraftAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './book-detail.js';
 import {
   libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom,
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
