@@ -31,7 +31,8 @@ export function createCoverRequestHandler(
         headers: { Authorization: `Bearer ${connection.token}` },
         signal: AbortSignal.timeout(15_000),
       });
-      return new Response(response.body, { status: response.status, headers: { 'Content-Type': response.headers.get('content-type') ?? 'image/jpeg' } });
+      const body = await response.arrayBuffer();
+      return new Response(body, { status: response.status, headers: { 'Content-Type': response.headers.get('content-type') ?? 'image/jpeg' } });
     } catch (error) {
       const message = error instanceof DOMException && error.name === 'TimeoutError'
         ? 'The cover request timed out. Check the Henshin server and try again.'

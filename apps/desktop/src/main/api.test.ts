@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { request } from './api.js';
+import { request, requestTimeoutMs, API_REQUEST_TIMEOUT_MS, EH_OPERATION_TIMEOUT_MS } from './api.js';
+
+void test('uses finite request budgets that cover supported per-entry EH server paths', () => {
+  assert.equal(requestTimeoutMs('/api/roots'), API_REQUEST_TIMEOUT_MS);
+  assert.equal(requestTimeoutMs('/api/covers/key.jpg'), API_REQUEST_TIMEOUT_MS);
+  for (const resource of ['entries', 'versions']) {
+    for (const operation of ['lookup', 'bind', 'refresh']) {
+      assert.equal(requestTimeoutMs(`/api/${resource}/version-id/eh-${operation}`), EH_OPERATION_TIMEOUT_MS);
+    }
+  }
+});
 
 void test('API bridge sends bearer authorization only to the configured origin', async () => {
   const original = globalThis.fetch;
@@ -129,6 +139,26 @@ void test('generic API requests leave response fields unchanged', async () => {
     assert.deepEqual(stats, { open_count: 7, last_opened_at: 1_795_697_000 });
   } finally {
     globalThis.fetch = original;
+  }
+});
+
+void test('reports a timeout when successful response headers arrive but the JSON body stalls', async () => {
+  const originalFetch = globalThis.fetch;
+  const controller = new AbortController();
+  controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  try {
+    globalThis.fetch = (async (_input, init) => {
+      assert.equal(init?.signal, controller.signal);
+      const response = new Response('{}');
+      Object.defineProperty(response, 'json', { value: async () => { throw controller.signal.reason; } });
+      return response;
+    });
+    await assert.rejects(
+      request({ url: 'http://server', token: 'test-token' }, '/api/health', { signal: controller.signal }),
+      /The Henshin server request timed out/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 

@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { ehSettingsUpdateBody } from '../domain/library-state.js';
 import type { EhSettingsValues } from '../domain/library-state.js';
-import { desktopConfigQueryOptions, ehSettingsQueryKey, ehSettingsQueryOptions } from '../domain/query-options.js';
+import { desktopConfigQueryOptions, ehSettingsQueryKey, ehSettingsQueryOptions, entriesQueryPrefix, entryDetailsQueryPrefix } from '../domain/query-options.js';
 import type { EhSettings } from '../domain/query-options.js';
 import { ehDefaults, ehDraftAtom, rebaseEhDraftForOrigin, resetEhDraftForOrigin } from './eh-settings-state.js';
 import { emptyConfig, errorMessage, Field, Check } from './settings-common.js';
@@ -16,7 +16,8 @@ export function EhSettings() {
   const configQuery = useQuery(desktopConfigQueryOptions());
   const config = configQuery.data ?? emptyConfig;
   const origin = getServerOrigin(config.connection.url);
-  const settingsQuery = useQuery(ehSettingsQueryOptions(origin));
+  const connected = Boolean(origin && config.connection.tokenConfigured);
+  const settingsQuery = useQuery({ ...ehSettingsQueryOptions(origin), enabled: connected });
   const [draft, setDraft] = useAtom(ehDraftAtom);
   const [cookie, setCookie] = useState('');
   const [message, setMessage] = useState('');
@@ -75,8 +76,8 @@ export function EhSettings() {
       if (activeOrigin.current !== requestOrigin || generation.current !== requestGeneration) { return; }
       queryClient.setQueryData(ehSettingsQueryKey(requestOrigin), updated);
       if ('preferOriginalTitle' in body) {
-        await queryClient.invalidateQueries({ queryKey: ['server', requestOrigin, 'entries'] });
-        await queryClient.invalidateQueries({ queryKey: ['server', requestOrigin, 'entry'] });
+        await queryClient.invalidateQueries({ queryKey: entriesQueryPrefix(requestOrigin) });
+        await queryClient.invalidateQueries({ queryKey: entryDetailsQueryPrefix(requestOrigin) });
       }
       setDraft((current) => rebaseEhDraftForOrigin(
         current,
@@ -107,8 +108,9 @@ export function EhSettings() {
       <CardDescription>Choose how Henshin looks up and refreshes gallery metadata.</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-4">
-      {settingsQuery.isPending && <p role="status" className="text-sm text-stone-500">Loading lookup settings…</p>}
-      {settingsQuery.isError && <p role="alert" className="text-sm text-destructive">Could not load lookup settings: {errorMessage(settingsQuery.error)}</p>}
+      {!connected && <p className="text-sm text-stone-500">Connect to a server to load lookup settings.</p>}
+      {connected && settingsQuery.isPending && <p role="status" className="text-sm text-stone-500">Loading lookup settings…</p>}
+      {connected && settingsQuery.isError && <p role="alert" className="text-sm text-destructive">Could not load lookup settings: {errorMessage(settingsQuery.error)}</p>}
       <Field label="Default site">
         <select
           className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"

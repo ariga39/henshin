@@ -263,7 +263,7 @@ Plain `.zip` archives carry no embedded gallery metadata, so candidate lookup ag
 - One server instance is the single source of truth for the library, EH metadata, custom titles, notes, tags, and aggregated open counts.
 - Connecting a second desktop over the LAN requires entering the server URL and shared token, then configuring that desktop's own local root mappings and reader profile in `desktop-config.json`.
 - Edits and open counts persist on the server and appear on other desktops on refresh or navigation.
-- The desktop treats a connection as ready only when both the server URL and bearer token are configured. A URL without a token shows the connection prompt and does not request library data. Saving a changed original-title preference refreshes cached list and selected-book titles. Desktop API and cover requests time out after 15 seconds with a clear error.
+- The desktop treats a connection as ready only when the server URL parses to an origin and a bearer token is configured. Missing or malformed URLs show the connection prompt and do not request library data. Saving a changed original-title preference refreshes cached list and selected-book titles. Ordinary API and cover requests time out after 15 seconds. Per-entry EH lookup, bind, and refresh requests time out after 240 seconds: automatic lookup can make three sequential searches, each with a 20-second upstream request and up to 50 seconds of matched-warning delay, then one 20-second metadata request (230 seconds total worst case).
 
 ### 4.6 Application Database Backup and Archiving
 

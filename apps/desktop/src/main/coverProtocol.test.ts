@@ -57,7 +57,19 @@ void test('uses a finite timeout and reports cover request timeouts clearly', as
     throw new DOMException('The operation timed out.', 'TimeoutError');
   });
   const response = await handle('henshin-cover://covers/book-123-456-789.jpg');
-  assert.ok(signal instanceof AbortSignal);
+  assert.ok(signal);
+  assert.equal(signal.aborted, false);
+  assert.equal(response.status, 503);
+  assert.equal(await response.text(), 'The cover request timed out. Check the Henshin server and try again.');
+});
+
+void test('returns a protocol-level timeout diagnostic when cover response headers arrive before a stalled body', async () => {
+  const handle = createCoverRequestHandler(() => ({ url: 'http://henshin.local', token: 'secret' }), async () =>
+    new Response(new ReadableStream({ start(controller) {
+      controller.error(new DOMException('The operation timed out.', 'TimeoutError'));
+    } })),
+  );
+  const response = await handle('henshin-cover://covers/book-123-456-789.jpg');
   assert.equal(response.status, 503);
   assert.equal(await response.text(), 'The cover request timed out. Check the Henshin server and try again.');
 });

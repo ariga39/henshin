@@ -64,7 +64,15 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       },
     });
     const store = createStore();
-    const config = sampleConfig;
+    const inactiveConnection = scenario === 'Gallery preferences malformed URL' || scenario === 'Mapping malformed URL'
+      ? { url: 'http://[invalid', tokenConfigured: true }
+      : { url: '', tokenConfigured: false };
+    const config = scenario === 'Gallery preferences disconnected'
+      || scenario === 'Gallery preferences malformed URL'
+      || scenario === 'Mapping disconnected'
+      || scenario === 'Mapping malformed URL'
+      ? { ...sampleConfig, connection: inactiveConnection }
+      : sampleConfig;
     const reader = scenario === 'Reader' ? sampleReader : createInitialReaderDraft().reader;
     const ehSettings = scenario === 'Gallery Preferences And Credentials'
       ? sampleEhSettings
@@ -73,7 +81,7 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
     queryClient.setQueryData(desktopConfigQueryKey, config);
     const rootsKey = rootsQueryOptions(origin).queryKey;
     const ehSettingsKey = ehSettingsQueryOptions(origin).queryKey;
-    queryClient.setQueryData(rootsKey, [sampleRoot]);
+    queryClient.setQueryData(rootsKey, scenario === 'Mapping empty' ? [] : [sampleRoot]);
     queryClient.setQueryData(ehSettingsKey, sampleEhSettings);
     if (scenario === 'Mapping loading') {
       const query = queryClient.getQueryCache().find({ queryKey: rootsKey });
@@ -137,10 +145,22 @@ export const GalleryPreferencesRequestFailed: Story = {
   name: 'Gallery preferences request failed',
   render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
 };
+export const GalleryPreferencesDisconnected: Story = {
+  name: 'Gallery preferences disconnected',
+  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+};
+export const GalleryPreferencesMalformedURL: Story = {
+  name: 'Gallery preferences malformed URL',
+  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+};
 export const Reader: Story = {
   render: () => <div className="pt-6"><ReaderSettings /></div>,
 };
 export const Mapping: Story = {
+  render: () => <div className="pt-6"><RootMappings /></div>,
+};
+export const MappingEmpty: Story = {
+  name: 'Mapping empty',
   render: () => <div className="pt-6"><RootMappings /></div>,
 };
 export const MappingLoading: Story = {
@@ -149,5 +169,13 @@ export const MappingLoading: Story = {
 };
 export const MappingRequestFailed: Story = {
   name: 'Mapping request failed',
+  render: () => <div className="pt-6"><RootMappings /></div>,
+};
+export const MappingDisconnected: Story = {
+  name: 'Mapping disconnected',
+  render: () => <div className="pt-6"><RootMappings /></div>,
+};
+export const MappingMalformedURL: Story = {
+  name: 'Mapping malformed URL',
   render: () => <div className="pt-6"><RootMappings /></div>,
 };
