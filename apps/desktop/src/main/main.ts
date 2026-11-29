@@ -6,7 +6,8 @@ import { connectionForSave, emptyConfig, readConfig, writeConfig } from './confi
 import type { DesktopConfig } from './config.js';
 import type { DesktopConfigInput, DesktopConfigView, EntryToOpen, ReaderProfile } from '../shared/ipc.js';
 import { installExternalNavigationPolicy } from './externalLinks.js';
-import { request, serverApiUrl } from './api.js';
+import { request } from './api.js';
+import { createCoverRequestHandler } from './coverProtocol.js';
 import { resolveLocalPath } from './paths.js';
 import { launchReader } from './reader.js';
 import { versionOpenBody } from '../shared/versions.js';
@@ -32,20 +33,8 @@ async function startApplication() {
     const message = error instanceof Error ? error.message : String(error);
     await dialog.showMessageBox({ type: 'error', title: 'Henshin configuration could not be read', message, detail: 'The app will open with empty settings. Save the connection and local settings to replace the damaged configuration.' });
   }
-  protocol.handle('henshin-cover', async (requestUrl) => {
-    const key = new URL(requestUrl.url).hostname;
-    if (!key || key.includes('/') || key.includes('\\') || key.includes('..')) {
-      return new Response('Invalid cover key', { status: 400 });
-    }
-    if (!config.connection.url || !config.connection.token) {
-      return new Response('Not configured', { status: 401 });
-    }
-    try {
-      const coverUrl = serverApiUrl(config.connection.url, `/api/covers/${encodeURIComponent(key)}`);
-      const response = await fetch(coverUrl, { headers: { Authorization: `Bearer ${config.connection.token}` } });
-      return new Response(response.body, { status: response.status, headers: { 'Content-Type': response.headers.get('content-type') ?? 'image/jpeg' } });
-    } catch { return new Response('Could not reach the Henshin server', { status: 503 }); }
-  });
+  const handleCoverRequest = createCoverRequestHandler(() => config.connection);
+  protocol.handle('henshin-cover', (requestUrl) => handleCoverRequest(requestUrl.url));
   ipcMain.handle('config:get', () => configView());
   ipcMain.handle('config:save', async (_event, value: DesktopConfigInput): Promise<DesktopConfigView> => { config = { ...value, connection: connectionForSave(config.connection, { ...value.connection, token: value.connection.token ?? '' }), mappings: value.mappings, readers: value.readers }; await persist(); return configView(); });
   ipcMain.handle('api:request', async (_event, endpoint: string, method: string = 'GET', body?: unknown) => {
