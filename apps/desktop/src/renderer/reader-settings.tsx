@@ -8,7 +8,7 @@ import { Textarea } from '@/components/ui/textarea';
 import type { ReaderProfile } from '../shared/ipc.js';
 import { noticeAtom, errorAtom } from './appState.js';
 import { desktopConfigQueryOptions } from './queryOptions.js';
-import { createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
+import { applyExecutableSelection, createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
 import { configQueryKey, emptyConfig, errorMessage, Field, Check } from './settings-common.js';
 import type { Config } from './settings-common.js';
 
@@ -77,9 +77,12 @@ export function ReaderSettings({ className }: { className?: string }) {
     }));
   };
   const chooseExecutable = async () => {
+    const selectedReaderId = draft.reader.id;
     try {
       const executable = await window.henshin.chooseExecutable();
-      if (executable) { updateDraft({ ...draft.reader, executable }); }
+      if (executable) {
+        setDraft((current) => applyExecutableSelection(current, selectedReaderId, executable));
+      }
     } catch (error) {
       setError(errorMessage(error));
     }
