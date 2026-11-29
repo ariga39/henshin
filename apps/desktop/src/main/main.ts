@@ -38,14 +38,13 @@ async function hasVisibleAppMarker(webContents: WebContents) {
         return;
       }
       const brand = header.querySelector('div');
-      const nav = header.querySelector('nav');
-      const labels = Array.from(nav?.querySelectorAll('button') ?? []).map(button => button.innerText.trim());
-      const isVisible = element => {
-        if (!element) return false;
-        const bounds = element.getBoundingClientRect();
-        return bounds.width > 0 && bounds.height > 0 && bounds.right > 0 && bounds.bottom > 0 && bounds.left < innerWidth && bounds.top < innerHeight && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-      };
-      resolve(brand?.innerText.trim() === 'Henshin' && isVisible(brand) && isVisible(nav) && ['Library', 'Roots & Scans', 'Settings'].every(label => labels.includes(label)));
+      if (!brand) {
+        resolve(false);
+        return;
+      }
+      const bounds = brand.getBoundingClientRect();
+      const visible = bounds.width > 0 && bounds.height > 0 && bounds.right > 0 && bounds.bottom > 0 && bounds.left < innerWidth && bounds.top < innerHeight && brand.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      resolve(brand.innerText.trim() === 'Henshin' && visible);
     });
   })`);
   return isVisible === true;
