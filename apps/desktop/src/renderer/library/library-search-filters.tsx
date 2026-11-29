@@ -1,0 +1,85 @@
+import React, { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useAtom, useSetAtom } from 'jotai';
+import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom } from './library-browse-state.js';
+import { Button } from '../components/ui/button.js';
+import { Input } from '../components/ui/input.js';
+import { rootsQueryOptions, tagsQueryOptions } from '../domain/query-options.js';
+import { isComposingEnter } from '../domain/library-state.js';
+
+export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
+  const queryClient = useQueryClient();
+  const [searchText, setSearchText] = useAtom(librarySearchTextAtom);
+  const [query, setQuery] = useAtom(libraryQueryAtom);
+  const [includeTags, setIncludeTags] = useAtom(libraryIncludeTagsAtom);
+  const [excludeTags, setExcludeTags] = useAtom(libraryExcludeTagsAtom);
+  const [rootId, setRootId] = useAtom(libraryRootIdAtom);
+  const [status, setStatus] = useAtom(libraryStatusAtom);
+  const [sort, setSort] = useAtom(librarySortAtom);
+  const setOffset = useSetAtom(libraryOffsetAtom);
+  const [ehBindSource, setEhBindSource] = useAtom(libraryEhBindSourceAtom);
+  const [composing, setComposing] = useState(false);
+  const [tagInput, setTagInput] = useState('');
+  const [tagMode, setTagMode] = useState<'include' | 'exclude'>('include');
+  const tagsQuery = useQuery({ ...tagsQueryOptions(serverOrigin), enabled: connected && Boolean(serverOrigin) });
+  const rootsQuery = useQuery({ ...rootsQueryOptions(serverOrigin), enabled: connected && Boolean(serverOrigin) });
+
+  useEffect(() => {
+    if (composing) { return; }
+    const timer = setTimeout(() => {
+      if (query !== searchText.trim()) { setQuery(searchText.trim()); setOffset(0); }
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [query, searchText, composing, setOffset, setQuery]);
+
+  const applySearch = (value = searchText) => { setQuery(value.trim()); setOffset(0); };
+  const addFilterTag = () => {
+    const tag = tagInput.trim();
+    if (!tag) { return; }
+    const target = tagMode === 'include' ? includeTags : excludeTags;
+    const setter = tagMode === 'include' ? setIncludeTags : setExcludeTags;
+    if (!target.includes(tag)) { setter([...target, tag]); }
+    setTagInput('');
+    setOffset(0);
+  };
+
+  return <div className="toolbar search-toolbar">
+    <form className="search-form" onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
+      <Input aria-label="Search titles and filenames" placeholder="Search titles and filenames" value={searchText}
+        onChange={(event) => setSearchText(event.target.value)}
+        onCompositionStart={() => setComposing(true)} onCompositionEnd={(event) => { const value = event.currentTarget.value; setComposing(false); setSearchText(value); applySearch(value); }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && (composing || event.nativeEvent.isComposing)) { event.preventDefault(); return; } if (event.key === 'Enter') { event.preventDefault(); applySearch(); } }} />
+      <Button type="submit">Search</Button>
+      {searchText && <Button type="button" variant="outline" onClick={() => { setSearchText(''); applySearch(''); }}>Clear</Button>}
+    </form>
+    <div className="tag-filter">
+      <select aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value === 'exclude' ? 'exclude' : 'include')}>
+        <option value="include">Include all</option><option value="exclude">Exclude</option>
+      </select>
+      <Input list="tag-suggestions" aria-label="Filter by tag" placeholder="Type a tag and press Enter" value={tagInput}
+        onChange={(event) => setTagInput(event.target.value)} onKeyDown={(event) => { if (isComposingEnter(event.key, event.nativeEvent.isComposing, event.nativeEvent.keyCode)) { return; } if (event.key === 'Enter') { event.preventDefault(); addFilterTag(); } }} />
+      <datalist id="tag-suggestions">{(tagsQuery.data ?? []).map((tag) => <option key={tag} value={tag} />)}</datalist>
+      <Button type="button" variant="outline" onClick={addFilterTag}>Add tag</Button>
+    </div>
+    <div className="chips">
+      {[...includeTags.map((tag) => ({ tag, mode: 'include' as const })), ...excludeTags.map((tag) => ({ tag, mode: 'exclude' as const }))].map(({ tag, mode }) => (
+        <button type="button" key={`${mode}:${tag}`} className="filter-chip" onClick={() => { (mode === 'include' ? setIncludeTags : setExcludeTags)((tags) => tags.filter((item) => item !== tag)); setOffset(0); }}>
+          {mode === 'include' ? '＋' : '−'} {tag} ×
+        </button>
+      ))}
+    </div>
+    <select aria-label="Root" value={rootId} onChange={(event) => { setRootId(event.target.value); setOffset(0); }}>
+      <option value="">All roots</option>{(rootsQuery.data ?? []).map((root) => <option key={root.id} value={root.id}>{root.label}</option>)}
+    </select>
+    <select aria-label="Status" value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
+      <option value="active">Active</option><option value="missing">Missing</option>
+    </select>
+    <select aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { setEhBindSource(event.target.value === 'auto' ? 'auto' : ''); setOffset(0); }}>
+      <option value="">All gallery bindings</option><option value="auto">Auto-matched only</option>
+    </select>
+    <select aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
+      <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
+    </select>
+    <Button type="button" variant="outline" onClick={() => void queryClient.refetchQueries({ queryKey: ['server', serverOrigin], type: 'active' })}>Refresh</Button>
+  </div>;
+}

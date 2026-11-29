@@ -1,0 +1,119 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Decorator, Meta, StoryObj } from '@storybook/react';
+import { createStore, Provider } from 'jotai';
+import { useMemo } from 'react';
+import type { PropsWithChildren } from 'react';
+import { ConnectionSettings } from './connection-settings..js';
+import { connectionDraftAtom } from './connection-settings-state.js';
+import { EhSettings } from './eh-settings..js';
+import { ehDraftAtom, ehDefaults } from './eh-settings-state.js';
+import { desktopConfigQueryKey, ehSettingsQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
+import type { EhSettings as EhSettingsData, Root } from '../domain/query-options.js';
+import { ReaderSettings } from './reader-settings..js';
+import { createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
+import { RootMappings } from '../roots-scans/root-mappings..js';
+import type { DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
+
+const origin = 'http://settings-story.local';
+const sampleReader: ReaderProfile = {
+  id: 'demo-reader',
+  name: 'Demo Reader',
+  mode: 'executable',
+  executable: '/usr/bin/demo-reader',
+  args: ['--open'],
+  isDefault: true,
+};
+const sampleRoot: Root = {
+  id: 'demo-root',
+  label: 'Comics',
+  serverPath: '/srv/comics',
+  exclusions: ['.staging'],
+};
+const sampleConfig: DesktopConfigView = {
+  connection: { url: origin, tokenConfigured: true },
+  mappings: { [sampleRoot.id]: '/media/demo-comics' },
+  readers: [sampleReader],
+};
+const sampleEhSettings: EhSettingsData = {
+  ...ehDefaults,
+  credentialsConfigured: true,
+  language: 'English',
+  useThumbnails: true,
+  searchGid: true,
+  additionalTags: true,
+};
+
+const withSettingsFixture: Decorator = (Story, context) => (
+  <SettingsScenario scenario={context.name}>
+    <Story />
+  </SettingsScenario>
+);
+
+function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: string }>) {
+  const { queryClient, store } = useMemo(() => {
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          staleTime: Infinity,
+          refetchOnMount: false,
+          refetchOnWindowFocus: false,
+          refetchOnReconnect: false,
+        },
+        mutations: { retry: false },
+      },
+    });
+    const store = createStore();
+    const config = sampleConfig;
+    const reader = scenario === 'Reader' ? sampleReader : createInitialReaderDraft().reader;
+    const ehSettings = scenario === 'Gallery Preferences And Credentials'
+      ? sampleEhSettings
+      : ehDefaults;
+
+    queryClient.setQueryData(desktopConfigQueryKey, config);
+    queryClient.setQueryData(rootsQueryOptions(origin).queryKey, [sampleRoot]);
+    queryClient.setQueryData(ehSettingsQueryOptions(origin).queryKey, sampleEhSettings);
+    store.set(connectionDraftAtom, {
+      connectionUrl: scenario === 'Connection' ? origin : '',
+      connectionInitialized: scenario === 'Connection',
+    });
+    store.set(ehDraftAtom, {
+      ehSettings,
+      ehBaseline: sampleEhSettings,
+      ehOrigin: origin,
+    });
+    store.set(readerDraftAtom, {
+      reader,
+      readerArgs: reader.args.join('\n'),
+      readerInitialized: true,
+    });
+    return { queryClient, store };
+  }, [scenario]);
+
+  return (
+    <QueryClientProvider client={queryClient}>
+      <Provider store={store}>{children}</Provider>
+    </QueryClientProvider>
+  );
+}
+
+const meta = {
+  title: 'Settings/Sections',
+  parameters: { layout: 'fullscreen' },
+  decorators: [withSettingsFixture],
+} satisfies Meta;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Connection: Story = {
+  render: () => <div className="content"><ConnectionSettings /></div>,
+};
+export const GalleryPreferencesAndCredentials: Story = {
+  render: () => <div className="content max-w-2xl"><EhSettings /></div>,
+};
+export const Reader: Story = {
+  render: () => <div className="content"><ReaderSettings /></div>,
+};
+export const Mapping: Story = {
+  render: () => <div className="content"><RootMappings /></div>,
+};

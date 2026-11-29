@@ -1,4 +1,4 @@
-import '../src/renderer/style.css';
+import '../src/renderer/styles.css';
 
 const preview = {};
 
