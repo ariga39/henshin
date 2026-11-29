@@ -106,14 +106,14 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Connection: Story = {
-  render: () => <div className="content"><ConnectionSettings /></div>,
+  render: () => <div className="pt-6"><ConnectionSettings /></div>,
 };
 export const GalleryPreferencesAndCredentials: Story = {
-  render: () => <div className="content max-w-2xl"><EhSettings /></div>,
+  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
 };
 export const Reader: Story = {
-  render: () => <div className="content"><ReaderSettings /></div>,
+  render: () => <div className="pt-6"><ReaderSettings /></div>,
 };
 export const Mapping: Story = {
-  render: () => <div className="content"><RootMappings /></div>,
+  render: () => <div className="pt-6"><RootMappings /></div>,
 };

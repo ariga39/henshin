@@ -105,7 +105,7 @@ export function EhSettings() {
     <CardContent className="grid gap-4">
       <Field label="Default site">
         <select
-          className="settings-select h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"
+          className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"
           value={settings.site}
           onChange={(event) => change('site', event.target.value === 'exhentai.org' ? 'exhentai.org' : 'e-hentai.org')}
         >

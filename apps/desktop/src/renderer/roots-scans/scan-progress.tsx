@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom } from 'jotai';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
+import { Badge } from '../../components/ui/badge.js';
 import { errorAtom } from '../shell/shell-state.js';
 import { rootsQueryOptions, scansQueryOptions } from '../domain/query-options.js';
 import type { Root, Scan } from '../domain/query-options.js';
@@ -22,18 +23,18 @@ export function ScanProgressFeature({ serverOrigin }: { serverOrigin: string }) 
 
   const roots = rootsQuery.data ?? [];
   const scans = scansQuery.data ?? [];
-  return <Card className="section">
+  return <Card className="mb-[18px]">
     <CardHeader><CardTitle>Recent scans</CardTitle></CardHeader>
     <CardContent>
-      {roots.map((root) => <div className="row" key={root.id}>
+      {roots.map((root) => <div className="flex flex-wrap items-center gap-[10px]" key={root.id}>
         <strong>{root.label}</strong>
         <Button type="button" variant="outline" onClick={() => { setError(''); startMutation.mutate(root); }}>Scan now</Button>
       </div>)}
-      {scans.length === 0 ? <p className="muted">No scans yet.</p> : scans.map((scan) => <div className="scan" key={scan.id}>
+      {scans.length === 0 ? <p className="text-xs text-muted-foreground">No scans yet.</p> : scans.map((scan) => <div className="border-t border-[#eee] py-3" key={scan.id}>
         <strong>{roots.find((root) => root.id === scan.rootId)?.label ?? scan.rootId}</strong>{' '}
-        <span className="status">{scan.status}</span>
-        <div className="muted">Found {scan.found} · Indexed {scan.indexed} · Errors {errorsCount(scan.errors)}</div>
-        {Array.isArray(scan.errors) && scan.errors.length > 0 && <ul className="muted">
+        <Badge>{scan.status}</Badge>
+        <div className="text-xs text-muted-foreground">Found {scan.found} · Indexed {scan.indexed} · Errors {errorsCount(scan.errors)}</div>
+        {Array.isArray(scan.errors) && scan.errors.length > 0 && <ul className="text-xs text-muted-foreground">
           {scan.errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}
         </ul>}
       </div>)}
