@@ -15,7 +15,7 @@ import type { DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
 import { desktopConfigQueryOptions, desktopConfigQueryKey, ehSettingsQueryKey, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
 import type { EhSettings, Root } from './queryOptions.js';
 import type { ReactNode } from 'react';
-import { canChangeServer, rebaseEhDraftForOrigin, refreshOptionalEhSettings } from './settingsState.js';
+import { canChangeServer, rebaseEhDraftForOrigin, refreshOptionalEhSettings, resetEhDraftForOrigin } from './settingsState.js';
 
 type Config = DesktopConfigView;
 
@@ -57,13 +57,14 @@ export function SettingsPage() {
   }, [origin]);
 
   useEffect(() => {
-    if (previousOriginRef.current !== origin) {
+    if (previousOriginRef.current !== origin || (draft.ehOrigin && draft.ehOrigin !== origin)) {
+      setDraft((current) => resetEhDraftForOrigin(current, origin));
       setToken('');
       setEhCookieHeader('');
       setEhMessage('');
     }
     previousOriginRef.current = origin;
-  }, [origin]);
+  }, [draft.ehOrigin, origin, setDraft]);
 
   useEffect(() => {
     if (configQuery.data && !draft.connectionInitialized) {
@@ -174,6 +175,7 @@ export function SettingsPage() {
         queryClient.setQueryData(ehSettingsQueryKey(requestOrigin), updated);
         if (activeOriginRef.current === requestOrigin) {
           setDraft((current) => rebaseEhDraftForOrigin(current, activeOriginRef.current, requestOrigin, ehValues(updated)));
+          setEhCookieHeader('');
           setEhMessage('Credentials cleared.');
         }
       } catch (error_) { if (activeOriginRef.current === requestOrigin) { setEhMessage(errorMessage(error_)); } }

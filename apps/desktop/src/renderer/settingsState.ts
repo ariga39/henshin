@@ -42,6 +42,20 @@ export function canChangeServer(
   return sameServerOrigin(currentUrl, nextUrl) || confirmDraftDiscard();
 }
 
+export function resetEhDraftForOrigin(current: SettingsDraft, origin: string): SettingsDraft {
+  const defaults: EhSettingsValues = {
+    site: 'e-hentai.org', language: '', useThumbnails: false, searchGid: false,
+    preferOriginalTitle: false, additionalTags: false, includeExpunged: false,
+    interval: 4, sendCookiesToEHentai: false,
+  };
+  return {
+    ...current,
+    ehSettings: defaults,
+    ehBaseline: defaults,
+    ehOrigin: origin,
+  };
+}
+
 export async function refreshOptionalEhSettings(refresh: () => Promise<void>): Promise<void> {
   try { await refresh(); } catch { /* Older servers may not expose this endpoint. */ }
 }
