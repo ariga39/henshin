@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import { Dialog } from 'radix-ui';
 import { Button } from '../../components/ui/button.js';
-import { Card } from '../../components/ui/card.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
+import { ShellFeedback } from '../shell/shell-feedback.js';
 import {
   entryDraftAtom,
   selectedEntryIdAtom,
@@ -19,14 +20,30 @@ import { BookDetailPersonal } from './book-detail-personal.js';
 import { BookDetailAttachment } from './book-detail-attachment.js';
 import { BookDetailFiles } from './book-detail-files.js';
 
-export function BookDetail({ serverOrigin }: { serverOrigin: string }) {
+export function BookDetail({ serverOrigin, narrow }: { serverOrigin: string; narrow: boolean }) {
+  const store = useStore();
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
-  if (!selectedEntryId) { return null; }
-  return <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} entryId={selectedEntryId} />;
+  const panelHasBeenOpened = useRef(false);
+  const claimInitialCloseFocus = useCallback(() => {
+    if (panelHasBeenOpened.current) { return false; }
+    panelHasBeenOpened.current = true;
+    return true;
+  }, []);
+  const resetOpenFocus = useCallback(() => { panelHasBeenOpened.current = false; }, []);
+  const close = useCallback(() => {
+    if (!confirmBookDetailDraftDiscard(store)) { return; }
+    activateBookSelection(store, serverOrigin, null);
+  }, [serverOrigin, store]);
+
+  return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { close(); } }}>
+    <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
+    {selectedEntryId && <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} entryId={selectedEntryId} onClose={close} narrow={narrow} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
+  </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, entryId }: { serverOrigin: string; entryId: string }) {
+function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; entryId: string; onClose: () => void; narrow: boolean; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
+  const closeButton = useRef<HTMLButtonElement>(null);
   const setDraft = useSetAtom(entryDraftAtom);
   const versionId = useAtomValue(selectedVersionIdAtom);
   const query = useQuery({ ...entryDetailQueryOptions(serverOrigin, entryId), enabled: Boolean(serverOrigin) });
@@ -48,41 +65,46 @@ function SelectedBookDetail({ serverOrigin, entryId }: { serverOrigin: string; e
     }
   }, [book, selectedVersion, serverOrigin, store, versionId]);
 
-  if (query.isPending && !book) {
-    return <Card className="my-3 p-5" role="status">Loading book details…</Card>;
-  }
-  if (!book || !selectedVersion) {
-    return <Card className="my-3 p-5 text-destructive" role="alert">
-      Could not load book details: {errorMessage(query.error ?? 'No detail data returned.')}
-    </Card>;
-  }
-  const close = () => {
-    if (!confirmBookDetailDraftDiscard(store)) { return; }
-    activateBookSelection(store, serverOrigin, null);
-  };
-  const cover = selectedVersion.coverKey ? `henshin-cover://${encodeURIComponent(selectedVersion.coverKey)}` : undefined;
+  const cover = selectedVersion?.coverKey ? `henshin-cover://${encodeURIComponent(selectedVersion.coverKey)}` : undefined;
 
   return (
-    <Card className="my-3 grid gap-5 rounded-xl border bg-card p-5 text-card-foreground shadow-sm md:grid-cols-[180px_minmax(0,1fr)]"
-      aria-label={`Details for ${effectiveTitle(book)}`}>
-      <div>
-        {cover && <img className="w-full max-w-44 rounded-lg object-cover" src={cover} alt="" />}
+    <Dialog.Content
+      className="fixed inset-2 z-50 overflow-y-auto rounded-xl border bg-card p-5 text-card-foreground shadow-xl outline-none lg:static lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto"
+      onOpenAutoFocus={(event) => {
+        event.preventDefault();
+        if (claimInitialCloseFocus()) { closeButton.current?.focus({ preventScroll: true }); }
+      }}
+      onEscapeKeyDown={(event) => { event.preventDefault(); if (!event.isComposing) { onClose(); } }}
+      onInteractOutside={(event) => { if (!narrow) { event.preventDefault(); } }}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        if (store.get(selectedEntryIdAtom) === null) {
+          resetOpenFocus();
+          document.getElementById(`library-detail-trigger-${entryId}`)?.focus({ preventScroll: true });
+        }
+      }}>
+      <ShellFeedback panel />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Dialog.Title className="m-0 text-xl font-semibold">{book ? effectiveTitle(book) : 'Book details'}</Dialog.Title>
+        <Dialog.Description className="sr-only">Book details and available actions.</Dialog.Description>
+        <Button ref={closeButton} type="button" variant="outline" onClick={onClose}>Close</Button>
       </div>
-      <div>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="m-0 text-xl font-semibold">{effectiveTitle(book)}</h2>
-          <Button type="button" variant="outline" onClick={close}>Close</Button>
-        </div>
-        {query.isError && <InlineNotice role="alert">
-          Could not refresh book details: {errorMessage(query.error)}
-        </InlineNotice>}
-        <BookDetailFiles origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
-        <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
-        <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} />
-        {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} book={book} version={selectedVersion}
-          allowed={canAttachSingleVersionSource(book)} />}
-      </div>
-    </Card>
+      {query.isPending && !book ? <p role="status">Loading book details…</p>
+        : !book || !selectedVersion ? <p role="alert">Could not load book details: {errorMessage(query.error ?? 'No detail data returned.')}</p>
+        : <div className="mt-5 grid gap-5 md:grid-cols-[140px_minmax(0,1fr)] lg:grid-cols-1 xl:grid-cols-[140px_minmax(0,1fr)]">
+          <div>
+            {cover && <img className="w-full max-w-44 rounded-lg object-cover" src={cover} alt="" />}
+          </div>
+          <div>
+            {query.isError && <InlineNotice role="alert">Could not refresh book details: {errorMessage(query.error)}</InlineNotice>}
+            <BookDetailFiles origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
+            <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
+            <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} />
+            {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} book={book} version={selectedVersion}
+              allowed={canAttachSingleVersionSource(book)} />}
+          </div>
+        </div>}
+    </Dialog.Content>
   );
 }
 

@@ -2,7 +2,7 @@ import React, { useEffect } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
-import { bookDetailSessionAtom } from '../detail/book-detail-state.js';
+import { bookDetailSessionAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { activateBookSelection, confirmBookDetailDraftDiscard } from '../detail/book-detail-actions.js';
 import { libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
@@ -19,24 +19,26 @@ export function LibraryEmptyState({ connected, offset }: { connected: boolean; o
   </div>;
 }
 
-export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect, coverSrc }: {
-  entry: LibraryListEntry; selected: boolean; disabled: boolean;
+export function LibraryBookCard({ entry, selected, active, disabled, onToggle, onSelect, coverSrc }: {
+  entry: LibraryListEntry; selected: boolean; active?: boolean; disabled: boolean;
   onToggle: () => void; onSelect: () => void;
   coverSrc?: string;
 }) {
-  return <article className="cursor-pointer overflow-hidden rounded-xl border border-[#e8e4de] bg-white" onClick={onSelect}>
+  return <article className={`overflow-hidden rounded-xl border bg-white ${active ? 'border-primary ring-2 ring-primary' : 'border-[#e8e4de]'}`}>
     <label className="flex items-center gap-1.5 px-[10px] py-2 text-xs leading-[normal] text-[#69655f]" onClick={(event) => event.stopPropagation()}>
       <input type="checkbox" aria-label={`Select ${entry.effectiveTitle || effectiveTitle(entry)}`} checked={selected} disabled={disabled} onChange={onToggle} /> Select
     </label>
-    {entry.coverKey ? <img className="h-[220px] w-full bg-[#e7e3dc] object-cover" src={coverSrc ?? `henshin-cover://${encodeURIComponent(entry.coverKey)}`} alt="" /> : <div className="grid h-[220px] place-items-center bg-[#e7e3dc] text-xs leading-[normal] text-muted-foreground" aria-hidden="true">No cover</div>}
-    <div className="p-[11px]">
-      <h3 className="m-0 mb-2 text-sm leading-[1.35]">{entry.effectiveTitle || effectiveTitle(entry)}</h3>
-      {entry.ehBindSource === 'auto' && <Badge>Auto-matched</Badge>}
-      {entry.indexError && <Badge>Index failed</Badge>}
-      {entry.status === 'missing' && <Badge>Missing</Badge>}
-      {!!entry.tags?.length && <div className="text-xs leading-[normal] text-muted-foreground">{entry.tags.slice(0, 4).join(' · ')}{entry.tags.length > 4 ? ` · +${entry.tags.length - 4}` : ''}</div>}
-      <div className="text-xs leading-[normal] text-muted-foreground">{!entry.coverKey && entry.pageCount === 0 && entry.indexError ? 'Indexing failed' : `${entry.pageCount} pages`} · Opened {entry.openCount}×</div>
-    </div>
+    <button type="button" id={`library-detail-trigger-${entry.id}`} aria-pressed={active} aria-label={`Show details for ${entry.effectiveTitle || effectiveTitle(entry)}`} onClick={onSelect} className="block w-full appearance-none cursor-pointer rounded-none border-0 bg-transparent p-0 text-left font-[inherit] text-inherit shadow-none focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-primary">
+      {entry.coverKey ? <img className="h-[220px] w-full bg-[#e7e3dc] object-cover" src={coverSrc ?? `henshin-cover://${encodeURIComponent(entry.coverKey)}`} alt="" /> : <div className="grid h-[220px] place-items-center bg-[#e7e3dc] text-xs leading-[normal] text-muted-foreground" aria-hidden="true">No cover</div>}
+      <div className="p-[11px]">
+        <h3 className="m-0 mb-2 text-sm leading-[1.35]">{entry.effectiveTitle || effectiveTitle(entry)}</h3>
+        {entry.ehBindSource === 'auto' && <Badge>Auto-matched</Badge>}
+        {entry.indexError && <Badge>Index failed</Badge>}
+        {entry.status === 'missing' && <Badge>Missing</Badge>}
+        {!!entry.tags?.length && <div className="text-xs leading-[normal] text-muted-foreground">{entry.tags.slice(0, 4).join(' · ')}{entry.tags.length > 4 ? ` · +${entry.tags.length - 4}` : ''}</div>}
+        <div className="text-xs leading-[normal] text-muted-foreground">{!entry.coverKey && entry.pageCount === 0 && entry.indexError ? 'Indexing failed' : `${entry.pageCount} pages`} · Opened {entry.openCount}×</div>
+      </div>
+    </button>
   </article>;
 }
 
@@ -62,6 +64,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
     selectedIds.includes(entryId) ? selectedIds.filter((id) => id !== entryId) : [...selectedIds, entryId],
   );
   const batchBusy = Boolean(batchProgress?.running);
+  const activeEntryId = useAtomValue(selectedEntryIdAtom);
   const selectEntry = (entry: LibraryListEntry) => {
     if (entry.id === store.get(bookDetailSessionAtom).entryId || !confirmBookDetailDraftDiscard(store)) { return; }
     activateBookSelection(store, serverOrigin, entry.id);
@@ -71,7 +74,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
     {entriesQuery.isError ? <div className="my-3 rounded-lg bg-[#f8e8e5] p-[50px] text-center text-[#812c26]" role="alert">Could not load library: {entriesQuery.error instanceof Error ? entriesQuery.error.message : String(entriesQuery.error)}</div>
       : !connected || entries.length === 0 ? <LibraryEmptyState connected={connected} offset={offset} />
       : <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-[17px]" aria-busy={entriesQuery.isFetching}>
-        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} disabled={batchBusy || entriesQuery.isPlaceholderData} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} />)}
+        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} />)}
       </div>}
 
     {(total > 0 || offset > 0) && <div className="flex items-center justify-end gap-[10px] py-4">
