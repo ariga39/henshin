@@ -79,7 +79,7 @@ try {
   const executable = platform === 'darwin' ? path.join(appPath, 'Contents/MacOS/Henshin') : appPath;
   const workingDirectory = platform === 'linux' ? path.dirname(executable) : unpack;
   await smoke(executable, userData, workingDirectory, platform);
-  process.stdout.write(`Desktop artifact: ${artifact}\nChecksum: ${artifact}.sha256\nNative runtime smoke: passed (${platform}-${arch})\n`);
+  process.stdout.write(`Desktop artifact: ${artifact}\nChecksum: ${artifact}.sha256\nNative renderer smoke: passed (${platform}-${arch})\n`);
 } finally {
   await rm(unpack, platform === 'win'
     ? { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }
@@ -139,73 +139,71 @@ async function smoke(executable, userDataDir, cwd, targetPlatform) {
   const args = ['--no-sandbox', '--disable-gpu', `--user-data-dir=${userDataDir}`];
   const child = spawn(executable, args, {
     cwd,
-    env: process.env,
-    stdio: 'ignore',
+    env: { ...process.env, HENSHIN_SMOKE: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  let startupError;
-  child.once('error', error => { startupError = error; });
-  await new Promise(resolve => { setTimeout(resolve, 5000); });
-  let failure;
-  let hasFailure = false;
+  let stdout = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => {
+    stdout += chunk;
+    process.stdout.write(chunk);
+  });
+  child.stderr.setEncoding('utf8').on('data', chunk => process.stderr.write(chunk));
+  let result;
   try {
-    if (startupError) {
-      throw startupError;
-    }
-    if (child.exitCode !== null || child.signalCode !== null) {
-      const termination = child.signalCode ? `signal ${child.signalCode}` : `status ${child.exitCode}`;
-      throw new Error(`Packaged Electron app exited during startup with ${termination}`);
-    }
+    result = await waitForExit(child, 30_000);
   } catch (error) {
-    failure = error;
-    hasFailure = true;
+    await stopProcessTree(child, targetPlatform);
+    throw new Error('Packaged desktop renderer smoke timed out after 30 seconds', { cause: error });
   }
-  try {
-    if (targetPlatform === 'win') {
-      if (child.pid !== undefined) {
-        const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-        if (result.error) {
-          throw result.error;
-        }
-        if (result.status !== 0 && child.exitCode === null && child.signalCode === null) {
-          throw new Error(`Could not stop packaged Electron process tree (taskkill exited ${result.status})`);
-        }
-        if (!await waitForExit(child, 5000)) {
-          throw new Error('Timed out waiting for packaged Electron process tree to exit');
-        }
-      }
-    } else {
-      child.kill('SIGTERM');
-      if (!await waitForExit(child, 3000)) {
-        child.kill('SIGKILL');
-        if (!await waitForExit(child, 3000)) {
-          throw new Error('Timed out waiting for packaged Electron process to exit');
-        }
-      }
-    }
-  } catch (error) {
-    failure = error;
-    hasFailure = true;
+  if (result.error) {
+    throw result.error;
   }
-  if (hasFailure) {
-    throw failure;
+  if (result.code !== 0) {
+    throw new Error(`Packaged desktop renderer smoke exited unsuccessfully (${result.signal ? `signal ${result.signal}` : `status ${result.code}`})`);
+  }
+  if (!stdout.includes('HENSHIN_SMOKE_PASSED: renderer visibly committed')) {
+    throw new Error('Packaged desktop renderer smoke exited without its success marker');
   }
 }
 
 function waitForExit(child, timeoutMs) {
-  if (child.exitCode !== null || child.signalCode !== null) {
-    return Promise.resolve(true);
-  }
-  return new Promise(resolve => {
-    const onExit = () => {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('startup probe timed out')), timeoutMs);
+    child.once('error', error => {
       clearTimeout(timeout);
-      resolve(true);
-    };
-    const timeout = setTimeout(() => {
-      child.removeListener('exit', onExit);
-      resolve(false);
-    }, timeoutMs);
-    child.once('exit', onExit);
+      resolve({ error });
+    });
+    child.once('close', (code, signal) => {
+      clearTimeout(timeout);
+      resolve({ code, signal });
+    });
   });
+}
+
+async function stopProcessTree(child, targetPlatform) {
+  if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
+    return;
+  }
+  if (targetPlatform === 'win') {
+    const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    if (result.error) {
+      throw result.error;
+    }
+    if (result.status !== 0 && child.exitCode === null && child.signalCode === null) {
+      throw new Error(`Could not stop packaged Electron process tree (taskkill exited ${result.status})`);
+    }
+    if (!await waitForExit(child, 5000).then(() => true, () => false)) {
+      throw new Error('Timed out waiting for packaged Electron process tree to exit');
+    }
+  } else {
+    child.kill('SIGTERM');
+    if (!await waitForExit(child, 3000).then(() => true, () => false)) {
+      child.kill('SIGKILL');
+      if (!await waitForExit(child, 3000).then(() => true, () => false)) {
+        throw new Error('Timed out waiting for packaged Electron process tree to exit');
+      }
+    }
+  }
 }
 
 function reportMacSigning(appPath) {
