@@ -182,7 +182,9 @@ function App() {
     refreshServerQueries = true,
   ) => {
     const generation = ++refreshGeneration.current;
-    setError('');
+    if (refreshServerQueries) {
+      setError('');
+    }
     try {
       const filters = { q: query, includeTags, excludeTags, rootId: rootFilter, status, sort, limit: 100, offset: pageOffset };
       const queryString = libraryQuery(ehBindSource ? { ...filters, ehBindSource } : filters);
