@@ -9,8 +9,11 @@ export const libraryExcludeTagsAtom = atom<Array<string>>([]);
 export const libraryRootIdAtom = atom('');
 export const libraryStatusAtom = atom('active');
 export const librarySortAtom = atom('added');
+export const libraryOrderAtom = atom<'' | 'asc' | 'desc'>('');
 export const libraryOffsetAtom = atom(0);
 export const libraryEhBindSourceAtom = atom<'' | 'auto'>('');
+export const libraryUnboundAtom = atom(false);
+export const libraryHasIndexErrorAtom = atom(false);
 
 export function resetLibraryBrowseState(store: ReturnType<typeof createStore>): void {
   store.set(librarySearchTextAtom, '');
@@ -20,8 +23,11 @@ export function resetLibraryBrowseState(store: ReturnType<typeof createStore>): 
   store.set(libraryRootIdAtom, '');
   store.set(libraryStatusAtom, 'active');
   store.set(librarySortAtom, 'added');
+  store.set(libraryOrderAtom, '');
   store.set(libraryOffsetAtom, 0);
   store.set(libraryEhBindSourceAtom, '');
+  store.set(libraryUnboundAtom, false);
+  store.set(libraryHasIndexErrorAtom, false);
 }
 
 export const libraryCurrentFiltersAtom = atom((get) => currentLibraryFilters({
@@ -31,6 +37,9 @@ export const libraryCurrentFiltersAtom = atom((get) => currentLibraryFilters({
   rootId: get(libraryRootIdAtom),
   status: get(libraryStatusAtom),
   sort: get(librarySortAtom),
+  order: get(libraryOrderAtom),
   offset: get(libraryOffsetAtom),
   ehBindSource: get(libraryEhBindSourceAtom),
+  unbound: get(libraryUnboundAtom),
+  hasIndexError: get(libraryHasIndexErrorAtom),
 }));

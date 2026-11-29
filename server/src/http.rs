@@ -415,23 +415,55 @@ async fn list_entries(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -
         return err(StatusCode::BAD_REQUEST, "invalid status");
     }
     let sort = one("sort").unwrap_or_else(|| "added".into());
+    let requested_order = one("order");
+    if requested_order
+        .as_deref()
+        .is_some_and(|order| !matches!(order, "asc" | "desc"))
+    {
+        return err(StatusCode::BAD_REQUEST, "order must be asc or desc");
+    }
+    let order_direction = requested_order.as_deref().unwrap_or(match sort.as_str() {
+        "added" | "openCount" | "lastOpened" => "desc",
+        "title" => "asc",
+        _ => "desc",
+    });
     let order = match sort.as_str() {
-        "added" => "created_at DESC,id ASC",
+        "added" => match order_direction {
+            "asc" => "created_at ASC,id ASC".to_owned(),
+            _ => "created_at DESC,id ASC".to_owned(),
+        },
         "title" => {
-            if s.eh_settings
+            let title = if s
+                .eh_settings
                 .lock()
                 .map(|settings| settings.prefer_original_title)
                 .unwrap_or(false)
             {
-                "norm_text(COALESCE(NULLIF(custom_title,''),NULLIF(eh_title_jpn,''),NULLIF(eh_title,''),title)) ASC,id ASC"
+                "COALESCE(NULLIF(custom_title,''),NULLIF(eh_title_jpn,''),NULLIF(eh_title,''),title)"
             } else {
-                "norm_text(COALESCE(NULLIF(custom_title,''),NULLIF(eh_title,''),NULLIF(eh_title_jpn,''),title)) ASC,id ASC"
+                "COALESCE(NULLIF(custom_title,''),NULLIF(eh_title,''),NULLIF(eh_title_jpn,''),title)"
+            };
+            let direction = if order_direction == "desc" {
+                "DESC"
+            } else {
+                "ASC"
+            };
+            format!("norm_text({title}) {direction},id ASC")
+        }
+        "openCount" => match order_direction {
+            "asc" => "open_count ASC,id ASC".to_owned(),
+            _ => "open_count DESC,id ASC".to_owned(),
+        },
+        "lastOpened" => match order_direction {
+            "asc" => {
+                "CASE WHEN last_opened_at IS NULL THEN 1 ELSE 0 END ASC,last_opened_at ASC,id ASC"
+                    .to_owned()
             }
-        }
-        "openCount" => "open_count DESC,id ASC",
-        "lastOpened" => {
-            "CASE WHEN last_opened_at IS NULL THEN 1 ELSE 0 END ASC,last_opened_at DESC,id ASC"
-        }
+            _ => {
+                "CASE WHEN last_opened_at IS NULL THEN 1 ELSE 0 END ASC,last_opened_at DESC,id ASC"
+                    .to_owned()
+            }
+        },
         _ => return err(StatusCode::BAD_REQUEST, "invalid sort"),
     };
     let limit = one("limit")
@@ -479,6 +511,30 @@ async fn list_entries(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -
     }
     let mut clauses = vec!["status=?".to_owned()];
     let mut values = vec![SqlValue::Text(status)];
+    for (parameter, column) in [("unbound", "eh_gid"), ("hasIndexError", "index_error")] {
+        if let Some(value) = one(parameter) {
+            let enabled = match value.as_str() {
+                "true" => true,
+                "false" => false,
+                _ => {
+                    return err(
+                        StatusCode::BAD_REQUEST,
+                        format!("{parameter} must be true or false"),
+                    );
+                }
+            };
+            if parameter == "unbound" {
+                clauses.push(format!(
+                    "entries.{column} IS {}NULL",
+                    if enabled { "" } else { "NOT " }
+                ));
+            } else if enabled {
+                clauses.push("EXISTS(SELECT 1 FROM versions bad_version WHERE bad_version.book_id=entries.id AND bad_version.index_error IS NOT NULL)".to_owned());
+            } else {
+                clauses.push("NOT EXISTS(SELECT 1 FROM versions bad_version WHERE bad_version.book_id=entries.id AND bad_version.index_error IS NOT NULL)".to_owned());
+            }
+        }
+    }
     if let Some(root) = root {
         values.push(SqlValue::Text(root));
         clauses.push(format!("EXISTS(SELECT 1 FROM versions filtered WHERE filtered.book_id=entries.id AND filtered.root_id=?{})", values.len()));
@@ -3298,7 +3354,8 @@ mod tests {
     #[tokio::test]
     async fn cover_endpoint_rejects_non_filename_keys() {
         let temp = tempfile::tempdir().unwrap();
-        let state = Arc::new(AppState::open(temp.path().join("data"), Some("secret".into())).unwrap());
+        let state =
+            Arc::new(AppState::open(temp.path().join("data"), Some("secret".into())).unwrap());
         let response = get_cover(State(state), Path("..-123-456.jpg".into())).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
@@ -4571,6 +4628,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn list_filters_use_representative_binding_and_any_version_index_errors() {
+        let temp = tempfile::tempdir().unwrap();
+        let state =
+            Arc::new(AppState::open(temp.path().join("data"), Some("secret".into())).unwrap());
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(
+                &conn,
+                "rep-bound",
+                "root",
+                "rep-bound.zip",
+                "Representative bound",
+            );
+            conn.execute("UPDATE versions SET eh_gid='1',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='manual' WHERE id='rep-bound'", []).unwrap();
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at) VALUES('unbound-sibling','rep-bound','root','unbound-sibling.zip','active','Unbound sibling',1,1)", []).unwrap();
+            seed_entry(
+                &conn,
+                "rep-unbound",
+                "root",
+                "rep-unbound.zip",
+                "Representative unbound",
+            );
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at,eh_gid,eh_token,eh_domain,eh_bind_source) VALUES('bound-sibling','rep-unbound','root','bound-sibling.zip','active','Bound sibling',1,1,'2','bb','e-hentai.org','manual')", []).unwrap();
+            seed_entry(
+                &conn,
+                "sibling-error",
+                "root",
+                "sibling-error.zip",
+                "Sibling error",
+            );
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at,index_error) VALUES('error-sibling','sibling-error','root','error-sibling.zip','active','Error sibling',1,1,'damaged archive')", []).unwrap();
+            conn.execute(
+                "UPDATE versions SET index_error='representative error' WHERE id='sibling-error'",
+                [],
+            )
+            .unwrap();
+            seed_entry(&conn, "clean", "root", "clean.zip", "Clean");
+            conn.execute("UPDATE books SET created_at=1 WHERE id='rep-bound'", [])
+                .unwrap();
+            conn.execute("UPDATE books SET created_at=2 WHERE id='rep-unbound'", [])
+                .unwrap();
+            conn.execute("UPDATE books SET created_at=3 WHERE id='sibling-error'", [])
+                .unwrap();
+            conn.execute("UPDATE books SET created_at=4 WHERE id='clean'", [])
+                .unwrap();
+        }
+        let app = router(state);
+        let (status, unbound) = api(app.clone(), "GET", "/api/entries?unbound=true", None).await;
+        assert_eq!(status, StatusCode::OK, "{unbound}");
+        assert_eq!(
+            unbound["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["clean", "sibling-error", "rep-unbound"]
+        );
+        let (status, bound) = api(app.clone(), "GET", "/api/entries?unbound=false", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            bound["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["rep-bound"]
+        );
+        let (status, errors) =
+            api(app.clone(), "GET", "/api/entries?hasIndexError=true", None).await;
+        assert_eq!(status, StatusCode::OK, "{errors}");
+        assert_eq!(errors["total"], 1);
+        assert_eq!(errors["entries"][0]["id"], "sibling-error");
+        let (status, clean_entries) =
+            api(app.clone(), "GET", "/api/entries?hasIndexError=false", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(clean_entries["total"], 3);
+        let (status, page) = api(
+            app.clone(),
+            "GET",
+            "/api/entries?unbound=true&limit=1&offset=1",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(page["total"], 3);
+        assert_eq!(page["entries"][0]["id"], "sibling-error");
+        let (status, _) = api(app, "GET", "/api/entries?hasIndexError=yes", None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
     async fn search_tags_editing_sorting_and_pagination_work_together() {
         let temp = tempfile::tempdir().unwrap();
         let state =
@@ -4692,6 +4844,45 @@ mod tests {
                 .collect::<Vec<_>>();
             assert_eq!(ids, expected);
         }
+        for (sort, expected) in [
+            ("added", vec!["a", "b", "c"]),
+            ("title", vec!["b", "c", "a"]),
+            ("openCount", vec!["a", "b", "c"]),
+            ("lastOpened", vec!["a", "c", "b"]),
+        ] {
+            let (status, value) = api(
+                app.clone(),
+                "GET",
+                &format!("/api/entries?sort={sort}&order=asc"),
+                None,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let ids = value["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["id"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(ids, expected, "ascending {sort}");
+        }
+        let (status, value) = api(
+            app.clone(),
+            "GET",
+            "/api/entries?sort=title&order=desc",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            value["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|entry| entry["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["a", "c", "b"]
+        );
         let (status, first) = api(
             app.clone(),
             "GET",
@@ -4712,6 +4903,8 @@ mod tests {
         assert_eq!(first["entries"][0]["id"], "c");
         assert_eq!(second["entries"][0]["id"], "a");
         let (status, _) = api(app.clone(), "GET", "/api/entries?sort=random", None).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, _) = api(app.clone(), "GET", "/api/entries?order=random", None).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
         let (status, _) = api(app.clone(), "GET", "/api/entries?status=other", None).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);

@@ -5,23 +5,30 @@ export type LibraryFilters = {
   rootId: string;
   status: string;
   sort: string;
+  order?: 'asc' | 'desc';
   limit: number;
   offset: number;
   ehBindSource?: 'auto';
+  unbound?: boolean;
+  hasIndexError?: boolean;
 };
 
 export const libraryPageSize = 100;
 
 export function currentLibraryFilters(values: {
   query: string; includeTags: Array<string>; excludeTags: Array<string>; rootId: string;
-  status: string; sort: string; offset: number; ehBindSource: '' | 'auto';
+  status: string; sort: string; order: '' | 'asc' | 'desc'; offset: number; ehBindSource: '' | 'auto';
+  unbound: boolean; hasIndexError: boolean;
 }): LibraryFilters {
   const filters: LibraryFilters = {
     q: values.query, includeTags: values.includeTags, excludeTags: values.excludeTags,
     rootId: values.rootId, status: values.status, sort: values.sort,
     limit: libraryPageSize, offset: values.offset,
   };
+  if (values.order) { filters.order = values.order; }
   if (values.ehBindSource) { filters.ehBindSource = values.ehBindSource; }
+  if (values.unbound) { filters.unbound = true; }
+  if (values.hasIndexError) { filters.hasIndexError = true; }
   return filters;
 }
 
@@ -47,11 +54,14 @@ export function libraryQuery(filters: LibraryFilters): string {
   }
   params.set('status', filters.status);
   params.set('sort', filters.sort);
+  if (filters.order) { params.set('order', filters.order); }
   params.set('limit', String(filters.limit));
   params.set('offset', String(filters.offset));
   if (filters.ehBindSource) {
     params.set('ehBindSource', filters.ehBindSource);
   }
+  if (filters.unbound) { params.set('unbound', 'true'); }
+  if (filters.hasIndexError) { params.set('hasIndexError', 'true'); }
   return params.toString();
 }
 
