@@ -1,6 +1,6 @@
 import type { DesktopConfigView } from '../shared/ipc.js';
 import type { FetchQueryOptions, QueryClient, QueryKey } from '@tanstack/react-query';
-import { libraryQuery } from './libraryState.js';
+import { entryPath, libraryQuery } from './libraryState.js';
 import type { LibraryFilters } from './libraryState.js';
 
 export async function fetchFreshQuery<
@@ -42,6 +42,24 @@ export const entriesQueryKey = (serverOrigin: string, filters: LibraryFilters) =
   ['server', serverOrigin, 'entries', filters] as const;
 export const entriesQueryPrefix = (serverOrigin: string) => ['server', serverOrigin, 'entries'] as const;
 export const tagsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'tags'] as const;
+export const entryDetailQueryKey = (serverOrigin: string, entryId: string) =>
+  ['server', serverOrigin, 'entry', entryId] as const;
+export const entryDetailsQueryPrefix = (serverOrigin: string) => ['server', serverOrigin, 'entry'] as const;
+export const entryDetailQueryOptions = (serverOrigin: string, entryId: string) => ({
+  queryKey: entryDetailQueryKey(serverOrigin, entryId),
+  queryFn: (): Promise<LibraryEntry> => window.henshin.request<LibraryEntry>(entryPath(entryId)),
+  enabled: Boolean(serverOrigin && entryId),
+});
+export const attachTargetsQueryKey = (serverOrigin: string, query: string, status: 'active' | 'missing') =>
+  ['server', serverOrigin, 'attach-targets', query, status] as const;
+export const attachTargetsQueryOptions = (serverOrigin: string, query: string, status: 'active' | 'missing') => {
+  const filters: LibraryFilters = { q: query, includeTags: [], excludeTags: [], rootId: '', status, sort: 'title', limit: 100, offset: 0 };
+  return {
+    queryKey: attachTargetsQueryKey(serverOrigin, query, status),
+    queryFn: async () => (await window.henshin.request<{ entries: Array<LibraryEntry> }>(`/api/entries?${libraryQuery(filters)}`)).entries,
+    enabled: Boolean(serverOrigin && query.trim()),
+  };
+};
 
 export const desktopConfigQueryOptions = () => ({
   queryKey: desktopConfigQueryKey,

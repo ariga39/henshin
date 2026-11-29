@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionOpenBody, versionPath } from './versions.js';
+import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, mergeVersionDetails, versionOpenBody, versionPath } from './versions.js';
 
 void test('card opening defaults to an active version, or the first version when all are missing', () => {
   const versions = [
@@ -21,12 +21,6 @@ void test('batch EH lookup targets the active version when an older version is m
     versionId: 'new-active',
     path: '/api/versions/new-active/eh-lookup',
   });
-});
-
-void test('EH results are current only for the same selected version generation', () => {
-  assert.equal(isCurrentVersionAction('version-a', 'version-a', 3, 3), true);
-  assert.equal(isCurrentVersionAction('version-a', 'version-b', 3, 4), false);
-  assert.equal(isCurrentVersionAction('version-a', 'version-a', 3, 4), false);
 });
 
 void test('selected file requests use the encoded version routes and open body', () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -116,19 +116,6 @@ void test('auto-only filter follows the projected active version when its bindin
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'older', 'manual'), true);
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'active', 'manual'), false);
   assert.equal(clampLibraryOffset(100, Math.max(0, 101 - 1), 100), 0);
-});
-
-void test('attachment locks its source editor but a stale response cannot replace another book draft', () => {
-  assert.equal(personalEditorDisabled('A', null, 'A'), true);
-  assert.equal(personalEditorDisabled('B', null, 'A'), false);
-
-  const request = { entryId: 'A', generation: 4 };
-  const current = { entryId: 'B', generation: 5 };
-  const draft = updateEntryDraft(entryDraft({ id: 'B', note: 'Saved note' }), { note: 'Unsaved edit' });
-
-  assert.equal(isCurrentSelection(request.entryId, current.entryId, request.generation, current.generation), false);
-  assert.equal(draft.entryId, 'B');
-  assert.equal(draft.note, 'Unsaved edit');
 });
 
 void test('attach guidance excludes saved source fields and tags but permits previous opens', () => {
@@ -279,19 +266,6 @@ void test('entry draft starts isolated from subsequent server snapshots', () => 
   assert.equal(draft.dirty, true);
 });
 
-void test('late selection and save responses are ignored after another entry is selected', () => {
-  const selectionA = { entryId: 'A', generation: 1 };
-  const selectionB = { entryId: 'B', generation: 2 };
-
-  assert.equal(isCurrentSelection(selectionA.entryId, selectionB.entryId, selectionA.generation, selectionB.generation), false);
-  assert.equal(isCurrentSelection(selectionA.entryId, selectionA.entryId, selectionA.generation, selectionB.generation), false);
-  assert.equal(isCurrentSelection(selectionB.entryId, selectionB.entryId, selectionB.generation, selectionB.generation), true);
-
-  const draft = entryDraft({ id: 'B', note: 'B note' });
-  assert.equal(draft.entryId, 'B');
-  assert.equal(entryPath(draft.entryId), '/api/entries/B');
-});
-
 void test('same-server connection checks preserve the selected library and IME Enter is ignored', () => {
   assert.equal(sameServerOrigin('http://library.local:4317', 'http://library.local:4317/'), true);
   assert.equal(sameServerOrigin('http://library.local:4317', 'http://other.local:4317'), false);
@@ -341,4 +315,23 @@ void test('personal title precedence and effective tag origins are preserved', (
   assert.deepEqual(effectiveTagOrigins({ ehTags: ['eh:keep', 'eh:hidden'], localTags: ['local:keep', 'eh:hidden'], hiddenTags: ['eh:hidden'] }), {
     eh: ['eh:keep'], local: ['local:keep'],
   });
+});
+
+void test('batch progress reducer keeps navigation locked only while the serial run is active', () => {
+  const started = reduceEhBatchProgress(null, { type: 'start', total: 2 });
+  assert.deepEqual(started, { running: true, total: 2, processed: 0, preparing: true, results: [] });
+  const active = reduceEhBatchProgress(started, { type: 'item-started', index: 0, title: 'First book' });
+  assert.equal(active?.running, true);
+  assert.equal(active?.currentTitle, 'First book');
+  const result = reduceEhBatchProgress(active, {
+    type: 'item-result', result: { id: 'book-1', title: 'First book', kind: 'matched', message: 'Auto-matched' },
+  });
+  assert.equal(result?.processed, 1);
+  assert.equal(result?.results.length, 1);
+  const cancelled = reduceEhBatchProgress(result, { type: 'cancel-requested' });
+  assert.equal(cancelled?.cancelRequested, true);
+  const complete = reduceEhBatchProgress(cancelled, { type: 'finish', cancelled: true, blocked: false });
+  assert.equal(complete?.running, false);
+  assert.equal(complete?.cancelled, true);
+  assert.equal(reduceEhBatchProgress(complete, { type: 'reset' }), null);
 });

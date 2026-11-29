@@ -10,6 +10,21 @@ export type LibraryFilters = {
   ehBindSource?: 'auto';
 };
 
+export const libraryPageSize = 100;
+
+export function currentLibraryFilters(values: {
+  query: string; includeTags: Array<string>; excludeTags: Array<string>; rootId: string;
+  status: string; sort: string; offset: number; ehBindSource: '' | 'auto';
+}): LibraryFilters {
+  const filters: LibraryFilters = {
+    q: values.query, includeTags: values.includeTags, excludeTags: values.excludeTags,
+    rootId: values.rootId, status: values.status, sort: values.sort,
+    limit: libraryPageSize, offset: values.offset,
+  };
+  if (values.ehBindSource) { filters.ehBindSource = values.ehBindSource; }
+  return filters;
+}
+
 export type View = 'Library' | 'Roots & Scans' | 'Settings';
 
 export function shouldRefreshSelectedOnTabChange(previousTab: View, nextTab: View, connected: boolean): boolean {
@@ -62,15 +77,6 @@ export type EntryDraft = EntryPersonalFields & {
   baseline: EntryPersonalFields;
   dirty: boolean;
 };
-
-export function isCurrentSelection(
-  requestedEntryId: string,
-  currentEntryId: string | null,
-  requestedGeneration: number,
-  currentGeneration: number,
-): boolean {
-  return requestedEntryId === currentEntryId && requestedGeneration === currentGeneration;
-}
 
 export function sameServerOrigin(left: string, right: string): boolean {
   try {
@@ -232,14 +238,6 @@ export function shouldRemoveVersionFromAutoFilter(
   );
 }
 
-export function personalEditorDisabled(
-  entryId: string,
-  savingEntryId: string | null,
-  attachingEntryId: string | null,
-): boolean {
-  return savingEntryId === entryId || attachingEntryId === entryId;
-}
-
 export function canAttachSingleVersionSource(source: {
   versions?: Array<unknown>;
   customTitle?: string | null;
@@ -281,6 +279,37 @@ export type EhBatchProgress = {
   blocked?: boolean;
   results: Array<{ id: string; title: string; kind: EhBatchResult<unknown>['kind']; message?: string }>;
 };
+
+export type EhBatchProgressAction =
+  | { type: 'start'; total: number }
+  | { type: 'cancel-requested' }
+  | { type: 'item-started'; title: string; index: number }
+  | { type: 'item-result'; result: { id: string; title: string; kind: EhBatchResult<unknown>['kind']; message?: string } }
+  | { type: 'finish'; cancelled: boolean; blocked: boolean }
+  | { type: 'error'; message: string }
+  | { type: 'reset' };
+
+export function reduceEhBatchProgress(
+  current: EhBatchProgress | null,
+  action: EhBatchProgressAction,
+): EhBatchProgress | null {
+  switch (action.type) {
+    case 'start':
+      return { running: true, total: action.total, processed: 0, preparing: true, results: [] };
+    case 'cancel-requested':
+      return current ? { ...current, cancelRequested: true } : current;
+    case 'item-started':
+      return current ? { ...current, preparing: false, currentTitle: action.title, processed: action.index } : current;
+    case 'item-result':
+      return current ? { ...current, processed: current.processed + 1, currentTitle: undefined, results: [...current.results, action.result] } : current;
+    case 'finish':
+      return current ? { ...current, running: false, currentTitle: undefined, cancelled: action.cancelled, blocked: action.blocked } : current;
+    case 'error':
+      return current ? { ...current, running: false, preparing: false, currentTitle: undefined, error: action.message } : current;
+    case 'reset':
+      return null;
+  }
+}
 
 export function isEhAccessOrRateBlock(message: string): boolean {
   const text = message.toLowerCase();

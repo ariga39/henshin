@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient } from '@tanstack/react-query';
-import { entriesQueryOptions, entriesQueryKey, fetchFreshQuery, tagsQueryKey } from './queryOptions.js';
+import { entriesQueryOptions, entriesQueryKey, entryDetailQueryKey, entryDetailsQueryPrefix, fetchFreshQuery, tagsQueryKey } from './queryOptions.js';
 import type { LibraryFilters } from './libraryState.js';
 
 const filters: LibraryFilters = {
@@ -32,6 +32,9 @@ void test('late page results stay under their filter key after a recent page cha
   assert.notDeepEqual(firstOptions.queryKey, nextOptions.queryKey);
   assert.notDeepEqual(entriesQueryKey('http://server-a', filters), entriesQueryKey('http://server-b', filters));
   assert.notDeepEqual(tagsQueryKey('http://server-a'), tagsQueryKey('http://server-b'));
+  assert.notDeepEqual(entryDetailQueryKey('http://server-a', 'book-a'), entryDetailQueryKey('http://server-a', 'book-b'));
+  assert.notDeepEqual(entryDetailQueryKey('http://server-a', 'book-a'), entryDetailQueryKey('http://server-b', 'book-a'));
+  assert.deepEqual(entryDetailsQueryPrefix('http://server-a'), ['server', 'http://server-a', 'entry']);
   client.clear();
 });
 
