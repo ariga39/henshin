@@ -140,8 +140,14 @@ async function smoke(executable, userDataDir, cwd, targetPlatform) {
   const child = spawn(executable, args, {
     cwd,
     env: { ...process.env, HENSHIN_SMOKE: '1' },
-    stdio: 'inherit',
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  let stdout = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => {
+    stdout += chunk;
+    process.stdout.write(chunk);
+  });
+  child.stderr.setEncoding('utf8').on('data', chunk => process.stderr.write(chunk));
   let result;
   try {
     result = await waitForExit(child, 30_000);
@@ -154,6 +160,9 @@ async function smoke(executable, userDataDir, cwd, targetPlatform) {
   }
   if (result.code !== 0) {
     throw new Error(`Packaged desktop renderer smoke exited unsuccessfully (${result.signal ? `signal ${result.signal}` : `status ${result.code}`})`);
+  }
+  if (!stdout.includes('HENSHIN_SMOKE_PASSED: renderer visibly committed')) {
+    throw new Error('Packaged desktop renderer smoke exited without its success marker');
   }
 }
 

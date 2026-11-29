@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { connectionForSave, emptyConfig, readConfig, writeConfig } from './config.js';
 import type { DesktopConfig } from './config.js';
 import type { DesktopConfigInput, DesktopConfigView, EntryToOpen, ReaderProfile } from '../shared/ipc.js';
+import type { WebContents } from 'electron';
 import { installExternalNavigationPolicy } from './externalLinks.js';
 import { request, serverApiUrl } from './api.js';
 import { resolveLocalPath } from './paths.js';
@@ -14,6 +15,7 @@ import { versionOpenBody } from '../shared/versions.js';
 protocol.registerSchemesAsPrivileged([{ scheme: 'henshin-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 let config: DesktopConfig;
 const smokeMode = process.env.HENSHIN_SMOKE === '1';
+const smokeObservationMs = 750;
 let smokeFinished = false;
 const configView = (): DesktopConfigView => ({ connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers });
 const persist = async () => writeConfig(app.getPath('userData'), config);
@@ -22,9 +24,27 @@ const failSmoke = (message: string) => {
     return;
   }
   smokeFinished = true;
-  process.stderr.write(`HENSHIN_SMOKE_FAILED: ${message}\n`);
-  app.exit(1);
+  process.stderr.write(`HENSHIN_SMOKE_FAILED: ${message}\n`, () => app.exit(1));
 };
+async function checkVisibleContent(webContents: WebContents) {
+  const hasVisibleContent: unknown = await webContents.executeJavaScript(`new Promise(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const root = document.querySelector('#root');
+      if (!root) {
+        resolve(false);
+        return;
+      }
+      const visible = Array.from(root.querySelectorAll('*')).some(element => {
+        const bounds = element.getBoundingClientRect();
+        return bounds.width > 0 && bounds.height > 0 && bounds.right > 0 && bounds.bottom > 0 && bounds.left < innerWidth && bounds.top < innerHeight && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      });
+      resolve(visible);
+    }));
+  })`);
+  if (hasVisibleContent !== true) {
+    throw new Error('renderer root has no visible content');
+  }
+}
 const createWindow = () => {
   const window = new BrowserWindow({ width: 1240, height: 820, minWidth: 850, minHeight: 600, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   const appUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
@@ -32,6 +52,7 @@ const createWindow = () => {
     void shell.openExternal(url);
   });
   if (smokeMode) {
+    window.once('closed', () => failSmoke('window closed before renderer smoke completed'));
     window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
       if (isMainFrame) {
         failSmoke(`renderer failed to load (${code}): ${description} (${url})`);
@@ -40,23 +61,25 @@ const createWindow = () => {
     window.webContents.on('render-process-gone', (_event, details) => {
       failSmoke(`renderer process exited: ${details.reason}`);
     });
-    window.webContents.on('console-message', (_event, level, message) => {
-      if (level >= 3) {
-        failSmoke(`renderer console error: ${message}`);
+    window.webContents.on('console-message', details => {
+      if (details.level === 'error') {
+        failSmoke(`renderer console error at ${details.sourceId}:${details.lineNumber}: ${details.message}`);
       }
     });
     window.webContents.once('did-finish-load', () => {
-      void window.webContents.executeJavaScript(`(() => {
-        const root = document.querySelector('#root');
-        if (!root || root.childElementCount === 0) throw new Error('renderer root is blank');
-        return true;
-      })()`).then(() => {
-        if (smokeFinished) {
-          return;
-        }
-        smokeFinished = true;
-        process.stdout.write('HENSHIN_SMOKE_PASSED: renderer loaded with content\n');
-        app.exit(0);
+      void checkVisibleContent(window.webContents).then(() => {
+        setTimeout(() => {
+          if (smokeFinished) {
+            return;
+          }
+          void checkVisibleContent(window.webContents).then(() => {
+            if (smokeFinished) {
+              return;
+            }
+            smokeFinished = true;
+            process.stdout.write('HENSHIN_SMOKE_PASSED: renderer visibly committed\n', () => app.exit(0));
+          }).catch((error: unknown) => failSmoke(error instanceof Error ? error.message : String(error)));
+        }, smokeObservationMs);
       }).catch((error: unknown) => failSmoke(error instanceof Error ? error.message : String(error)));
     });
   }
