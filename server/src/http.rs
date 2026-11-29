@@ -281,6 +281,7 @@ async fn list_roots(State(s): State<Arc<AppState>>) -> Response {
 #[serde(rename_all = "camelCase")]
 struct RootPatch {
     label: Option<String>,
+    server_path: Option<String>,
     exclusions: Option<Vec<String>>,
 }
 async fn update_root(
@@ -309,13 +310,20 @@ async fn update_root(
         return err(StatusCode::NOT_FOUND, "root not found");
     };
     let label = input.label.unwrap_or(old_label);
+    let path = match input.server_path {
+        Some(path) => match roots::validate(&path, &s.data_dir, &conn, Some(&id)) {
+            Ok(path) => path.to_string_lossy().into_owned(),
+            Err(error) => return err(StatusCode::BAD_REQUEST, error),
+        },
+        None => path,
+    };
     let exclusions = input
         .exclusions
         .unwrap_or_else(|| serde_json::from_str(&old_exclusions).unwrap_or_default());
     let exclusions_json = serde_json::to_string(&exclusions).unwrap_or(old_exclusions);
     match conn.execute(
-        "UPDATE roots SET label=?1,exclusions_json=?2 WHERE id=?3",
-        params![label, exclusions_json, id],
+        "UPDATE roots SET label=?1,server_path=?2,exclusions_json=?3 WHERE id=?4",
+        params![label, path, exclusions_json, id],
     ) {
         Ok(_) => Json(RootResponse {
             id,
@@ -4092,7 +4100,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn renaming_root_succeeds_while_its_path_is_offline() {
+    async fn editing_root_without_its_path_preserves_another_clients_relocation() {
         let temp = tempfile::tempdir().unwrap();
         let collection = temp.path().join("collection");
         fs::create_dir(&collection).unwrap();
@@ -4108,30 +4116,135 @@ mod tests {
             .unwrap();
             seed_entry(&conn, "entry", "root", "book.zip", "Book");
         }
-        fs::remove_dir(&collection).unwrap();
+        let relocated = temp.path().join("relocated-collection");
+        fs::rename(&collection, &relocated).unwrap();
+        let relocated_path = fs::canonicalize(&relocated)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
 
         let app = router(state);
+        let path_update = serde_json::json!({ "serverPath": relocated_path }).to_string();
+        let (status, moved) = api(
+            app.clone(),
+            "PATCH",
+            "/api/roots/root",
+            Some(&path_update),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(moved["serverPath"], relocated_path);
+
+        // This request represents a stale edit form that only changed its label and exclusions.
         let (status, updated) = api(
             app.clone(),
             "PATCH",
             "/api/roots/root",
-            Some(r#"{"label":"Offline NAS"}"#),
+            Some(r#"{"label":"Offline NAS","exclusions":["@eaDir"]}"#),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(updated["label"], "Offline NAS");
-        assert_eq!(updated["serverPath"], collection_path);
+        assert_eq!(updated["exclusions"], serde_json::json!(["@eaDir"]));
+        assert_eq!(updated["serverPath"], relocated_path);
 
         let (status, roots) = api(app.clone(), "GET", "/api/roots", None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(roots["roots"][0]["label"], "Offline NAS");
-        assert_eq!(roots["roots"][0]["serverPath"], collection_path);
+        assert_eq!(roots["roots"][0]["exclusions"], serde_json::json!(["@eaDir"]));
+        assert_eq!(roots["roots"][0]["serverPath"], relocated_path);
 
         let (status, entries) = api(app, "GET", "/api/entries", None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(entries["total"], 1);
         assert_eq!(entries["entries"][0]["id"], "entry");
         assert_eq!(entries["entries"][0]["rootId"], "root");
+    }
+
+    #[tokio::test]
+    async fn relocating_root_keeps_archive_identity_and_edits_after_scan() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let collection = temp.path().join("collection");
+        let relocated = temp.path().join("mounted-collection");
+        fs::create_dir(&collection).unwrap();
+        let archive = collection.join("same-relative-path.zip");
+        make_archive_with_pages(&archive, 3, 2);
+        let archive_before = fs::read(&archive).unwrap();
+        let collection_path = collection.to_string_lossy().into_owned();
+        let state = Arc::new(AppState::open(data_dir.clone(), Some("secret".into())).unwrap());
+        state
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "INSERT INTO roots VALUES('root','Library',?1,'[]',0)",
+                [&collection_path],
+            )
+            .unwrap();
+
+        let scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let app = router(state.clone());
+        let (status, entries) = api(app.clone(), "GET", "/api/entries", None).await;
+        assert_eq!(status, StatusCode::OK);
+        let book_id = entries["entries"][0]["id"].as_str().unwrap();
+        let version_id: String = state.db.lock().unwrap().query_row(
+            "SELECT id FROM versions WHERE book_id=?1 AND root_id='root' AND relative_path='same-relative-path.zip'",
+            [book_id], |row| row.get(0),
+        ).unwrap();
+        let (status, _) = api(
+            app.clone(),
+            "PATCH",
+            &format!("/api/entries/{book_id}"),
+            Some(r#"{"customTitle":"Kept title","note":"Kept note","localTags":["series:kept"]}"#),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+
+        let invalid_path_update = serde_json::json!({ "serverPath": data_dir }).to_string();
+        let (status, _) = api(
+            app.clone(),
+            "PATCH",
+            "/api/roots/root",
+            Some(&invalid_path_update),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let (status, roots) = api(app.clone(), "GET", "/api/roots", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(roots["roots"][0]["serverPath"], collection_path);
+
+        let scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        fs::rename(&collection, &relocated).unwrap();
+        let relocated_path = fs::canonicalize(&relocated)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let path_update = serde_json::json!({ "serverPath": relocated_path }).to_string();
+        let (status, updated) =
+            api(app.clone(), "PATCH", "/api/roots/root", Some(&path_update)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(updated["serverPath"], relocated_path);
+
+        let scan = crate::scanner::start(state.clone(), "root".into()).unwrap();
+        wait_for_scan(&state, &scan.id).await;
+        let (status, entry) =
+            api(app.clone(), "GET", &format!("/api/entries/{book_id}"), None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(entry["id"], book_id);
+        assert_eq!(entry["rootId"], "root");
+        assert_eq!(entry["relativePath"], "same-relative-path.zip");
+        assert_eq!(entry["customTitle"], "Kept title");
+        assert_eq!(entry["note"], "Kept note");
+        assert_eq!(entry["localTags"], serde_json::json!(["series:kept"]));
+        assert_eq!(entry["versions"][0]["versionId"], version_id);
+        assert_eq!(
+            fs::read(relocated.join("same-relative-path.zip")).unwrap(),
+            archive_before
+        );
+        assert_eq!(fs::read_dir(&relocated).unwrap().count(), 1);
     }
 
     #[tokio::test]

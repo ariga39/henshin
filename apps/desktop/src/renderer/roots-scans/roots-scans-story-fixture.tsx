@@ -40,7 +40,7 @@ function QueryFixture({ children, scenario }: PropsWithChildren<{ scenario: stri
     const store = createStore();
     store.set(newRootDraftAtom, { label: '', serverPath: '', exclusions: '' });
     store.set(rootEditDraftAtom, scenario === 'Editing offline root'
-      ? { id: sampleRoot.id, label: 'Comics at home', exclusions: '.incoming, extras' }
+      ? { id: sampleRoot.id, label: 'Comics at home', serverPath: sampleRoot.serverPath, originalServerPath: sampleRoot.serverPath, exclusions: '.incoming, extras' }
       : null);
     const rootsKey = rootsQueryOptions(origin).queryKey;
     const scansKey = scansQueryOptions(origin).queryKey;

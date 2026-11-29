@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import { newRootDraftAtom, rootEditDraftAtom } from './root-state.js';
+import { newRootDraftAtom, rootEditDraftAtom, rootEditPatch } from './root-state.js';
 import { rootsQueryOptions } from '../domain/query-options.js';
 import type { Root } from '../domain/query-options.js';
 
@@ -38,10 +38,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
   const editMutation = useMutation({
     mutationFn: () => {
       if (!rootEdit) { throw new Error('No root selected for editing.'); }
-      return window.henshin.request(`/api/roots/${encodeURIComponent(rootEdit.id)}`, 'PATCH', {
-        label: rootEdit.label,
-        exclusions: splitExclusions(rootEdit.exclusions),
-      });
+      return window.henshin.request(`/api/roots/${encodeURIComponent(rootEdit.id)}`, 'PATCH', rootEditPatch(rootEdit));
     },
     onSuccess: async () => {
       setRootEdit(null);
@@ -68,7 +65,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
           <div className="flex flex-wrap items-center gap-[10px]">
             <strong>{root.label}</strong>
             <span className="text-xs leading-[normal] text-muted-foreground">{root.serverPath}</span>
-            <Button type="button" variant="outline" onClick={() => setRootEdit({ id: root.id, label: root.label, exclusions: root.exclusions.join(', ') })}>Edit</Button>
+            <Button type="button" variant="outline" onClick={() => setRootEdit({ id: root.id, label: root.label, serverPath: root.serverPath, originalServerPath: root.serverPath, exclusions: root.exclusions.join(', ') })}>Edit</Button>
             <Button type="button" variant="destructive" onClick={() => {
               if (confirm(`Remove root “${root.label}” from Henshin? Files are not changed.`)) {
                 setError('');
@@ -79,7 +76,9 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
           <div className="text-xs leading-[normal] text-muted-foreground">Exclusions: {root.exclusions.join(', ') || 'None'}</div>
           {rootEdit?.id === root.id && <div className="flex flex-wrap gap-3">
             <Field label="Label" value={rootEdit.label} set={(label) => setRootEdit({ ...rootEdit, label })} />
+            <Field label="Server path" value={rootEdit.serverPath} set={(serverPath) => setRootEdit({ ...rootEdit, serverPath })} />
             <Field label="Excluded folders (comma separated)" value={rootEdit.exclusions} set={(exclusions) => setRootEdit({ ...rootEdit, exclusions })} />
+            <p className="w-full text-xs leading-[normal] text-muted-foreground">Change this only when the same collection moves to a new path. To use a different collection, add it as a new root.</p>
             <div className="flex flex-wrap items-center gap-[10px]">
               <Button type="button" onClick={() => { setError(''); editMutation.mutate(); }}>Save changes</Button>
               <Button type="button" variant="outline" onClick={() => setRootEdit(null)}>Cancel</Button>
