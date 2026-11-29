@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, isCurrentSelection, libraryQuery, nextConnectionRequestIdentity, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, serverOriginOf, shouldRefreshOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentSelection, libraryQuery, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -31,48 +31,18 @@ void test('library offset stays on a populated page and clamps when the last pag
   assert.equal(clampLibraryOffset(100, 100, 100), 0);
 });
 
-void test('scan polling invokes the latest refresh after filter and page changes', () => {
-  const calls: Array<string> = [];
-  const refreshCurrentRef = { current: async () => { calls.push('status=active&offset=0'); } };
-  const poll = currentRefreshPoll(refreshCurrentRef);
-
-  poll();
-  refreshCurrentRef.current = async () => { calls.push('status=missing&offset=0'); };
-  poll();
-  refreshCurrentRef.current = async () => { calls.push('status=missing&offset=100'); };
-  poll();
-
-  assert.deepEqual(calls, ['status=active&offset=0', 'status=missing&offset=0', 'status=missing&offset=100']);
+void test('scan observation ticks while running and settles once after the final scan ends', () => {
+  assert.deepEqual(scanObservation(false, [{ status: 'running' }]), { running: true, tick: true, settled: false });
+  assert.deepEqual(scanObservation(true, [{ status: 'running' }]), { running: true, tick: true, settled: false });
+  assert.deepEqual(scanObservation(true, [{ status: 'complete' }]), { running: false, tick: false, settled: true });
+  assert.deepEqual(scanObservation(false, [{ status: 'complete' }]), { running: false, tick: false, settled: false });
 });
 
-void test('library refreshes only when returning from another tab while connected', () => {
-  assert.equal(shouldRefreshOnTabChange('Roots & Scans', 'Library', true), true);
-  assert.equal(shouldRefreshOnTabChange('Settings', 'Library', true), true);
-  assert.equal(shouldRefreshOnTabChange('Library', 'Library', true), false);
-  assert.equal(shouldRefreshOnTabChange('Library', 'Settings', true), false);
-  assert.equal(shouldRefreshOnTabChange('Settings', 'Library', false), false);
-});
-
-void test('connection request identity rejects late replies across A to B to A switches', () => {
-  let current = { origin: serverOriginOf('http://alpha.local:4317'), generation: 0 };
-  const firstAlphaRequest = current;
-  current = nextConnectionRequestIdentity(current, serverOriginOf('http://beta.local:4317'));
-  const betaRequest = current;
-  const visibleSettings = { language: 'Beta' };
-  const visibleTags = ['Beta-only'];
-  current = nextConnectionRequestIdentity(current, serverOriginOf('http://alpha.local:4317'));
-
-  assert.equal(isCurrentConnectionRequest(firstAlphaRequest, current), false);
-  assert.equal(isCurrentConnectionRequest(betaRequest, current), false);
-  assert.equal(isCurrentConnectionRequest(current, current), true);
-  if (isCurrentConnectionRequest(firstAlphaRequest, current)) {
-    visibleSettings.language = 'Alpha';
-    visibleTags.splice(0, visibleTags.length, 'Alpha-only');
-  }
-  assert.deepEqual({ language: visibleSettings.language, tags: visibleTags }, {
-    language: 'Beta',
-    tags: ['Beta-only'],
-  });
+void test('returning to Library refreshes only the selected detail in the shell', () => {
+  assert.equal(shouldRefreshSelectedOnTabChange('Settings', 'Library', true), true);
+  assert.equal(shouldRefreshSelectedOnTabChange('Roots & Scans', 'Library', true), true);
+  assert.equal(shouldRefreshSelectedOnTabChange('Library', 'Library', true), false);
+  assert.equal(shouldRefreshSelectedOnTabChange('Settings', 'Library', false), false);
 });
 
 void test('ordinary lookup uses server preferences and bound entries request alternatives', () => {

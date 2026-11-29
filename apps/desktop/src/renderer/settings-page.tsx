@@ -1,19 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouteContext } from '@tanstack/react-router';
-import { useAtom, useSetAtom } from 'jotai';
+import { useAtom, useSetAtom, useStore } from 'jotai';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { connectionTestedAtom, noticeAtom, errorAtom } from './appState.js';
+import { noticeAtom, errorAtom } from './appState.js';
 import { settingsDraftAtom } from './settingsState.js';
 import { ehSettingsUpdateBody, sameServerOrigin } from './libraryState.js';
 import type { EhSettingsValues } from './libraryState.js';
 import type { DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
 import { desktopConfigQueryOptions, desktopConfigQueryKey, ehSettingsQueryKey, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
 import type { EhSettings, Root } from './queryOptions.js';
+import { resetServerScopedState } from './serverState.js';
 import type { ReactNode } from 'react';
 import { canChangeServer, rebaseEhDraftForOrigin, refreshOptionalEhSettings, resetEhDraftForOrigin } from './settingsState.js';
 
@@ -33,7 +34,7 @@ export function SettingsPage() {
   const queryClient = useQueryClient();
   const setNotice = useSetAtom(noticeAtom);
   const setError = useSetAtom(errorAtom);
-  const setConnectionTested = useSetAtom(connectionTestedAtom);
+  const store = useStore();
   const { confirmDraftDiscard } = useRouteContext({ from: '__root__' });
   const [draft, setDraft] = useAtom(settingsDraftAtom);
   const configQuery = useQuery(desktopConfigQueryOptions());
@@ -148,7 +149,7 @@ export function SettingsPage() {
         connection: { ...config.connection, url: draft.connectionUrl, token },
       });
       if (!sameServer) {
-        queryClient.clear();
+        resetServerScopedState(queryClient, store);
       }
       updateConfig(saved);
       setDraft((current) => ({ ...current, connectionUrl: saved.connection.url }));
@@ -157,7 +158,6 @@ export function SettingsPage() {
       if (generation !== connectionTestGeneration.current) { return; }
       setHealth(`Connected to ${healthResult.serverId} · v${healthResult.version}`);
       setNotice('Connection tested successfully.');
-      setConnectionTested((version) => version + 1);
       const savedOrigin = new URL(saved.connection.url).origin;
       void queryClient.invalidateQueries({ queryKey: rootsQueryOptions(savedOrigin).queryKey })
         .catch((error_: unknown) => setError(errorMessage(error_)));

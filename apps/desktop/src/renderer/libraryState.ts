@@ -12,7 +12,7 @@ export type LibraryFilters = {
 
 export type View = 'Library' | 'Roots & Scans' | 'Settings';
 
-export function shouldRefreshOnTabChange(previousTab: View, nextTab: View, connected: boolean): boolean {
+export function shouldRefreshSelectedOnTabChange(previousTab: View, nextTab: View, connected: boolean): boolean {
   return connected && previousTab !== 'Library' && nextTab === 'Library';
 }
 
@@ -45,8 +45,9 @@ export function clampLibraryOffset(offset: number, total: number, pageSize: numb
   return Math.min(offset, lastPageOffset);
 }
 
-export function currentRefreshPoll(refreshCurrentRef: { current: () => Promise<void> }): () => void {
-  return () => { void refreshCurrentRef.current(); };
+export function scanObservation(previouslyRunning: boolean, scans: Array<{ status: string }>) {
+  const running = scans.some((scan) => scan.status === 'running');
+  return { running, tick: running, settled: previouslyRunning && !running };
 }
 
 export type EntryPersonalFields = {
@@ -77,32 +78,6 @@ export function sameServerOrigin(left: string, right: string): boolean {
   } catch {
     return false;
   }
-}
-
-export type ConnectionRequestIdentity = { origin: string; generation: number };
-
-export function serverOriginOf(url: string): string {
-  try {
-    return new URL(url).origin;
-  } catch {
-    return '';
-  }
-}
-
-export function nextConnectionRequestIdentity(
-  current: ConnectionRequestIdentity,
-  nextOrigin: string,
-): ConnectionRequestIdentity {
-  return current.origin === nextOrigin
-    ? current
-    : { origin: nextOrigin, generation: current.generation + 1 };
-}
-
-export function isCurrentConnectionRequest(
-  requested: ConnectionRequestIdentity,
-  current: ConnectionRequestIdentity,
-): boolean {
-  return requested.origin === current.origin && requested.generation === current.generation;
 }
 
 export function isComposingEnter(key: string, isComposing: boolean, keyCode: number): boolean {
