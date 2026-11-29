@@ -167,10 +167,9 @@ impl AppState {
 }
 
 #[cfg(test)]
-#[derive(Clone)]
 pub(crate) struct CoverGenerationTestHook {
-    pub started: Arc<std::sync::Barrier>,
-    pub resume: Arc<std::sync::Barrier>,
+    pub started: std::sync::mpsc::Sender<()>,
+    pub resume: std::sync::mpsc::Receiver<()>,
 }
 
 #[cfg(unix)]

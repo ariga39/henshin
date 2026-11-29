@@ -1926,6 +1926,16 @@ async fn get_cover(State(s): State<Arc<AppState>>, Path(key): Path<String>) -> R
             if let Ok(bytes) = fs::read(&cover_path) {
                 return ([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response();
             }
+            let generation_permit = match Arc::clone(&s.cover_generation_gate).acquire_owned().await
+            {
+                Ok(permit) => permit,
+                Err(_) => {
+                    return err(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "cover generation is unavailable",
+                    );
+                }
+            };
             let source = {
                 let conn = match s.db.lock() {
                     Ok(conn) => conn,
@@ -1983,45 +1993,43 @@ async fn get_cover(State(s): State<Arc<AppState>>, Path(key): Path<String>) -> R
                 );
             }
             let covers_dir = s.covers_dir.clone();
-            let generation_permit = match Arc::clone(&s.cover_generation_gate).acquire_owned().await
-            {
-                Ok(permit) => permit,
-                Err(_) => {
-                    return err(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "cover generation is unavailable",
-                    );
-                }
-            };
+            let generated_cover_path = cover_path.clone();
             #[cfg(test)]
             let test_hook = s
                 .cover_generation_test_hook
                 .lock()
                 .expect("cover generation test hook poisoned")
                 .take();
+            #[cfg(test)]
+            let generation_hook = test_hook.map(|hook| (hook.started, hook.resume));
             let generated = tokio::task::spawn_blocking(move || {
                 let _cover_guard = cover_guard;
                 let _generation_permit = generation_permit;
                 #[cfg(test)]
-                if let Some(hook) = test_hook {
-                    hook.started.wait();
-                    hook.resume.wait();
+                if let Some((started, resume)) = generation_hook {
+                    let _ = started.send(());
+                    let _ = resume.recv();
                 }
-                crate::cover::extract(
+                match crate::cover::extract(
                     &source_path,
                     &covers_dir,
                     &entry_id,
                     stamp.unwrap_or_default(),
                     size.unwrap_or_default(),
-                )
+                ) {
+                    Ok(_) => fs::read(generated_cover_path)
+                        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string())),
+                    Err(_) => Err((
+                        StatusCode::NOT_FOUND,
+                        "cover could not be regenerated".into(),
+                    )),
+                }
             })
             .await;
             match generated {
-                Ok(Ok(_)) => match fs::read(&cover_path) {
-                    Ok(bytes) => ([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response(),
-                    Err(error) => err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-                },
-                _ => err(StatusCode::NOT_FOUND, "cover could not be regenerated"),
+                Ok(Ok(bytes)) => ([(header::CONTENT_TYPE, "image/jpeg")], bytes).into_response(),
+                Ok(Err((status, message))) => err(status, message),
+                Err(_) => err(StatusCode::NOT_FOUND, "cover could not be regenerated"),
             }
         }
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
@@ -3220,12 +3228,12 @@ mod tests {
             .unwrap();
         fs::remove_file(state.covers_dir.join(&old_key)).unwrap();
 
-        let started = Arc::new(std::sync::Barrier::new(2));
-        let resume = Arc::new(std::sync::Barrier::new(2));
+        let (started, started_rx) = std::sync::mpsc::channel();
+        let (resume, resume_rx) = std::sync::mpsc::channel();
         *state.cover_generation_test_hook.lock().unwrap() =
             Some(crate::app::CoverGenerationTestHook {
-                started: started.clone(),
-                resume: resume.clone(),
+                started,
+                resume: resume_rx,
             });
         let app = router(state.clone());
         let requested_key = old_key.clone();
@@ -3240,10 +3248,13 @@ mod tests {
             .await
             .unwrap()
         });
-        let wait_started = started.clone();
-        tokio::task::spawn_blocking(move || wait_started.wait())
-            .await
-            .unwrap();
+        tokio::task::spawn_blocking(move || {
+            started_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .expect("cover generation should start")
+        })
+        .await
+        .unwrap();
 
         let cover_lock = state.cover_lock(&entry_id);
         assert!(cover_lock.try_lock().is_err());
@@ -3291,10 +3302,7 @@ mod tests {
             .get(&replacement_scan.id)
             .is_some_and(|scan| scan.status == "running");
 
-        let resume_generation = resume.clone();
-        tokio::task::spawn_blocking(move || resume_generation.wait())
-            .await
-            .unwrap();
+        resume.send(()).unwrap();
         wait_for_scan(&state, &replacement_scan.id).await;
 
         let new_key: String = state
