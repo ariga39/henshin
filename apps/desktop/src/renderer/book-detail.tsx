@@ -3,7 +3,7 @@ import { useRouteContext } from '@tanstack/react-router';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect, useState } from 'react';
 import { Card } from '../components/ui/card.js';
-import { batchSelectedIdsAtom, ehBatchProgressAtom, entryDraftAtom, errorAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, noticeAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './appState.js';
+import { batchSelectedIdsAtom, bookDetailLookupQueryAtom, ehBatchProgressAtom, entryDraftAtom, errorAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, noticeAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './appState.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { BookDetailPanelView } from './book-detail-panel.js';
 import type { DetailAttachCandidate, DetailGalleryCandidate, DetailVersionView } from './book-detail-panel.js';
@@ -62,7 +62,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   const defaultSite = ehSettingsQuery.data?.site ?? 'e-hentai.org';
   const [readerId, setReaderId] = useState('');
   const [tagInput, setTagInput] = useState('');
-  const [lookupQuery, setLookupQuery] = useState('');
+  const [lookupQuery, setLookupQuery] = useAtom(bookDetailLookupQueryAtom);
   const [lookupSite, setLookupSite] = useState<'' | 'e-hentai.org' | 'exhentai.org'>('');
   const [bindUrl, setBindUrl] = useState('');
   const [candidates, setCandidates] = useState<Array<DetailGalleryCandidate>>([]);
@@ -295,6 +295,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       activateBookVersion(variables.scope.origin, updated.id, versionId);
       setSelectedEntryIdAtom(updated.id);
       setSelectedVersionId(versionId);
+      setLookupQuery('');
       setDraft(entryDraft(updated));
       setNotice('Version attached. Its file and gallery details are now on the existing book.');
     },
@@ -328,6 +329,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     activateBookSelection(serverOrigin, null);
     setSelectedEntryIdAtom(null);
     setSelectedVersionId('');
+    setLookupQuery('');
     setDraft(null);
   };
   const save = () => {
@@ -387,6 +389,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
       setCandidates([]);
       setLookupMessage('');
       lookupMutation.mutate({ scope: scopeForVersion(), mode, query: lookupQuery, site: lookupSite, hasBinding: Boolean(selectedVersion.ehGid && selectedVersion.ehToken) });
+      setLookupSite('');
     }}
     onConfirmMatch={() => {
       if (selectedVersion.ehGid && selectedVersion.ehToken) {

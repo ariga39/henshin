@@ -5,7 +5,7 @@ import {
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
   librarySortAtom, libraryStatusAtom, newRootDraftAtom, rootEditDraftAtom,
   selectedEntryIdAtom, selectedVersionIdAtom, entryDraftAtom, batchSelectedIdsAtom,
-  ehBatchProgressAtom,
+  bookDetailLookupQueryAtom, ehBatchProgressAtom,
 } from './appState.js';
 import { activateBookSelection } from './book-detail-actions.js';
 import { cancelEhLookupBatch } from './eh-batch-runner.js';
@@ -16,6 +16,7 @@ export function resetServerScopedState(queryClient: QueryClient, store: ReturnTy
   activateBookSelection('', null);
   store.set(selectedEntryIdAtom, null);
   store.set(selectedVersionIdAtom, '');
+  store.set(bookDetailLookupQueryAtom, '');
   store.set(entryDraftAtom, null);
   store.set(batchSelectedIdsAtom, []);
   store.set(ehBatchProgressAtom, { type: 'reset' });

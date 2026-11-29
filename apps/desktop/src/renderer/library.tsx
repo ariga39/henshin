@@ -5,7 +5,7 @@ import { useRouteContext } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
 import { BookDetailPanel } from './book-detail.js';
 import { activateBookSelection } from './book-detail-actions.js';
-import { batchSelectedIdsAtom, ehBatchProgressAtom, entryDraftAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './appState.js';
+import { batchSelectedIdsAtom, bookDetailLookupQueryAtom, ehBatchProgressAtom, entryDraftAtom, selectedEntryIdAtom, selectedVersionIdAtom } from './appState.js';
 import {
   libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom,
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
@@ -56,6 +56,7 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serv
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   const setSelectedEntryId = useSetAtom(selectedEntryIdAtom);
   const setSelectedVersionId = useSetAtom(selectedVersionIdAtom);
+  const setDetailLookupQuery = useSetAtom(bookDetailLookupQueryAtom);
   const setEntryDraft = useSetAtom(entryDraftAtom);
   const [selectedIds, onSelectedIdsChange] = useAtom(batchSelectedIdsAtom);
   const [batchProgress] = useAtom(ehBatchProgressAtom);
@@ -117,6 +118,7 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serv
     activateBookSelection(serverOrigin, entry.id);
     setSelectedEntryId(entry.id);
     setSelectedVersionId('');
+    setDetailLookupQuery('');
     setEntryDraft(null);
   };
 

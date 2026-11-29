@@ -7,6 +7,7 @@ export const noticeAtom = atom('');
 export const errorAtom = atom('');
 export const selectedEntryIdAtom = atom<string | null>(null);
 export const selectedVersionIdAtom = atom('');
+export const bookDetailLookupQueryAtom = atom('');
 export const entryDraftAtom = atom<EntryDraft | null>(null);
 export const batchSelectedIdsAtom = atom<Array<string>>([]);
 export const ehBatchProgressAtom = atomWithReducer<EhBatchProgress | null, EhBatchProgressAction>(null, reduceEhBatchProgress);
