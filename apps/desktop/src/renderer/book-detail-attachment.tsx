@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../components/ui/button.js';
@@ -29,7 +29,10 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
     .flatMap((entry, index, all) => entry.id !== book.id && all.findIndex((candidate) => candidate.id === entry.id) === index
       ? [{ id: entry.id, title: entry.effectiveTitle || effectiveTitle(entry), status: entry.status, relativePath: entry.relativePath }]
       : []);
-  const busy = active.isFetching || missing.isFetching;
+  const searching = active.isFetching || missing.isFetching;
+  const saving = useIsMutating({ mutationKey: ['book-detail-save', origin, book.id], exact: true }) > 0;
+  const attaching = useIsMutating({ mutationKey: ['book-detail-attach', origin, book.id], exact: true }) > 0;
+  const locked = saving || attaching;
   const mutation = useMutation({
     mutationKey: ['book-detail-attach', origin, book.id],
     mutationFn: ({ action, targetId }: { action: ReturnType<typeof captureBookDetailAction>; targetId: string }) => {
@@ -73,18 +76,18 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
             onKeyDown={(event) => {
               if (event.key === 'Enter') { event.preventDefault(); search(); }
             }} />
-          <Button type="button" variant="outline" disabled={busy || !query.trim()} onClick={search}>
-            {busy ? 'Searching…' : 'Find books'}
+          <Button type="button" variant="outline" disabled={searching || !query.trim()} onClick={search}>
+            {searching ? 'Searching…' : 'Find books'}
           </Button>
         </div>
-        {submitted && !busy && !candidates.length && <p className="m-0 text-xs text-muted-foreground" role="status">
+        {submitted && !searching && !candidates.length && <p className="m-0 text-xs text-muted-foreground" role="status">
           No matching active or missing books found.
         </p>}
         {!!candidates.length && <div className="my-3 grid gap-2" aria-label="Books to attach this file to">
           {candidates.map((candidate) => <div className="flex flex-wrap items-center gap-3 rounded-lg border border-stone-200 p-3" key={candidate.id}>
             <strong>{candidate.title}</strong>
             <span className="text-xs text-muted-foreground">{candidate.status} · {candidate.relativePath}</span>
-            <Button type="button" variant="outline" disabled={busy || mutation.isPending} onClick={() => {
+            <Button type="button" variant="outline" disabled={searching || locked} onClick={() => {
               if (!draft?.dirty || window.confirm('Discard unsaved personal changes?')) {
                 mutation.mutate({ action: captureBookDetailAction(store, origin, book.id, version.versionId), targetId: candidate.id });
               }

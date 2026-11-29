@@ -1,10 +1,11 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useAtom, useStore } from 'jotai';
+import { useAtom, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
 import { Textarea } from '../components/ui/textarea.js';
+import { noticeAtom } from './appState.js';
 import { entryDraftAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTagOrigins, entryDraft, entryPatch, entryPath, updateEntryDraft, isComposingEnter } from './libraryState.js';
@@ -18,7 +19,9 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
   const client = useQueryClient();
   const store = useStore();
   const [draft, setDraft] = useAtom(entryDraftAtom);
+  const setNotice = useSetAtom(noticeAtom);
   const [tagInput, setTagInput] = useState('');
+  const saving = useIsMutating({ mutationKey: ['book-detail-save', origin, book.id], exact: true }) > 0;
   const attaching = useIsMutating({ mutationKey: ['book-detail-attach', origin, book.id], exact: true }) > 0;
   const mutation = useMutation({
     mutationKey: ['book-detail-save', origin, book.id],
@@ -41,6 +44,7 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
         current ? { ...updated, versions: current.versions } : updated,
       );
       setDraft(entryDraft(updated));
+      setNotice('Personal details saved.');
       await Promise.all([
         client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.action.origin) }),
         client.invalidateQueries({ queryKey: tagsQueryKey(variables.action.origin) }),
@@ -48,7 +52,7 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
     },
   });
   if (!draft || draft.entryId !== book.id) { return null; }
-  const disabled = attaching || mutation.isPending;
+  const disabled = saving || attaching;
   const tags = effectiveTagOrigins({ ehTags: version.ehTags ?? [], localTags: draft.localTags, hiddenTags: draft.hiddenTags });
   const change = (changes: Parameters<typeof updateEntryDraft>[1]) => setDraft(updateEntryDraft(draft, changes));
   const addTag = (tag: string) => {
@@ -110,10 +114,10 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
     </div>
     {mutation.error && <p className="notice error" role="alert">Could not save personal details: {errorMessage(mutation.error)}</p>}
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" disabled={!draft.dirty || disabled || mutation.isPending} onClick={save}>
-        {mutation.isPending ? 'Saving…' : 'Save'}
+      <Button type="button" disabled={!draft.dirty || disabled} onClick={save}>
+        {saving ? 'Saving…' : 'Save'}
       </Button>
-      <Button type="button" variant="outline" disabled={!draft.dirty || disabled || mutation.isPending}
+      <Button type="button" variant="outline" disabled={!draft.dirty || disabled}
         onClick={() => setDraft(entryDraft(book))}>Discard</Button>
     </div>
   </section>;
