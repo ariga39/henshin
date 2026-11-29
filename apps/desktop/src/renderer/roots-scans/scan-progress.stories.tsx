@@ -13,3 +13,5 @@ type Story = StoryObj<typeof meta>;
 
 export const ActiveScan: Story = {};
 export const FailedScan: Story = { name: 'Failed scan' };
+export const LoadingScans: Story = { name: 'Loading scans' };
+export const ScanRequestFailed: Story = { name: 'Scan request failed' };

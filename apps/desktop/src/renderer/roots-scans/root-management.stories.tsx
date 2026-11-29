@@ -13,3 +13,5 @@ type Story = StoryObj<typeof meta>;
 
 export const EmptyRootList: Story = { name: 'Empty' };
 export const EditingOfflineRoot: Story = { name: 'Editing offline root' };
+export const LoadingRoots: Story = { name: 'Loading roots' };
+export const RootRequestFailed: Story = { name: 'Root request failed' };

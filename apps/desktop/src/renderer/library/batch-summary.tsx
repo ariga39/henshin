@@ -1,7 +1,6 @@
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import type { EhBatchProgress } from '../domain/library-state.js';
-import { useEffect, useState } from 'react';
 
 function progressMessage(progress: EhBatchProgress): string {
   if (progress.running && progress.preparing) {
@@ -34,15 +33,12 @@ function progressMessage(progress: EhBatchProgress): string {
   return `Completed ${progress.processed} of ${progress.total} books.`;
 }
 
-export function BatchSummary({ progress }: { progress: EhBatchProgress }) {
-  const [dismissed, setDismissed] = useState(false);
-  useEffect(() => { if (progress.running) { setDismissed(false); } }, [progress.running]);
-  if (dismissed) { return null; }
+export function BatchSummary({ progress, onDismiss }: { progress: EhBatchProgress; onDismiss: () => void }) {
   return (
     <section role="status" aria-live="polite">
       <Card className="mb-[14px] block gap-0 rounded-[10px] border border-[#e8e4de] bg-white px-[14px] py-[10px] shadow-none">
         <p className="my-1">{progressMessage(progress)}</p>
-        {!progress.running && <Button type="button" variant="outline" onClick={() => setDismissed(true)}>Dismiss</Button>}
+        {!progress.running && <Button type="button" variant="outline" onClick={onDismiss}>Dismiss</Button>}
         {!!progress.results.length && (
           <ul className="my-[7px] max-h-[150px] list-disc overflow-auto pl-5">{progress.results.map((result) => <li key={result.id}>{result.title} — {result.message}</li>)}</ul>
         )}

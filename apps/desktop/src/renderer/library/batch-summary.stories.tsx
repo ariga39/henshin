@@ -6,6 +6,7 @@ const meta = {
   title: 'Library/Batch summary',
   component: BatchSummary,
   args: {
+    onDismiss: () => undefined,
     progress: {
       running: false,
       total: 4,

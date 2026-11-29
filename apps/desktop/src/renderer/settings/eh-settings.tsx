@@ -74,7 +74,7 @@ export function EhSettings() {
       const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', body);
       if (activeOrigin.current !== requestOrigin || generation.current !== requestGeneration) { return; }
       queryClient.setQueryData(ehSettingsQueryKey(requestOrigin), updated);
-      if (body.preferOriginalTitle !== undefined) {
+      if ('preferOriginalTitle' in body) {
         await queryClient.invalidateQueries({ queryKey: ['server', requestOrigin, 'entries'] });
         await queryClient.invalidateQueries({ queryKey: ['server', requestOrigin, 'entry'] });
       }

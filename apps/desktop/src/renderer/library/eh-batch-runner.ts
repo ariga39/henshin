@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { createStore } from 'jotai';
 import {
-  batchSelectedIdsAtom, ehBatchProgressAtom, resetLibraryBatchState,
+  batchSelectedIdsAtom, ehBatchProgressAtom, ehBatchSummaryDismissedAtom, resetLibraryBatchState,
 } from './library-batch-state.js';
 import { ehBatchResultMessage, ehBatchLookupBody, effectiveTitle, runEhLookupBatch } from '../domain/library-state.js';
 import type { LibraryFilters } from '../domain/library-state.js';
@@ -60,6 +60,7 @@ export async function runEhLookupBatchForPage({ origin, filters, queryClient, st
   running = true;
   cancelled = false;
   activeStore = store;
+  store.set(ehBatchSummaryDismissedAtom, false);
   store.set(ehBatchProgressAtom, { type: 'start', total: entries.length });
   try {
     const summary = await runEhLookupBatch(

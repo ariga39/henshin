@@ -71,8 +71,26 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       : ehDefaults;
 
     queryClient.setQueryData(desktopConfigQueryKey, config);
-    queryClient.setQueryData(rootsQueryOptions(origin).queryKey, [sampleRoot]);
-    queryClient.setQueryData(ehSettingsQueryOptions(origin).queryKey, sampleEhSettings);
+    const rootsKey = rootsQueryOptions(origin).queryKey;
+    const ehSettingsKey = ehSettingsQueryOptions(origin).queryKey;
+    queryClient.setQueryData(rootsKey, [sampleRoot]);
+    queryClient.setQueryData(ehSettingsKey, sampleEhSettings);
+    if (scenario === 'Mapping loading') {
+      const query = queryClient.getQueryCache().find({ queryKey: rootsKey });
+      query?.setState({ ...query.state, status: 'pending', fetchStatus: 'fetching', data: undefined, dataUpdatedAt: 0, error: null });
+    }
+    if (scenario === 'Mapping request failed') {
+      const query = queryClient.getQueryCache().find({ queryKey: rootsKey });
+      query?.setState({ ...query.state, status: 'error', fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, error: new Error('HTTP 401: Check the bearer token.') });
+    }
+    if (scenario === 'Gallery preferences loading') {
+      const query = queryClient.getQueryCache().find({ queryKey: ehSettingsKey });
+      query?.setState({ ...query.state, status: 'pending', fetchStatus: 'fetching', data: undefined, dataUpdatedAt: 0, error: null });
+    }
+    if (scenario === 'Gallery preferences request failed') {
+      const query = queryClient.getQueryCache().find({ queryKey: ehSettingsKey });
+      query?.setState({ ...query.state, status: 'error', fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, error: new Error('Could not reach the Henshin server.') });
+    }
     store.set(connectionDraftAtom, {
       connectionUrl: scenario === 'Connection' ? origin : '',
       connectionInitialized: scenario === 'Connection',
@@ -111,9 +129,25 @@ export const Connection: Story = {
 export const GalleryPreferencesAndCredentials: Story = {
   render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
 };
+export const GalleryPreferencesLoading: Story = {
+  name: 'Gallery preferences loading',
+  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+};
+export const GalleryPreferencesRequestFailed: Story = {
+  name: 'Gallery preferences request failed',
+  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+};
 export const Reader: Story = {
   render: () => <div className="pt-6"><ReaderSettings /></div>,
 };
 export const Mapping: Story = {
+  render: () => <div className="pt-6"><RootMappings /></div>,
+};
+export const MappingLoading: Story = {
+  name: 'Mapping loading',
+  render: () => <div className="pt-6"><RootMappings /></div>,
+};
+export const MappingRequestFailed: Story = {
+  name: 'Mapping request failed',
   render: () => <div className="pt-6"><RootMappings /></div>,
 };
