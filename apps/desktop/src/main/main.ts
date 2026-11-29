@@ -15,6 +15,8 @@ import { versionOpenBody } from '../shared/versions.js';
 protocol.registerSchemesAsPrivileged([{ scheme: 'henshin-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 let config: DesktopConfig;
 const smokeMode = process.env.HENSHIN_SMOKE === '1';
+const smokeMarkerTimeoutMs = 5000;
+const smokeMarkerPollMs = 100;
 const smokeObservationMs = 750;
 let smokeFinished = false;
 const configView = (): DesktopConfigView => ({ connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers });
@@ -26,24 +28,39 @@ const failSmoke = (message: string) => {
   smokeFinished = true;
   process.stderr.write(`HENSHIN_SMOKE_FAILED: ${message}\n`, () => app.exit(1));
 };
-async function checkVisibleContent(webContents: WebContents) {
-  const hasVisibleContent: unknown = await webContents.executeJavaScript(`new Promise(resolve => {
-    requestAnimationFrame(() => requestAnimationFrame(() => {
+async function hasVisibleAppMarker(webContents: WebContents) {
+  const isVisible: unknown = await webContents.executeJavaScript(`new Promise(resolve => {
+    requestAnimationFrame(() => {
       const root = document.querySelector('#root');
-      if (!root) {
+      const header = root?.querySelector('header');
+      if (!header) {
         resolve(false);
         return;
       }
-      const visible = Array.from(root.querySelectorAll('*')).some(element => {
+      const brand = header.querySelector('div');
+      const nav = header.querySelector('nav');
+      const labels = Array.from(nav?.querySelectorAll('button') ?? []).map(button => button.innerText.trim());
+      const isVisible = element => {
+        if (!element) return false;
         const bounds = element.getBoundingClientRect();
         return bounds.width > 0 && bounds.height > 0 && bounds.right > 0 && bounds.bottom > 0 && bounds.left < innerWidth && bounds.top < innerHeight && element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
-      });
-      resolve(visible);
-    }));
+      };
+      resolve(brand?.innerText.trim() === 'Henshin' && isVisible(brand) && isVisible(nav) && ['Library', 'Roots & Scans', 'Settings'].every(label => labels.includes(label)));
+    });
   })`);
-  if (hasVisibleContent !== true) {
-    throw new Error('renderer root has no visible content');
+  return isVisible === true;
+}
+async function waitForVisibleAppMarker(webContents: WebContents) {
+  const deadline = Date.now() + smokeMarkerTimeoutMs;
+  while (Date.now() < deadline) {
+    if (await hasVisibleAppMarker(webContents)) {
+      return;
+    }
+    await new Promise<void>(resolve => {
+      setTimeout(resolve, smokeMarkerPollMs);
+    });
   }
+  throw new Error('renderer shell marker did not become visible within 5 seconds');
 }
 const createWindow = () => {
   const window = new BrowserWindow({ width: 1240, height: 820, minWidth: 850, minHeight: 600, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -67,12 +84,16 @@ const createWindow = () => {
       }
     });
     window.webContents.once('did-finish-load', () => {
-      void checkVisibleContent(window.webContents).then(() => {
+      void waitForVisibleAppMarker(window.webContents).then(() => {
         setTimeout(() => {
           if (smokeFinished) {
             return;
           }
-          void checkVisibleContent(window.webContents).then(() => {
+          void hasVisibleAppMarker(window.webContents).then(isVisible => {
+            if (!isVisible) {
+              failSmoke('renderer shell marker disappeared during startup observation');
+              return;
+            }
             if (smokeFinished) {
               return;
             }
