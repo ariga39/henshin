@@ -12,10 +12,10 @@ const sampleRoot: Root = {
   id: 'comics', label: 'Comics', serverPath: '/media/comics', exclusions: ['.incoming', 'extras'],
 };
 const runningScan: Scan = {
-  id: 'scan-running', rootId: sampleRoot.id, status: 'running', found: 148, indexed: 93, errors: 0,
+  id: 'scan-running', rootId: sampleRoot.id, status: 'running', phase: 'hashing', found: 148, hashingCompleted: 93, hashingTotal: 148, indexed: 0, errors: 0,
 };
 const failedScan: Scan = {
-  id: 'scan-failed', rootId: sampleRoot.id, status: 'failed', found: 22, indexed: 18,
+  id: 'scan-failed', rootId: sampleRoot.id, status: 'failed', phase: 'failed', found: 22, hashingCompleted: 22, hashingTotal: 22, indexed: 18,
   errors: ['/media/comics/locked.zip: permission denied', 'A file could not be read.'],
 };
 
