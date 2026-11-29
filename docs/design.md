@@ -290,7 +290,7 @@ Plain `.zip` archives carry no embedded gallery metadata, so candidate lookup ag
 
 ## 5. HTTP API Surface
 
-All `/api/*` routes require `Authorization: Bearer <token>` and return JSON (except `/api/covers/:key`, which returns `image/jpeg`).
+All `/api/*` routes require `Authorization: Bearer <token>`. Successful responses return JSON except `GET /api/covers/:key`, which returns `image/jpeg`, and successful `DELETE /api/roots/:id` and `DELETE /api/versions/:id/eh-bind` requests, which return `204 No Content` with an empty body. Error responses return JSON.
 
 | Method & Path | Purpose |
 | --- | --- |
