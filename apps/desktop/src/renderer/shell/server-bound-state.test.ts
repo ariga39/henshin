@@ -43,7 +43,7 @@ void test('server-bound feature resets clear only their own state', () => {
   withConfirm(false, () => assert.equal(confirmBookDetailDraftDiscard(store), false));
 
   const rootDraft = { label: 'draft', serverPath: '', exclusions: '' };
-  const rootEditDraft = { id: 'root', label: 'edit', serverPath: '/media/comics', exclusions: '' };
+  const rootEditDraft = { id: 'root', label: 'edit', serverPath: '/media/comics', originalServerPath: '/media/comics', exclusions: '' };
   store.set(newRootDraftAtom, rootDraft);
   store.set(rootEditDraftAtom, rootEditDraft);
 

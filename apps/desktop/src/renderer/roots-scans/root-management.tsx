@@ -5,7 +5,7 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import { newRootDraftAtom, rootEditDraftAtom } from './root-state.js';
+import { newRootDraftAtom, rootEditDraftAtom, rootEditPatch } from './root-state.js';
 import { rootsQueryOptions } from '../domain/query-options.js';
 import type { Root } from '../domain/query-options.js';
 
@@ -38,11 +38,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
   const editMutation = useMutation({
     mutationFn: () => {
       if (!rootEdit) { throw new Error('No root selected for editing.'); }
-      return window.henshin.request(`/api/roots/${encodeURIComponent(rootEdit.id)}`, 'PATCH', {
-        label: rootEdit.label,
-        serverPath: rootEdit.serverPath,
-        exclusions: splitExclusions(rootEdit.exclusions),
-      });
+      return window.henshin.request(`/api/roots/${encodeURIComponent(rootEdit.id)}`, 'PATCH', rootEditPatch(rootEdit));
     },
     onSuccess: async () => {
       setRootEdit(null);
@@ -69,7 +65,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
           <div className="flex flex-wrap items-center gap-[10px]">
             <strong>{root.label}</strong>
             <span className="text-xs leading-[normal] text-muted-foreground">{root.serverPath}</span>
-            <Button type="button" variant="outline" onClick={() => setRootEdit({ id: root.id, label: root.label, serverPath: root.serverPath, exclusions: root.exclusions.join(', ') })}>Edit</Button>
+            <Button type="button" variant="outline" onClick={() => setRootEdit({ id: root.id, label: root.label, serverPath: root.serverPath, originalServerPath: root.serverPath, exclusions: root.exclusions.join(', ') })}>Edit</Button>
             <Button type="button" variant="destructive" onClick={() => {
               if (confirm(`Remove root “${root.label}” from Henshin? Files are not changed.`)) {
                 setError('');

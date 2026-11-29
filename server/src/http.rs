@@ -4043,7 +4043,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn renaming_root_succeeds_while_its_path_is_offline() {
+    async fn editing_root_without_its_path_preserves_another_clients_relocation() {
         let temp = tempfile::tempdir().unwrap();
         let collection = temp.path().join("collection");
         fs::create_dir(&collection).unwrap();
@@ -4059,24 +4059,43 @@ mod tests {
             .unwrap();
             seed_entry(&conn, "entry", "root", "book.zip", "Book");
         }
-        fs::remove_dir(&collection).unwrap();
+        let relocated = temp.path().join("relocated-collection");
+        fs::rename(&collection, &relocated).unwrap();
+        let relocated_path = fs::canonicalize(&relocated)
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
 
         let app = router(state);
+        let path_update = serde_json::json!({ "serverPath": relocated_path }).to_string();
+        let (status, moved) = api(
+            app.clone(),
+            "PATCH",
+            "/api/roots/root",
+            Some(&path_update),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(moved["serverPath"], relocated_path);
+
+        // This request represents a stale edit form that only changed its label and exclusions.
         let (status, updated) = api(
             app.clone(),
             "PATCH",
             "/api/roots/root",
-            Some(r#"{"label":"Offline NAS"}"#),
+            Some(r#"{"label":"Offline NAS","exclusions":["@eaDir"]}"#),
         )
         .await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(updated["label"], "Offline NAS");
-        assert_eq!(updated["serverPath"], collection_path);
+        assert_eq!(updated["exclusions"], serde_json::json!(["@eaDir"]));
+        assert_eq!(updated["serverPath"], relocated_path);
 
         let (status, roots) = api(app.clone(), "GET", "/api/roots", None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(roots["roots"][0]["label"], "Offline NAS");
-        assert_eq!(roots["roots"][0]["serverPath"], collection_path);
+        assert_eq!(roots["roots"][0]["exclusions"], serde_json::json!(["@eaDir"]));
+        assert_eq!(roots["roots"][0]["serverPath"], relocated_path);
 
         let (status, entries) = api(app, "GET", "/api/entries", None).await;
         assert_eq!(status, StatusCode::OK);

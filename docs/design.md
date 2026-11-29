@@ -195,7 +195,7 @@ The legacy book EH routes use the same active-first representative as the flatte
 
 ### 4.1 Read-Only Scanning and Cover Generation
 
-- **Root registration, editing, and removal**: The user enters a directory path visible to the server plus a label (and optional excluded subdirectories such as NAS system folders like `@eaDir` or `#recycle`). The server verifies the directory exists, is readable, does not overlap `<data-dir>`, and does not nest inside or enclose another configured root. Editing a root can change its server path for the same collection; a different collection must be added as a new root because scans match paths within that root. A root can be removed only when no version, including a missing version, references it; deleting a non-empty root returns `409 Conflict` so library history cannot be erased accidentally. Root removal never touches files on disk.
+- **Root registration, editing, and removal**: The user enters a directory path visible to the server plus a label (and optional excluded subdirectories such as NAS system folders like `@eaDir` or `#recycle`). The server verifies the directory exists, is readable, does not overlap `<data-dir>`, and does not nest inside or enclose another configured root. Editing a root can change its server path for the same collection; a different collection must be added as a new root because scans match paths within that root. The desktop submits a server path only when it differs from the value captured when editing began, so label and exclusion changes remain available when the existing path is offline. A root can be removed only when no version, including a missing version, references it; deleting a non-empty root returns `409 Conflict` so library history cannot be erased accidentally. Root removal never touches files on disk.
 - **Server-owned scanning**: `POST /api/roots/:id/scan` starts a background scan task on the server (one active scan per root) and returns immediately. Closing a desktop window or disconnecting never cancels the scan; reconnecting simply queries `GET /api/scans` and `GET /api/entries`.
 - **Desktop scan refresh**: While a scan is running, the desktop polls scan status and refreshes library and selected-book data only when the indexed count advances. It refreshes the list and detail again when the scan settles, so unchanged status polls do not trigger repeated list requests.
 - **Format scope**: Henshin indexes plain `.zip` archives directly (matching standard EH archive downloads). Additional formats (such as `.cbz` or loose image directories) are out of the initial schema and can be added later if needed.
@@ -300,7 +300,7 @@ All `/api/*` routes require `Authorization: Bearer <token>`. Successful response
 | `GET /api/health` | Verify token and return `{ serverId, version }` |
 | `GET /api/roots` | List configured storage roots |
 | `POST /api/roots` | Register a new server root (validates readability and path separation) |
-| `PATCH /api/roots/:id` | Update root label or exclusions |
+| `PATCH /api/roots/:id` | Update root label or exclusions; optionally replace `serverPath` after it passes root path validation |
 | `DELETE /api/roots/:id` | Remove an empty root configuration (non-empty roots return `409`; files on disk are never touched) |
 | `POST /api/roots/:id/scan` | Start an independent background scan for a root |
 | `GET /api/scans` | Read current/recent scan progress and errors |
