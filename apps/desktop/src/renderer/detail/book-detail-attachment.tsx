@@ -3,6 +3,7 @@ import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
+import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import { attachVersionBody, attachVersionPath } from '../../shared/versions.js';
@@ -105,9 +106,9 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
             }}>Attach this version</Button>
           </div>)}
         </div>}
-        {(active.error || missing.error) && <p className="notice error" role="alert">
+        {(active.error || missing.error) && <InlineNotice role="alert">
           Could not search books: {errorMessage(active.error ?? missing.error)}
-        </p>}
+        </InlineNotice>}
       </> : <p className="m-0 text-xs text-muted-foreground">
         Clear this book’s saved custom title, note, and personal tags before attaching its file to another book. Previous opens are retained.
       </p>}

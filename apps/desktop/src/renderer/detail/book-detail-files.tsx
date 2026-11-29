@@ -2,6 +2,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
+import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Label } from '../../components/ui/label.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { desktopConfigQueryOptions, entryDetailQueryOptions, entriesQueryPrefix } from '../domain/query-options.js';
@@ -95,12 +96,12 @@ export function BookDetailFiles({
       </div>}
       <div className="break-all text-xs text-muted-foreground">{version.relativePath}</div>
       <div className="text-xs text-muted-foreground">{title}</div>
-      {version.indexError && <p className="notice error" role="status">
+      {version.indexError && <InlineNotice role="status">
         Indexing failed for {version.relativePath}: {version.indexError}
-      </p>}
-      {!version.indexError && versions.some((item) => item.indexError) && <p className="notice error" role="status">
+      </InlineNotice>}
+      {!version.indexError && versions.some((item) => item.indexError) && <InlineNotice role="status">
         Indexing failed for {versions.filter((item) => item.indexError).map((item) => item.relativePath).join(', ')}
-      </p>}
+      </InlineNotice>}
       <p>
         {version.indexError && version.pageCount === 0 ? 'Indexing failed' : `${version.pageCount} pages`}
         {' · '}Opened {book.openCount}× · Last opened {lastOpened}

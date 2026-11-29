@@ -2,6 +2,7 @@ import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-quer
 import { useAtom, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
+import { Badge } from '../../components/ui/badge.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Textarea } from '../../components/ui/textarea.js';
@@ -73,7 +74,7 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
   };
 
   return <section className="my-4 grid gap-3 border-t border-stone-200 pt-4" aria-labelledby="personal-heading">
-    <h3 id="personal-heading" className="m-0 text-base font-semibold">Personal details {draft.dirty && <span className="status">Unsaved changes</span>}</h3>
+    <h3 id="personal-heading" className="m-0 text-base font-semibold">Personal details {draft.dirty && <Badge>Unsaved changes</Badge>}</h3>
     <div className="grid gap-1.5">
       <Label htmlFor="detail-custom-title">Custom title</Label>
       <Input id="detail-custom-title" value={draft.customTitle} disabled={disabled}

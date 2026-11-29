@@ -3,6 +3,7 @@ import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Card } from '../../components/ui/card.js';
+import { InlineNotice } from '../../components/ui/inline-notice.js';
 import {
   entryDraftAtom,
   selectedEntryIdAtom,
@@ -72,9 +73,9 @@ function SelectedBookDetail({ serverOrigin, entryId }: { serverOrigin: string; e
           <h2 className="m-0 text-xl font-semibold">{effectiveTitle(book)}</h2>
           <Button type="button" variant="outline" onClick={close}>Close</Button>
         </div>
-        {query.isError && <p className="notice error" role="alert">
+        {query.isError && <InlineNotice role="alert">
           Could not refresh book details: {errorMessage(query.error)}
-        </p>}
+        </InlineNotice>}
         <BookDetailFiles origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
         <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
         <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} />
