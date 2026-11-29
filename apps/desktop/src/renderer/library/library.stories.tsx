@@ -19,6 +19,7 @@ const meta = {
     entry: baseEntry,
     coverSrc: previewCover,
     selected: false,
+    active: false,
     disabled: false,
     onToggle: () => undefined,
     onSelect: () => undefined,
@@ -28,6 +29,8 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Normal: Story = {};
+export const ActiveDetail: Story = { args: { active: true } };
+export const ActiveDetailAndBatchSelected: Story = { args: { active: true, selected: true } };
 export const RepresentativeMultiVersionBookRow: Story = {
   args: { entry: { ...baseEntry, id: 'blue-period-v01', relativePath: 'Manga/Blue Period Vol 01 (Digital).zip' } },
   parameters: {
