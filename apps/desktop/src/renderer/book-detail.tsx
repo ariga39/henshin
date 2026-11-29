@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouteContext } from '@tanstack/react-router';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect, useState } from 'react';
@@ -56,6 +56,11 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   const [notice, setNotice] = useAtom(noticeAtom);
   const [, setError] = useAtom(errorAtom);
   const setOffset = useSetAtom(libraryOffsetAtom);
+  const saveMutationKey = ['book-detail-save', serverOrigin, selectedEntryId] as const;
+  const attachMutationKey = ['book-detail-attach', serverOrigin, selectedEntryId] as const;
+  const saving = useIsMutating({ mutationKey: saveMutationKey, exact: true }) > 0;
+  const attaching = useIsMutating({ mutationKey: attachMutationKey, exact: true }) > 0;
+  const personalActionPending = saving || attaching;
   const detailQuery = useQuery({ ...entryDetailQueryOptions(serverOrigin, selectedEntryId ?? ''), enabled: Boolean(serverOrigin && selectedEntryId) });
   const configQuery = useQuery(desktopConfigQueryOptions());
   const ehSettingsQuery = useQuery(ehSettingsQueryOptions(serverOrigin));
@@ -123,6 +128,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     queryClient.invalidateQueries({ queryKey: entryDetailQueryKey(origin, entryId), exact: true });
 
   const saveMutation = useMutation({
+    mutationKey: saveMutationKey,
     mutationFn: ({ scope, patch }: { scope: ReturnType<typeof captureBookDetailAction>; patch: ReturnType<typeof entryPatch> }) => {
       if (!isCurrentBookDetailAction(scope)) { throw new Error('The selected book changed before its details were saved.'); }
       return call<LibraryEntry>(entryPath(scope.entryId), 'PATCH', patch);
@@ -276,6 +282,7 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
   });
 
   const attachMutation = useMutation({
+    mutationKey: attachMutationKey,
     mutationFn: ({ scope, targetId }: { scope: ReturnType<typeof captureBookDetailAction>; targetId: string }) => {
       const versionId = scope.versionId;
       if (!isCurrentBookDetailAction(scope) || !versionId) { throw new Error('The selected file version changed before attachment started.'); }
@@ -355,8 +362,8 @@ function SelectedBookDetailPanel({ serverOrigin, selectedEntryId }: { serverOrig
     draft={draft}
     tagInput={tagInput}
     defaultSite={defaultSite}
-    personalDetailsDisabled={saveMutation.isPending || attachMutation.isPending}
-    saving={saveMutation.isPending}
+    personalDetailsDisabled={personalActionPending}
+    saving={saving}
     opening={openMutation.isPending}
     readerId={readerId}
     readers={configQuery.data?.readers ?? []}
