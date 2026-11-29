@@ -35,10 +35,10 @@ function progressMessage(progress: EhBatchProgress): string {
 export function BatchSummary({ progress }: { progress: EhBatchProgress }) {
   return (
     <section role="status" aria-live="polite">
-      <Card className="batch-summary">
-        <p>{progressMessage(progress)}</p>
+      <Card className="mb-[14px] block gap-0 rounded-[10px] border border-[#e8e4de] bg-white px-[14px] py-[10px] shadow-none">
+        <p className="my-1">{progressMessage(progress)}</p>
         {!!progress.results.length && (
-          <ul>{progress.results.map((result) => <li key={result.id}>{result.title} — {result.message}</li>)}</ul>
+          <ul className="my-[7px] max-h-[150px] list-disc overflow-auto pl-5">{progress.results.map((result) => <li key={result.id}>{result.title} — {result.message}</li>)}</ul>
         )}
       </Card>
     </section>
