@@ -13,14 +13,45 @@ import { versionOpenBody } from '../shared/versions.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'henshin-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 let config: DesktopConfig;
+const smokeMode = process.env.HENSHIN_SMOKE === '1';
+let smokeFinished = false;
 const configView = (): DesktopConfigView => ({ connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers });
 const persist = async () => writeConfig(app.getPath('userData'), config);
+const failSmoke = (message: string) => {
+  if (smokeFinished) return;
+  smokeFinished = true;
+  console.error(`HENSHIN_SMOKE_FAILED: ${message}`);
+  app.exit(1);
+};
 const createWindow = () => {
   const window = new BrowserWindow({ width: 1240, height: 820, minWidth: 850, minHeight: 600, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
   const appUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
   installExternalNavigationPolicy(window.webContents, appUrl, url => {
     void shell.openExternal(url);
   });
+  if (smokeMode) {
+    window.webContents.on('did-fail-load', (_event, code, description, url, isMainFrame) => {
+      if (isMainFrame) failSmoke(`renderer failed to load (${code}): ${description} (${url})`);
+    });
+    window.webContents.on('render-process-gone', (_event, details) => {
+      failSmoke(`renderer process exited: ${details.reason}`);
+    });
+    window.webContents.on('console-message', (_event, level, message) => {
+      if (level >= 3) failSmoke(`renderer console error: ${message}`);
+    });
+    window.webContents.once('did-finish-load', () => {
+      void window.webContents.executeJavaScript(`(() => {
+        const root = document.querySelector('#root');
+        if (!root || root.childElementCount === 0) throw new Error('renderer root is blank');
+        return true;
+      })()`).then(() => {
+        if (smokeFinished) return;
+        smokeFinished = true;
+        console.info('HENSHIN_SMOKE_PASSED: renderer loaded with content');
+        app.exit(0);
+      }).catch(error => failSmoke(error instanceof Error ? error.message : String(error)));
+    });
+  }
   void window.loadFile(path.join(__dirname, 'index.html'));
 };
 
