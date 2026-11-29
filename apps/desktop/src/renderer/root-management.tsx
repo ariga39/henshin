@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card.
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
 import { Label } from '../components/ui/label.js';
-import { errorAtom, noticeAtom } from './appState.js';
+import { errorAtom, noticeAtom } from './shellState.js';
 import { newRootDraftAtom, rootEditDraftAtom } from './rootState.js';
 import { rootsQueryOptions } from './queryOptions.js';
 import type { Root } from './queryOptions.js';

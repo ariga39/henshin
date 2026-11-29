@@ -8,7 +8,7 @@ import { desktopConfigQueryOptions, entryDetailQueryOptions, entriesQueryPrefix 
 import type { LibraryEntry } from './queryOptions.js';
 import { activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { bookDetailGalleryMutationKeyAtom, lookupSessionAtom } from './book-detail-state.js';
-import { errorAtom, noticeAtom } from './appState.js';
+import { errorAtom, noticeAtom } from './shellState.js';
 
 type Version = LibraryEntry & { versionId: string };
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);

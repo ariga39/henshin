@@ -4,11 +4,15 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { noticeAtom, errorAtom } from './appState.js';
+import { noticeAtom, errorAtom } from './shellState.js';
 import { canChangeServer, connectionDraftAtom, refreshOptionalEhSettings } from './connection-settings-state.js';
 import { sameServerOrigin } from './libraryState.js';
 import { desktopConfigQueryOptions, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
-import { resetServerScopedState } from './serverState.js';
+import { resetBookDetailState } from './book-detail-state.js';
+import { cancelEhLookupBatch } from './eh-batch-runner.js';
+import { resetLibraryBatchState } from './library-batch-state.js';
+import { resetLibraryBrowseState } from './library-browse-state.js';
+import { resetRootState } from './rootState.js';
 import { configQueryKey, emptyConfig, errorMessage, Field } from './settings-common.js';
 import type { Config } from './settings-common.js';
 
@@ -52,7 +56,14 @@ export function ConnectionSettings({ confirmDraftDiscard }: { confirmDraftDiscar
         ...config,
         connection: { ...config.connection, url: draft.connectionUrl, token },
       });
-      if (!sameServer) { resetServerScopedState(queryClient, store); }
+      if (!sameServer) {
+        cancelEhLookupBatch();
+        queryClient.removeQueries({ queryKey: ['server'] });
+        resetBookDetailState(store);
+        resetLibraryBatchState(store);
+        resetLibraryBrowseState(store);
+        resetRootState(store);
+      }
       queryClient.setQueryData<Config>(configQueryKey, saved);
       setDraft((current) => ({ ...current, connectionUrl: saved.connection.url }));
       setToken('');

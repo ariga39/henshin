@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSetAtom } from 'jotai';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { errorAtom, noticeAtom } from './appState.js';
+import { errorAtom, noticeAtom } from './shellState.js';
 import { desktopConfigQueryOptions, rootsQueryOptions } from './queryOptions.js';
 import { configQueryKey, emptyConfig, errorMessage } from './settings-common.js';
 import type { Config } from './settings-common.js';
