@@ -11,7 +11,7 @@ import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, 
 import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
 import { SettingsPage } from './settings-page.js';
 import { desktopConfigQueryOptions, ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, scansQueryOptions, tagsQueryOptions } from './queryOptions.js';
-import type { LibraryEntry } from './queryOptions.js';
+import type { LibraryEntry, LibraryListEntry } from './queryOptions.js';
 import { LibraryPage, currentLibraryFilters } from './library.js';
 
 declare global {
@@ -66,7 +66,7 @@ const viewByPath = new Map<string, View>([
 type LibraryRouteValue = {
   serverOrigin: string; connected: boolean; selectedIds: Array<string>; batchProgress: EhBatchProgress | null;
   onSelectedIdsChange: (ids: Array<string>) => void; onRunBatch: () => void; onCancelBatch: () => void;
-  onSelectEntry: (entry: LibraryEntry) => void; detailPanel: React.ReactNode;
+  onSelectEntry: (entry: LibraryListEntry) => void; detailPanel: React.ReactNode;
 };
 const LibraryRouteContext = createContext<LibraryRouteValue | null>(null);
 
@@ -137,7 +137,7 @@ function App() {
     () => currentLibraryFilters({ query, includeTags, excludeTags, rootId, status, sort, offset, ehBindSource }),
     [query, includeTags, excludeTags, rootId, status, sort, offset, ehBindSource],
   );
-  const getCachedEntries = () => queryClient.getQueryData<{ entries: Array<Entry>; total: number }>(
+  const getCachedEntries = () => queryClient.getQueryData<{ entries: Array<LibraryListEntry>; total: number }>(
     entriesQueryOptions(serverOrigin, filters).queryKey,
   );
   const refreshSelectedEntry = useCallback(async (showError = true) => {

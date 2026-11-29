@@ -10,7 +10,7 @@ import {
 import { Button } from '../components/ui/button.js';
 import { Input } from '../components/ui/input.js';
 import { rootsQueryOptions, entriesQueryOptions, tagsQueryOptions } from './queryOptions.js';
-import type { LibraryEntry } from './queryOptions.js';
+import type { LibraryListEntry } from './queryOptions.js';
 import type { EhBatchProgress, LibraryFilters } from './libraryState.js';
 import { effectiveTitle, isComposingEnter } from './libraryState.js';
 
@@ -38,7 +38,7 @@ export function LibraryEmptyState({ connected, offset }: { connected: boolean; o
 }
 
 export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect }: {
-  entry: LibraryEntry; selected: boolean; disabled: boolean;
+  entry: LibraryListEntry; selected: boolean; disabled: boolean;
   onToggle: () => void; onSelect: () => void;
 }) {
   return <article className="card" onClick={onSelect}>
@@ -51,7 +51,6 @@ export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect 
       {entry.ehBindSource === 'auto' && <span className="status">Auto-matched</span>}
       {entry.indexError && <span className="status">Index failed</span>}
       {entry.status === 'missing' && <span className="status">Missing</span>}
-      {entry.versions && entry.versions.length > 1 && <span className="status">{entry.versions.length} versions</span>}
       {!!entry.tags?.length && <div className="muted">{entry.tags.slice(0, 4).join(' · ')}{entry.tags.length > 4 ? ` · +${entry.tags.length - 4}` : ''}</div>}
       <div className="muted">{!entry.coverKey && entry.pageCount === 0 && entry.indexError ? 'Indexing failed' : `${entry.pageCount} pages`} · Opened {entry.openCount}×</div>
     </div>
@@ -66,7 +65,7 @@ export function LibraryPage({
   selectedIds: Array<string>; batchProgress: EhBatchProgress | null;
   onSelectedIdsChange: (ids: Array<string>) => void;
   onRunBatch: () => void; onCancelBatch: () => void;
-  onSelectEntry: (entry: LibraryEntry) => void; detailPanel: React.ReactNode;
+  onSelectEntry: (entry: LibraryListEntry) => void; detailPanel: React.ReactNode;
 }) {
   const [searchText, setSearchText] = useAtom(librarySearchTextAtom);
   const [query, setQuery] = useAtom(libraryQueryAtom);

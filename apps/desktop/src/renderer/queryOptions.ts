@@ -51,7 +51,7 @@ export const scansQueryOptions = (serverOrigin: string) => ({
 });
 export const entriesQueryOptions = (serverOrigin: string, filters: LibraryFilters) => ({
   queryKey: entriesQueryKey(serverOrigin, filters),
-  queryFn: async () => window.henshin.request<{ entries: Array<LibraryEntry>; total: number }>(
+  queryFn: async () => window.henshin.request<{ entries: Array<LibraryListEntry>; total: number }>(
     `/api/entries?${libraryQuery(filters)}`,
   ),
 });
@@ -86,6 +86,7 @@ export type LibraryEntry = {
   versionId?: string;
   versions?: Array<LibraryEntry>;
 };
+export type LibraryListEntry = Omit<LibraryEntry, 'versionId' | 'versions'>;
 export const tagsQueryOptions = (serverOrigin: string) => ({
   queryKey: tagsQueryKey(serverOrigin),
   queryFn: async () => (await window.henshin.request<{ tags: Array<string> }>('/api/tags')).tags,
