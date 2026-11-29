@@ -1,0 +1,69 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSetAtom } from 'jotai';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { errorAtom, noticeAtom } from '../shell/shell-state.js';
+import { desktopConfigQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
+import { configQueryKey, emptyConfig, errorMessage } from './settings-common.js';
+import type { Config } from './settings-common.js';
+
+export function RootMappings() {
+  const queryClient = useQueryClient();
+  const setError = useSetAtom(errorAtom);
+  const setNotice = useSetAtom(noticeAtom);
+  const configQuery = useQuery(desktopConfigQueryOptions());
+  const config = configQuery.data ?? emptyConfig;
+  const origin = getServerOrigin(config.connection.url);
+  const rootsQuery = useQuery(rootsQueryOptions(origin));
+  const roots = rootsQuery.data ?? [];
+
+  const saveMapping = useMutation({
+    mutationFn: ({ rootId, folder }: { rootId: string; folder: string }) => window.henshin.mapRoot(rootId, folder),
+    onSuccess: (mappings) => {
+      queryClient.setQueryData<Config>(configQueryKey, (current) => ({ ...(current ?? config), mappings }));
+      setNotice('Local folder mapping saved on this device.');
+    },
+    onError: (cause) => setError(errorMessage(cause)),
+  });
+
+  const chooseFolder = async (rootId: string) => {
+    setError('');
+    setNotice('');
+    try {
+      const folder = await window.henshin.chooseDirectory();
+      if (folder) { await saveMapping.mutateAsync({ rootId, folder }); }
+    } catch {
+      // The mutation reports failures through the shared error notice.
+    }
+  };
+
+  return <Card>
+    <CardHeader>
+      <CardTitle>Local root mappings</CardTitle>
+      <CardDescription>Choose the local folder that corresponds to each server root.</CardDescription>
+    </CardHeader>
+    <CardContent className="grid gap-3">
+      {roots.length === 0 ? (
+        <p className="text-sm text-stone-500">Connect to the server to load roots.</p>
+      ) : roots.map((root) => (
+        <div className="flex flex-wrap items-center gap-3 border-t border-stone-100 pt-3" key={root.id}>
+          <strong className="min-w-32 flex-1">{root.label}</strong>
+          <span className="min-w-36 flex-1 break-all text-sm text-stone-500">
+            {config.mappings[root.id] || 'Not mapped'}
+          </span>
+          <Button
+            variant="outline"
+            disabled={saveMapping.isPending}
+            onClick={() => void chooseFolder(root.id)}
+          >
+            Choose local folder
+          </Button>
+        </div>
+      ))}
+    </CardContent>
+  </Card>;
+}
+
+function getServerOrigin(url: string): string {
+  try { return new URL(url).origin; } catch { return ''; }
+}
