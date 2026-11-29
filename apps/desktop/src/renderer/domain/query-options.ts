@@ -18,7 +18,10 @@ export type Scan = {
   id: string;
   rootId: string;
   status: string;
+  phase: string;
   found: number;
+  hashingCompleted: number;
+  hashingTotal: number;
   indexed: number;
   errors: number | Array<string>;
 };

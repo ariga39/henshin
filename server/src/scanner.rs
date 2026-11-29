@@ -22,7 +22,10 @@ pub struct ScanState {
     pub id: String,
     pub root_id: String,
     pub status: String,
+    pub phase: String,
     pub found: usize,
+    pub hashing_completed: usize,
+    pub hashing_total: usize,
     pub indexed: usize,
     pub errors: Vec<String>,
     pub started_at: i64,
@@ -63,7 +66,10 @@ pub fn start(state: Arc<AppState>, root_id: String) -> Result<ScanState, String>
         id: uuid::Uuid::new_v4().to_string(),
         root_id: root_id.clone(),
         status: "running".into(),
+        phase: "discovering".into(),
         found: 0,
+        hashing_completed: 0,
+        hashing_total: 0,
         indexed: 0,
         errors: vec![],
         started_at: now,
@@ -82,10 +88,12 @@ pub fn start(state: Arc<AppState>, root_id: String) -> Result<ScanState, String>
                         scan.indexed = indexed;
                         scan.errors = errors;
                         scan.status = "completed".into();
+                        scan.phase = "complete".into();
                     }
                     Err(error) => {
                         scan.errors.push(error);
                         scan.status = "failed".into();
+                        scan.phase = "failed".into();
                     }
                 }
                 scan.finished_at = Some(unix_now());
@@ -180,6 +188,10 @@ fn update_scan(state: &AppState, scan_id: &str, update: impl FnOnce(&mut ScanSta
     }
 }
 
+fn complete_hash(state: &AppState, scan_id: &str) {
+    update_scan(state, scan_id, |scan| scan.hashing_completed += 1);
+}
+
 fn process_archives(
     state: &AppState,
     root_id: &str,
@@ -215,6 +227,10 @@ fn process_archives(
     let mut files = Vec::new();
     let mut hashes = HashMap::new();
     let mut errors = errors;
+    update_scan(state, scan_id, |scan| {
+        scan.phase = "hashing".into();
+        scan.hashing_total = archives.len();
+    });
     for path in &archives {
         let relative = match relative_path(root, path) {
             Ok(relative) => relative,
@@ -222,6 +238,7 @@ fn process_archives(
                 let error = format!("archive skipped: {error}");
                 errors.push(error.clone());
                 update_scan(state, scan_id, |scan| scan.errors.push(error));
+                complete_hash(state, scan_id);
                 continue;
             }
         };
@@ -232,6 +249,7 @@ fn process_archives(
                 let error = format!("archive skipped: {error}");
                 errors.push(error.clone());
                 update_scan(state, scan_id, |scan| scan.errors.push(error));
+                complete_hash(state, scan_id);
                 continue;
             }
         };
@@ -276,13 +294,16 @@ fn process_archives(
                     let error = format!("archive skipped: {error}");
                     errors.push(error.clone());
                     update_scan(state, scan_id, |scan| scan.errors.push(error));
+                    complete_hash(state, scan_id);
                     continue;
                 }
             },
         };
         hashes.insert(relative.clone(), (digest.clone(), size, modified));
         files.push((path.clone(), relative, size, modified, digest));
+        complete_hash(state, scan_id);
     }
+    update_scan(state, scan_id, |scan| scan.phase = "indexing".into());
     backfill_hashes(state, root_id, &hashes, &facts)?;
     if errors.is_empty() && blocked_paths.is_empty() {
         recognize_renames(state, root_id, &seen, excluded_dirs, &files, &facts)?;
@@ -991,7 +1012,10 @@ mod tests {
                 id: scan_id.into(),
                 root_id: "root".into(),
                 status: "running".into(),
+                phase: "discovering".into(),
                 found: 0,
+                hashing_completed: 0,
+                hashing_total: 0,
                 indexed: 0,
                 errors: Vec::new(),
                 started_at: unix_now(),
@@ -1005,7 +1029,9 @@ mod tests {
             let scans = state.scans.lock().unwrap();
             let scan = &scans[scan_id];
             assert_eq!(scan.status, "running");
+            assert_eq!(scan.phase, "indexing");
             assert_eq!((scan.found, scan.indexed), (3, 3));
+            assert_eq!((scan.hashing_completed, scan.hashing_total), (3, 3));
         }
     }
 

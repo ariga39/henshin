@@ -16,6 +16,7 @@ use rusqlite::{OptionalExtension, params, params_from_iter, types::Value as SqlV
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::HashMap,
     fs,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -596,10 +597,10 @@ async fn list_entries(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -
         Ok(v) => v,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     };
+    if let Err(e) = attach_tags_batch(&conn, &mut entries) {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    }
     for entry in &mut entries {
-        if let Err(e) = attach_tags(&conn, entry) {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-        }
         apply_eh_title_preference(&s, entry);
     }
     Json(json!({"entries":entries,"total":total,"limit":limit,"offset":offset})).into_response()
@@ -716,6 +717,106 @@ fn attach_tags(conn: &rusqlite::Connection, entry: &mut Entry) -> rusqlite::Resu
         .filter(|v| !v.is_empty())
         .unwrap_or(&entry.title)
         .to_owned();
+    Ok(())
+}
+
+fn attach_tags_batch(conn: &rusqlite::Connection, entries: &mut [Entry]) -> rusqlite::Result<()> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let placeholders = std::iter::repeat_n("?", entries.len())
+        .collect::<Vec<_>>()
+        .join(",");
+    let entry_ids = entries
+        .iter()
+        .map(|entry| entry.id.clone())
+        .collect::<Vec<_>>();
+    let representative_sql = format!(
+        "SELECT e.id,(SELECT rv.id FROM versions rv WHERE rv.book_id=e.id ORDER BY (rv.status='active') DESC,rv.created_at,rv.id LIMIT 1) \
+         FROM entries e WHERE e.id IN ({placeholders})"
+    );
+    let selected_versions = conn
+        .prepare(&representative_sql)?
+        .query_map(params_from_iter(entry_ids.iter()), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    if selected_versions.len() != entries.len() {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    let version_ids = entries
+        .iter()
+        .map(|entry| selected_versions[&entry.id].clone())
+        .collect::<Vec<_>>();
+    let mut tag_values = version_ids
+        .iter()
+        .cloned()
+        .map(SqlValue::Text)
+        .collect::<Vec<_>>();
+    tag_values.extend(entry_ids.iter().cloned().map(SqlValue::Text));
+    let tag_placeholders = std::iter::repeat_n("?", entries.len())
+        .collect::<Vec<_>>()
+        .join(",");
+    let tags_sql = format!(
+        "SELECT version_id,tag,'eh' AS origin FROM version_tags WHERE version_id IN ({tag_placeholders}) \
+         UNION ALL SELECT book_id,tag,origin FROM book_tags WHERE book_id IN ({placeholders}) ORDER BY tag ASC"
+    );
+    let entry_by_version = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (selected_versions[&entry.id].clone(), index))
+        .collect::<HashMap<_, _>>();
+    let entry_indices = entries
+        .iter()
+        .enumerate()
+        .map(|(index, entry)| (entry.id.clone(), index))
+        .collect::<HashMap<_, _>>();
+    let mut statement = conn.prepare(&tags_sql)?;
+    let rows = statement.query_map(params_from_iter(tag_values.iter()), |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    for row in rows {
+        let (source_id, tag, origin) = row?;
+        let entry_index = if origin == "eh" {
+            entry_by_version.get(&source_id).copied()
+        } else {
+            entry_indices.get(&source_id).copied()
+        };
+        let Some(entry) = entry_index.and_then(|index| entries.get_mut(index)) else {
+            continue;
+        };
+        match origin.as_str() {
+            "eh" => entry.eh_tags.push(tag),
+            "local" => entry.local_tags.push(tag),
+            "hidden" => entry.hidden_tags.push(tag),
+            _ => {}
+        }
+    }
+    for entry in entries {
+        entry.tags = entry
+            .eh_tags
+            .iter()
+            .chain(entry.local_tags.iter())
+            .filter(|tag| {
+                !entry.hidden_tags.iter().any(|hidden| {
+                    crate::db::normalize_text(hidden) == crate::db::normalize_text(tag)
+                })
+            })
+            .cloned()
+            .collect();
+        entry.tags.sort();
+        entry.tags.dedup();
+        entry.effective_title = entry
+            .custom_title
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .unwrap_or(&entry.title)
+            .to_owned();
+    }
     Ok(())
 }
 
@@ -4125,13 +4226,8 @@ mod tests {
 
         let app = router(state);
         let path_update = serde_json::json!({ "serverPath": relocated_path }).to_string();
-        let (status, moved) = api(
-            app.clone(),
-            "PATCH",
-            "/api/roots/root",
-            Some(&path_update),
-        )
-        .await;
+        let (status, moved) =
+            api(app.clone(), "PATCH", "/api/roots/root", Some(&path_update)).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(moved["serverPath"], relocated_path);
 
@@ -4151,7 +4247,10 @@ mod tests {
         let (status, roots) = api(app.clone(), "GET", "/api/roots", None).await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(roots["roots"][0]["label"], "Offline NAS");
-        assert_eq!(roots["roots"][0]["exclusions"], serde_json::json!(["@eaDir"]));
+        assert_eq!(
+            roots["roots"][0]["exclusions"],
+            serde_json::json!(["@eaDir"])
+        );
         assert_eq!(roots["roots"][0]["serverPath"], relocated_path);
 
         let (status, entries) = api(app, "GET", "/api/entries", None).await;
@@ -4665,6 +4764,10 @@ mod tests {
         }
         let state = Arc::new(state);
         let app = router(state.clone());
+        let (status, list) = api(app.clone(), "GET", "/api/entries", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(list["entries"][0]["ehGid"], "22");
+        assert_eq!(list["entries"][0]["ehTags"], json!(["artist:active"]));
         let (status, legacy) = api(
             app.clone(),
             "POST",
@@ -4876,6 +4979,41 @@ mod tests {
             conn.execute("INSERT INTO book_tags VALUES('a','language:japanese','local'),('a','female:sole female','hidden')", []).unwrap();
         }
         let app = router(state.clone());
+        let (status, page) = api(
+            app.clone(),
+            "GET",
+            "/api/entries?sort=title&limit=100",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let entry_a = page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "a")
+            .unwrap();
+        assert_eq!(
+            entry_a["ehTags"],
+            json!(["artist:alice", "female:sole female"])
+        );
+        assert_eq!(entry_a["localTags"], json!(["language:japanese"]));
+        assert_eq!(entry_a["hiddenTags"], json!(["female:sole female"]));
+        assert_eq!(
+            entry_a["tags"],
+            json!(["artist:alice", "language:japanese"])
+        );
+        let entry_b = page["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["id"] == "b")
+            .unwrap();
+        assert_eq!(
+            entry_b["ehTags"],
+            json!(["artist:alice", "uploader:MixedCase"])
+        );
+
         for (q, id) in [
             ("%E7%8C%AB", "a"),
             ("%E5%90%8C%E4%BA%BA", "b"),

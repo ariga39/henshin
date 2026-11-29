@@ -39,6 +39,7 @@ export function ScanProgressFeature({ serverOrigin }: { serverOrigin: string }) 
         <strong>{roots.find((root) => root.id === scan.rootId)?.label ?? scan.rootId}</strong>{' '}
         <Badge>{scan.status}</Badge>
         <div className="text-xs leading-[normal] text-muted-foreground">Found {scan.found} · Indexed {scan.indexed} · Errors {errorsCount(scan.errors)}</div>
+        {scan.status === 'running' && scan.phase === 'hashing' && <div role="status" className="text-xs leading-[normal] text-muted-foreground">Hashing {scan.hashingCompleted} of {scan.hashingTotal}</div>}
         {Array.isArray(scan.errors) && scan.errors.length > 0 && <ul className="text-xs leading-[normal] text-muted-foreground">
           {scan.errors.map((message, index) => <li key={`${index}-${message}`}>{message}</li>)}
         </ul>}
