@@ -8,7 +8,7 @@ import { noticeAtom, errorAtom } from './shellState.js';
 import { canChangeServer, connectionDraftAtom, refreshOptionalEhSettings } from './connection-settings-state.js';
 import { sameServerOrigin } from './libraryState.js';
 import { desktopConfigQueryOptions, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
-import { resetBookDetailState } from './book-detail-state.js';
+import { confirmBookDetailDraftDiscard, resetBookDetailState } from './book-detail-actions.js';
 import { cancelEhLookupBatch } from './eh-batch-runner.js';
 import { resetLibraryBatchState } from './library-batch-state.js';
 import { resetLibraryBrowseState } from './library-browse-state.js';
@@ -16,7 +16,7 @@ import { resetRootState } from './rootState.js';
 import { configQueryKey, emptyConfig, errorMessage, Field } from './settings-common.js';
 import type { Config } from './settings-common.js';
 
-export function ConnectionSettings({ confirmDraftDiscard }: { confirmDraftDiscard: () => boolean }) {
+export function ConnectionSettings() {
   const queryClient = useQueryClient();
   const store = useStore();
   const setNotice = useSetAtom(noticeAtom);
@@ -44,7 +44,7 @@ export function ConnectionSettings({ confirmDraftDiscard }: { confirmDraftDiscar
     setError('');
     setBusy(true);
     const sameServer = sameServerOrigin(config.connection.url, draft.connectionUrl);
-    if (!canChangeServer(config.connection.url, draft.connectionUrl, confirmDraftDiscard)) {
+    if (!canChangeServer(config.connection.url, draft.connectionUrl, () => confirmBookDetailDraftDiscard(store))) {
       setBusy(false);
       return;
     }

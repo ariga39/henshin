@@ -1,5 +1,5 @@
 import type { createStore } from 'jotai';
-import { bookDetailLookupQueryAtom, bookDetailSessionAtom, lookupSessionAtom } from './book-detail-state.js';
+import { bookDetailLookupQueryAtom, bookDetailSessionAtom, entryDraftAtom, lookupSessionAtom } from './book-detail-state.js';
 
 type DetailStore = ReturnType<typeof createStore>;
 
@@ -82,4 +82,15 @@ export function isCurrentBookDetailAction(store: DetailStore, scope: BookDetailA
     && (scope.versionId === undefined || (
       scope.versionId === current.versionId && scope.versionGeneration === current.versionGeneration
     ));
+}
+
+export function confirmBookDetailDraftDiscard(store: DetailStore): boolean {
+  return !store.get(entryDraftAtom)?.dirty || window.confirm('Discard unsaved personal changes?');
+}
+
+export function resetBookDetailState(store: DetailStore): void {
+  activateBookSelection(store, '', null);
+  store.set(bookDetailLookupQueryAtom, '');
+  store.set(entryDraftAtom, null);
+  store.set(lookupSessionAtom, { scope: null, pending: false, candidates: [], message: '' });
 }

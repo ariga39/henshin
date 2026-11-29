@@ -2,7 +2,7 @@ import React, { createContext, useContext } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { Provider as JotaiProvider, createStore, useAtom, useAtomValue } from 'jotai';
-import { createHashHistory, createRoute, createRouter, createRootRouteWithContext, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
+import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { errorAtom, noticeAtom } from './shellState.js';
 import { batchNavigationLockAtom } from './library-batch-state.js';
 import { RootsScansPage } from './roots-scans.js';
@@ -11,9 +11,6 @@ import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
 import { SettingsPage } from './settings-page.js';
 import { desktopConfigQueryOptions } from './queryOptions.js';
 import { LibraryPage } from './library.js';
-import { confirmBookDetailDraftDiscard } from './book-detail-state.js';
-
-
 declare global {
   interface Window {
     henshin: DesktopBridge;
@@ -21,7 +18,6 @@ declare global {
 }
 
 type Config = DesktopConfigView;
-type RootRouteContext = { confirmDraftDiscard: () => boolean };
 type ServerConnection = { serverOrigin: string; connected: boolean; tokenConfigured: boolean };
 const ServerConnectionContext = createContext<ServerConnection>({ serverOrigin: '', connected: false, tokenConfigured: false });
 const emptyConfig: Config = {
@@ -42,10 +38,6 @@ const views = [
   { label: 'Roots & Scans', path: '/roots', routePath: 'roots' },
   { label: 'Settings', path: '/settings', routePath: 'settings' },
 ] as const;
-
-function confirmPersonalDraftDiscard(): boolean {
-  return confirmBookDetailDraftDiscard(shellStore);
-}
 
 function App() {
   const router = useRouter();
@@ -102,7 +94,7 @@ if (!root) {
   throw new Error('Could not find the renderer root element.');
 }
 
-const rootRoute = createRootRouteWithContext<RootRouteContext>()({ component: App });
+const rootRoute = createRootRoute({ component: App });
 const guardLockedNavigation = () => shellStore.get(batchNavigationLockAtom)
   ? redirect({ to: '/library' })
   : undefined;
@@ -115,7 +107,7 @@ const indexRoute = createRoute({
   beforeLoad: () => redirect({ to: '/library' }),
 });
 const routeTree = rootRoute.addChildren([libraryRoute, rootsRoute, settingsRoute, indexRoute]);
-const router = createRouter({ routeTree, history: createHashHistory(), context: { confirmDraftDiscard: confirmPersonalDraftDiscard } });
+const router = createRouter({ routeTree, history: createHashHistory() });
 
 declare module '@tanstack/react-router' {
   interface Register { router: typeof router }

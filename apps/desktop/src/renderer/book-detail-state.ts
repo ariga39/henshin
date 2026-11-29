@@ -1,7 +1,5 @@
 import { atom } from 'jotai';
-import type { createStore } from 'jotai';
 import type { EntryDraft } from './libraryState.js';
-import { activateBookSelection } from './book-detail-actions.js';
 
 // Owned by the persistent book detail feature, hosted by the app shell.
 export const bookDetailSessionAtom = atom({
@@ -44,15 +42,4 @@ export function recordLookupFeedback(
     && current.scope.entryId === scope.entryId
     && current.scope.versionId === scope.versionId;
   return { scope, pending: false, candidates: sameScope ? current.candidates : [], message };
-}
-
-export function confirmBookDetailDraftDiscard(store: ReturnType<typeof createStore>): boolean {
-  return !store.get(entryDraftAtom)?.dirty || window.confirm('Discard unsaved personal changes?');
-}
-
-export function resetBookDetailState(store: ReturnType<typeof createStore>): void {
-  activateBookSelection(store, '', null);
-  store.set(bookDetailLookupQueryAtom, '');
-  store.set(entryDraftAtom, null);
-  store.set(lookupSessionAtom, { scope: null, pending: false, candidates: [], message: '' });
 }
