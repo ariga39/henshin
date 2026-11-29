@@ -30,7 +30,7 @@ export function LibraryBookCard({ entry, selected, disabled, onToggle, onSelect,
     </label>
     {entry.coverKey ? <img className="block h-[220px] w-full bg-[#e7e3dc] object-cover" src={coverSrc ?? `henshin-cover://${encodeURIComponent(entry.coverKey)}`} alt="" /> : <div className="grid h-[220px] place-items-center bg-[#e7e3dc] text-xs text-muted-foreground" aria-hidden="true">No cover</div>}
     <div className="p-[11px]">
-      <h3 className="mb-2 text-sm leading-[1.35]">{entry.effectiveTitle || effectiveTitle(entry)}</h3>
+      <h3 className="m-0 mb-2 text-sm leading-[1.35]">{entry.effectiveTitle || effectiveTitle(entry)}</h3>
       {entry.ehBindSource === 'auto' && <Badge>Auto-matched</Badge>}
       {entry.indexError && <Badge>Index failed</Badge>}
       {entry.status === 'missing' && <Badge>Missing</Badge>}
