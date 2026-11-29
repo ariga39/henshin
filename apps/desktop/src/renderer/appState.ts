@@ -12,8 +12,6 @@ export const entryDraftAtom = atom<EntryDraft | null>(null);
 export const batchSelectedIdsAtom = atom<Array<string>>([]);
 export const ehBatchProgressAtom = atomWithReducer<EhBatchProgress | null, EhBatchProgressAction>(null, reduceEhBatchProgress);
 export const batchNavigationLockAtom = atom((get) => Boolean(get(ehBatchProgressAtom)?.running));
-export const newRootDraftAtom = atom({ label: '', serverPath: '', exclusions: '' });
-export const rootEditDraftAtom = atom<{ id: string; label: string; exclusions: string } | null>(null);
 export const librarySearchTextAtom = atom('');
 export const libraryQueryAtom = atom('');
 export const libraryIncludeTagsAtom = atom<Array<string>>([]);

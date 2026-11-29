@@ -3,10 +3,11 @@ import type { createStore } from 'jotai';
 import {
   libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryIncludeTagsAtom,
   libraryOffsetAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom,
-  librarySortAtom, libraryStatusAtom, newRootDraftAtom, rootEditDraftAtom,
+  librarySortAtom, libraryStatusAtom,
   selectedEntryIdAtom, selectedVersionIdAtom, entryDraftAtom, batchSelectedIdsAtom,
   bookDetailLookupQueryAtom, ehBatchProgressAtom,
 } from './appState.js';
+import { newRootDraftAtom, rootEditDraftAtom } from './rootState.js';
 import { activateBookSelection } from './book-detail-actions.js';
 import { cancelEhLookupBatch } from './eh-batch-runner.js';
 
