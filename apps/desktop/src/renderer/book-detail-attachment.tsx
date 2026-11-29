@@ -57,6 +57,7 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
       activateBookSelection(store, origin, updated.id);
       activateBookVersion(store, origin, updated.id, variables.action.versionId);
       setDraft(entryDraft(updated));
+      setError('');
       setNotice('Version attached. Its file and gallery details are now on the existing book.');
     },
     onError: (cause, variables) => {

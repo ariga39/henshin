@@ -45,6 +45,7 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
         current ? { ...updated, versions: current.versions } : updated,
       );
       setDraft(entryDraft(updated));
+      setError('');
       setNotice('Personal details saved.');
       await Promise.all([
         client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.action.origin) }),
