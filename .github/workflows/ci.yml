@@ -76,6 +76,9 @@ jobs:
       - run: pnpm lint
       - run: pnpm --filter @henshin/desktop typecheck
       - run: pnpm --filter @henshin/desktop test
+      - name: Build desktop Storybook
+        if: runner.os == 'Linux'
+        run: pnpm --filter @henshin/desktop storybook:build
       - name: Package and smoke test native macOS desktop
         if: runner.os == 'macOS'
         shell: bash

@@ -2,13 +2,15 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Provider as JotaiProvider, createStore, useAtom } from 'jotai';
-import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
+import { createHashHistory, createRoute, createRouter, createRootRouteWithContext, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { BatchSummary } from './batch-summary.js';
-import { batchNavigationLockAtom, errorAtom, noticeAtom } from './appState.js';
-import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, isCurrentSelection, libraryQuery, nextConnectionRequestIdentity, personalEditorDisabled, rebaseEhSettingsDraft, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, serverOriginOf, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
+import { batchNavigationLockAtom, connectionTestedAtom, errorAtom, noticeAtom } from './appState.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, currentRefreshPoll, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, entryPath, isComposingEnter, isCurrentConnectionRequest, nextConnectionRequestIdentity, serverOriginOf, isCurrentSelection, libraryQuery, personalEditorDisabled, refreshEntryDraft, runEhLookupBatch, shouldRefreshOnTabChange, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './libraryState.js';
 import type { ConnectionRequestIdentity, EhBatchProgress, EntryDraft, EhSettingsValues, View } from './libraryState.js';
 import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, isCurrentVersionAction, mergeVersionDetails, versionPath } from '../shared/versions.js';
-import type { DesktopBridge, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
+import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
+import { SettingsPage } from './settings-page.js';
+import { desktopConfigQueryOptions, ehSettingsQueryOptions, rootsQueryOptions } from './queryOptions.js';
 
 declare global {
   interface Window {
@@ -56,7 +58,6 @@ type Entry = {
 
 type EhCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 type EhSettings = EhSettingsValues & { credentialsConfigured: boolean };
-type Reader = ReaderProfile;
 type Config = DesktopConfigView;
 type Scan = {
   id: string;
@@ -66,22 +67,14 @@ type Scan = {
   indexed: number;
   errors: number | Array<string>;
 };
+type RootRouteContext = { confirmDraftDiscard: () => boolean };
+type ConfirmDraftDiscardRef = { current: () => boolean };
+const confirmDraftDiscardRef: ConfirmDraftDiscardRef = { current: () => true };
 
-const desktopConfigQueryKey = ['desktop', 'config'] as const;
-const rootsQueryOptions = (serverOrigin: string) => ({
-  queryKey: ['server', serverOrigin, 'roots'] as const,
-  queryFn: async () => (await window.henshin.request<{ roots: Array<Root> }>('/api/roots')).roots,
-});
 const scansQueryOptions = (serverOrigin: string) => ({
   queryKey: ['server', serverOrigin, 'scans'] as const,
   queryFn: async () => (await window.henshin.request<{ scans: Array<Scan> }>('/api/scans')).scans,
 });
-
-const defaultEhSettings: EhSettings = {
-  site: 'e-hentai.org', credentialsConfigured: false, language: '', useThumbnails: false,
-  searchGid: false, preferOriginalTitle: false, additionalTags: false, includeExpunged: false,
-  interval: 4, sendCookiesToEHentai: false,
-};
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -129,21 +122,13 @@ function App() {
   const [notice, setNotice] = useAtom(noticeAtom);
   const [error, setError] = useAtom(errorAtom);
   const [batchNavigationLocked, setBatchNavigationLocked] = useAtom(batchNavigationLockAtom);
-  const configHydrated = useRef(false);
-  const configQuery = useQuery({
-    queryKey: desktopConfigQueryKey,
-    queryFn: () => window.henshin.getConfig(),
-    staleTime: Infinity,
-  });
+  const [connectionTestVersion] = useAtom(connectionTestedAtom);
+  const configQuery = useQuery(desktopConfigQueryOptions());
   const config = configQuery.data ?? emptyConfig;
-  const [connectionUrl, setConnectionUrl] = useState('');
-  const [token, setToken] = useState('');
-  const [health, setHealth] = useState('');
   const serverOrigin = serverOriginOf(config.connection.url);
   const connectionRequestIdentity = useRef<ConnectionRequestIdentity>({ origin: serverOrigin, generation: 0 });
   const rootsQuery = useQuery({
     ...rootsQueryOptions(serverOrigin),
-    enabled: Boolean(serverOrigin),
   });
   const scansQuery = useQuery({
     ...scansQueryOptions(serverOrigin),
@@ -191,11 +176,7 @@ function App() {
   const [ehCandidates, setEhCandidates] = useState<Array<EhCandidate>>([]);
   const [ehBusy, setEhBusy] = useState(false);
   const [ehMessage, setEhMessage] = useState('');
-  const [ehSettings, setEhSettings] = useState<EhSettings>(defaultEhSettings);
-  const ehSettingsBaseline = useRef<EhSettings>(defaultEhSettings);
   const [ehLookupSite, setEhLookupSite] = useState<'' | EhSettings['site']>('');
-  const [ehCookieHeader, setEhCookieHeader] = useState('');
-  const [ehSettingsMessage, setEhSettingsMessage] = useState('');
   const [newRoot, setNewRoot] = useState({
     label: '',
     serverPath: '',
@@ -206,21 +187,14 @@ function App() {
     label: string;
     exclusions: string;
   } | null>(null);
-  const [reader, setReader] = useState<Reader>({
-    id: crypto.randomUUID(),
-    name: '',
-    mode: 'executable',
-    executable: '',
-    args: [],
-    isDefault: true,
-  });
-  const [readerArgs, setReaderArgs] = useState('');
   const refreshGeneration = useRef(0);
+  const previousServerOrigin = useRef('');
   const selectionGeneration = useRef(0);
   const batchRunning = useRef(false);
   const batchCancelled = useRef(false);
   const batchWait = useRef<{ timer: ReturnType<typeof setTimeout>; resolve: () => void } | null>(null);
   const refreshCurrentRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const refreshServerRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   const navigateToTab = (nextTab: View) => {
     const refreshLibrary = shouldRefreshOnTabChange(tab, nextTab, Boolean(config.connection.url));
@@ -228,46 +202,6 @@ function App() {
     if (refreshLibrary) {
       void refreshCurrentRef.current();
     }
-  };
-
-  const saveConnection = async (
-    nextConfig: Config,
-    nextToken = token,
-  ): Promise<Config> => {
-    const saved = await window.henshin.saveConfig({
-      ...nextConfig,
-      connection: { ...nextConfig.connection, token: nextToken },
-    });
-    if (!sameServerOrigin(config.connection.url, saved.connection.url)) {
-      connectionRequestIdentity.current = nextConnectionRequestIdentity(
-        connectionRequestIdentity.current,
-        serverOriginOf(saved.connection.url),
-      );
-      queryClient.clear();
-      refreshGeneration.current += 1;
-      selectionGeneration.current += 1;
-      selectedEntryIdRef.current = null;
-      setEntries([]);
-      setSelected(null);
-      setSelectedVersionId('');
-      selectedVersionIdRef.current = '';
-      versionSelectionGeneration.current += 1;
-      setAttachTargets([]);
-      setRootId('');
-      setOffset(0);
-      setTotal(0);
-      setDraft(null);
-      setTagSuggestions([]);
-      ehSettingsBaseline.current = defaultEhSettings;
-      setEhSettings(defaultEhSettings);
-      setEhCookieHeader('');
-      setEhSettingsMessage('');
-      setHealth('');
-    }
-      queryClient.setQueryData(desktopConfigQueryKey, saved);
-    setConnectionUrl(saved.connection.url);
-    setToken('');
-    return saved;
   };
 
   const refresh = async (rootFilter = rootId, pageOffset = offset, connectionOrigin = serverOrigin) => {
@@ -320,17 +254,7 @@ function App() {
     }
   };
   refreshCurrentRef.current = () => refresh();
-
-  const loadEhSettings = async (requestIdentity = connectionRequestIdentity.current) => {
-    try {
-      const settings = await window.henshin.request<EhSettings>('/api/settings/eh');
-      if (!isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
-        return;
-      }
-      ehSettingsBaseline.current = settings;
-      setEhSettings(settings);
-    } catch { /* Older servers may not expose this endpoint. */ }
-  };
+  refreshServerRef.current = () => refresh('', 0, serverOrigin);
 
   const loadTagSuggestions = async (requestIdentity = connectionRequestIdentity.current) => {
     try {
@@ -341,35 +265,39 @@ function App() {
     } catch { /* Existing suggestions remain usable when tag loading fails. */ }
   };
 
-  useEffect(() => {
-    const savedConfig = configQuery.data;
-    if (savedConfig && !configHydrated.current) {
-      configHydrated.current = true;
-      connectionRequestIdentity.current = {
-        origin: serverOriginOf(savedConfig.connection.url),
-        generation: connectionRequestIdentity.current.generation,
-      };
-      setConnectionUrl(savedConfig.connection.url);
-      if (savedConfig.connection.url) {
-        void refreshCurrentRef.current();
-        void loadEhSettings();
-      }
-      const defaultReader =
-        savedConfig.readers.find((candidate) => candidate.isDefault) ??
-        savedConfig.readers[0];
-      if (defaultReader) {
-        setReader(defaultReader);
-        setReaderArgs(defaultReader.args.join('\n'));
-      }
-    }
-  }, [configQuery.data]);
+  const ehSettingsQuery = useQuery(ehSettingsQueryOptions(serverOrigin));
+  const ehSettings = ehSettingsQuery.data ?? { site: 'e-hentai.org' as const, credentialsConfigured: false, language: '', useThumbnails: false, searchGid: false, preferOriginalTitle: false, additionalTags: false, includeExpunged: false, interval: 4, sendCookiesToEHentai: false };
 
   useEffect(() => {
     setBatchSelectedIds([]);
-    if (config.connection.url) {
-      void refreshCurrentRef.current();
+    connectionRequestIdentity.current = nextConnectionRequestIdentity(connectionRequestIdentity.current, serverOrigin);
+    const previousOrigin = previousServerOrigin.current;
+    const serverChanged = Boolean(previousOrigin && previousOrigin !== serverOrigin);
+    if (serverChanged) {
+      refreshGeneration.current += 1;
+      selectionGeneration.current += 1;
+      selectedEntryIdRef.current = null;
+      setEntries([]);
+      setSelected(null);
+      setSelectedVersionId('');
+      selectedVersionIdRef.current = '';
+      versionSelectionGeneration.current += 1;
+      setAttachTargets([]);
+      setRootId('');
+      setOffset(0);
+      setTotal(0);
+      setDraft(null);
+      setTagSuggestions([]);
     }
-  }, [config.connection.url, status, rootId, query, includeTags, excludeTags, sort, offset, ehBindSource]);
+    previousServerOrigin.current = serverOrigin;
+    if (config.connection.url) {
+      if (serverChanged) {
+        void refreshServerRef.current();
+      } else {
+        void refreshCurrentRef.current();
+      }
+    }
+  }, [config.connection.url, serverOrigin, status, rootId, query, includeTags, excludeTags, sort, offset, ehBindSource, connectionTestVersion]);
 
   useEffect(() => {
     if (composing) {
@@ -398,35 +326,6 @@ function App() {
     return () => clearInterval(timer);
   }, [hasRunningScan]);
 
-  const testConnection = async () => {
-    setError('');
-    const sameServer = sameServerOrigin(config.connection.url, connectionUrl);
-    if (!sameServer && !confirmDraftDiscard()) {
-      return;
-    }
-    try {
-      const savedConfig = await saveConnection(
-        { ...config, connection: { ...config.connection, url: connectionUrl } },
-        token,
-      );
-      const result = await call<{ serverId: string; version: string }>(
-        '/api/health',
-      );
-      setHealth(`Connected to ${result.serverId} · v${result.version}`);
-      setNotice('Connection tested successfully.');
-      if (sameServer) {
-        await refreshCurrentRef.current();
-      }
-      else {
-        await refresh('', 0, new URL(savedConfig.connection.url).origin);
-      }
-      await loadEhSettings();
-    } catch (error_) {
-      setHealth('');
-      setError(errorMessage(error_));
-    }
-  };
-
   const addRoot = async () => {
     try {
       await call('/api/roots', 'POST', {
@@ -445,69 +344,10 @@ function App() {
     }
   };
 
-  const saveEhSettings = async (clearCredentials = false) => {
-    setEhSettingsMessage('');
-    const requestIdentity = connectionRequestIdentity.current;
-    const baseline = ehSettingsBaseline.current;
-    const cookieHeader = ehCookieHeader;
-    const body = ehSettingsUpdateBody(ehSettings, baseline, clearCredentials, cookieHeader);
-    if (!clearCredentials && Object.keys(body).length === 0) {
-      setEhSettingsMessage('No settings changes to save.');
-      return;
-    }
-    try {
-      const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', {
-        ...body,
-      });
-      if (!isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
-        return;
-      }
-      ehSettingsBaseline.current = updated;
-      setEhSettings((current) => ({
-        ...rebaseEhSettingsDraft(current, baseline, updated),
-        credentialsConfigured: updated.credentialsConfigured,
-      }));
-      if (!clearCredentials) {
-        setEhCookieHeader((current) => current === cookieHeader ? '' : current);
-      }
-      setEhSettingsMessage(clearCredentials ? 'Credentials cleared.' : 'Settings saved.');
-    } catch (error_) {
-      if (isCurrentConnectionRequest(requestIdentity, connectionRequestIdentity.current)) {
-        setEhSettingsMessage(errorMessage(error_));
-      }
-    }
-  };
-
   const startScan = async (id: string) => {
     try {
       await call(`/api/roots/${encodeURIComponent(id)}/scan`, 'POST');
       await refresh();
-    } catch (error_) {
-      setError(errorMessage(error_));
-    }
-  };
-
-  const saveReader = async () => {
-    try {
-      const savedReader = {
-        ...reader,
-        args: reader.mode === 'system' ? [] : readerArgs.split('\n').filter(Boolean),
-      };
-      const readers = [
-        ...config.readers
-          .filter((candidate) => candidate.id !== savedReader.id)
-          .map((candidate) => ({
-            ...candidate,
-            isDefault: savedReader.isDefault ? false : candidate.isDefault,
-          })),
-        savedReader,
-      ];
-      const savedReaders = await window.henshin.saveReaders(readers);
-      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
-        ? { ...current, readers: savedReaders }
-        : current);
-      setReader(savedReader);
-      setNotice('Reader saved on this device.');
     } catch (error_) {
       setError(errorMessage(error_));
     }
@@ -530,52 +370,6 @@ function App() {
 
       setNotice('Reader launched. Open count updated.');
       await refreshCurrentRef.current();
-    } catch (error_) {
-      setError(errorMessage(error_));
-    }
-  };
-
-  const addReader = () => {
-    const newReader: Reader = {
-      id: crypto.randomUUID(),
-      name: '',
-      mode: 'executable',
-      executable: '',
-      args: [],
-      isDefault: config.readers.length === 0,
-    };
-    setReader(newReader);
-    setReaderArgs('');
-  };
-
-  const chooseLocalFolder = async (id: string) => {
-    setError('');
-    setNotice('');
-    try {
-      const folder = await window.henshin.chooseDirectory();
-      if (!folder) {
-        return;
-      }
-
-      const mappings = await window.henshin.mapRoot(id, folder);
-      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
-        ? { ...current, mappings }
-        : current);
-      setNotice('Local folder mapping saved on this device.');
-    } catch (error_) {
-      setError(errorMessage(error_));
-    }
-  };
-
-  const saveReaderList = async (readers: Array<Reader>) => {
-    setError('');
-    setNotice('');
-    try {
-      const savedReaders = await window.henshin.saveReaders(readers);
-      queryClient.setQueryData<Config>(desktopConfigQueryKey, (current) => current
-        ? { ...current, readers: savedReaders }
-        : current);
-      setNotice('Reader settings saved on this device.');
     } catch (error_) {
       setError(errorMessage(error_));
     }
@@ -633,6 +427,7 @@ function App() {
 
   const confirmDraftDiscard = () =>
     !draft?.dirty || window.confirm('Discard unsaved personal changes?');
+  confirmDraftDiscardRef.current = confirmDraftDiscard;
 
   const selectEntry = async (entry: Entry) => {
     if (!confirmDraftDiscard()) {
@@ -675,7 +470,7 @@ function App() {
     setEhBusy(true); setEhMessage(''); setEhCandidates([]);
     try {
       const includeExpunged = mode === 'title'
-        ? (await call<EhSettings>('/api/settings/eh')).includeExpunged
+        ? (await queryClient.fetchQuery(ehSettingsQueryOptions(serverOrigin))).includeExpunged
         : undefined;
       if (!isCurrentSelection(entryId, selectedEntryIdRef.current, generation, selectionGeneration.current)
         || !isCurrentVersionAction(versionId, selectedVersionIdRef.current, versionGeneration, versionSelectionGeneration.current)) {
@@ -752,7 +547,7 @@ function App() {
     try {
       const summary = await runEhLookupBatch(
         batchEntries,
-        async () => (await call<EhSettings>('/api/settings/eh')).interval,
+        async () => (await queryClient.fetchQuery(ehSettingsQueryOptions(serverOrigin))).interval,
         async (entry) => {
           const detail = await call<Entry>(entryPath(entry.id));
           const batchLookup = batchEhLookup(detail.id, detail.versions);
@@ -1114,7 +909,7 @@ function App() {
                 : 'No entries found. Try another search or filter, or add and scan a root under Roots & Scans.'}
             </div>
           ) : (
-            <div className="grid">
+            <div className="book-grid">
               {entries.map((entry) => (
                 <article
                   className="card"
@@ -1367,202 +1162,7 @@ function App() {
         </main>
       )}
 
-      {tab === 'Settings' && (
-        <main className="content">
-          <section className="form">
-            <h2>Server connection</h2>
-            <div className="form-grid">
-              <Field
-                label="Server URL"
-                value={connectionUrl}
-                set={setConnectionUrl}
-                placeholder="http://127.0.0.1:4317"
-              />
-              <Field
-                label="Bearer token"
-                type="password"
-                value={token}
-                set={setToken}
-                placeholder={
-                  config.connection.tokenConfigured
-                    ? 'Saved; enter a new token to replace'
-                    : 'Enter token'
-                }
-              />
-            </div>
-            <div className="row">
-              <button type="button" className="primary" onClick={() => void testConnection()}>
-                Save and test connection
-              </button>
-              {health && <span className="muted">{health}</span>}
-            </div>
-          </section>
 
-          <section className="form">
-            <h2>E-Hentai / ExHentai lookup</h2>
-                    <label className="field"><span>Default site</span><select value={ehSettings.site} onChange={(event) => setEhSettings({ ...ehSettings, site: event.target.value === 'exhentai.org' ? 'exhentai.org' : 'e-hentai.org' })}><option value="e-hentai.org">e-hentai.org</option><option value="exhentai.org">exhentai.org</option></select></label>
-            <label className="field"><span>Preferred language</span><input value={ehSettings.language} onChange={(event) => setEhSettings({ ...ehSettings, language: event.target.value })} placeholder="Any language" /></label>
-            <div className="setting-options">
-              <label><input type="checkbox" checked={ehSettings.useThumbnails} onChange={(event) => setEhSettings({ ...ehSettings, useThumbnails: event.target.checked })} /> Try cover search first, then fall back to title</label>
-              <label><input type="checkbox" checked={ehSettings.searchGid} onChange={(event) => setEhSettings({ ...ehSettings, searchGid: event.target.checked })} /> Use a bracketed filename number as gallery ID</label>
-              <label><input type="checkbox" checked={ehSettings.includeExpunged} onChange={(event) => setEhSettings({ ...ehSettings, includeExpunged: event.target.checked })} /> Include expunged galleries</label>
-              <label><input type="checkbox" checked={ehSettings.preferOriginalTitle} onChange={(event) => setEhSettings({ ...ehSettings, preferOriginalTitle: event.target.checked })} /> Prefer the original gallery title</label>
-              <label><input type="checkbox" checked={ehSettings.additionalTags} onChange={(event) => setEhSettings({ ...ehSettings, additionalTags: event.target.checked })} /> Include uploader and upload time</label>
-            </div>
-            <label className="field"><span>Wait between books in a batch (seconds)</span><input type="number" min={0} max={20} step={1} value={ehSettings.interval} onChange={(event) => setEhSettings({ ...ehSettings, interval: event.target.value === '' ? 0 : Number(event.target.value) })} /></label>
-            <p className="muted">Credentials: {ehSettings.credentialsConfigured ? 'Configured' : 'Not configured'}</p>
-            <label className="field"><span>Named EH login cookies</span><input type="password" autoComplete="new-password" value={ehCookieHeader} onChange={(event) => setEhCookieHeader(event.target.value)} placeholder="Paste the server-supported name=value cookies" /></label>
-            <label><input type="checkbox" checked={ehSettings.sendCookiesToEHentai} onChange={(event) => setEhSettings({ ...ehSettings, sendCookiesToEHentai: event.target.checked })} /> Send configured cookies to public e-hentai.org searches</label>
-            <p className="muted">This opt-in applies only to searches on e-hentai.org. Cookies are write-only and are never returned to the desktop.</p>
-            <div className="row"><button type="button" className="primary" onClick={() => void saveEhSettings()}>Save lookup settings</button><button type="button" disabled={!ehSettings.credentialsConfigured} onClick={() => void saveEhSettings(true)}>Clear credentials</button>{ehSettingsMessage && <span className="muted" role="status">{ehSettingsMessage}</span>}</div>
-          </section>
-
-          <section className="form">
-            <h2>Database backup and restore</h2>
-            <p className="muted">
-              Use the server CLI: <code>henshin-server backup --data-dir &lt;dir&gt; --out &lt;file.sqlite&gt;</code> works while the server is running or stopped. Restore with <code>henshin-server restore --data-dir &lt;dir&gt; --in &lt;file.sqlite&gt;</code> only while the server is stopped. Restore keeps the previous database and WAL/SHM files in a <code>pre-restore-*</code> folder and clears covers for regeneration.
-            </p>
-            <p className="muted">
-              <strong>Included:</strong> the application database (roots, entries, E-Hentai metadata and tags, personal titles, notes, tag overrides, and open history). <strong>Outside this backup:</strong> original comic files on the NAS, server secrets and ExHentai credentials, this device’s <code>desktop-config.json</code>, and the regenerable cover cache.
-            </p>
-          </section>
-
-          <section className="form">
-            <h2>Local root mappings</h2>
-            {roots.length === 0 ? (
-              <p className="muted">Connect to the server to load roots.</p>
-            ) : (
-              roots.map((root) => (
-                <div className="row scan" key={root.id}>
-                  <strong style={{ minWidth: 140 }}>{root.label}</strong>
-                  <span className="muted" style={{ flex: 1 }}>
-                    {config.mappings[root.id] || 'Not mapped'}
-                  </span>
-                  <button type="button" onClick={() => void chooseLocalFolder(root.id)}>
-                    Choose local folder
-                  </button>
-                </div>
-              ))
-            )}
-          </section>
-
-          <section className="form">
-            <div className="row">
-              <h2 style={{ flex: 1 }}>External readers</h2>
-              <button type="button" onClick={addReader}>Add reader</button>
-            </div>
-            {config.readers.map((candidate) => (
-              <div className="scan row" key={candidate.id}>
-                <span>
-                  <strong>{candidate.name}</strong>
-                  {candidate.isDefault && <span className="status"> Default</span>}
-                </span>
-                <button type="button"
-                  onClick={() => {
-                    setReader(candidate);
-                    setReaderArgs(candidate.args.join('\n'));
-                  }}
-                >
-                  Edit
-                </button>
-                <button type="button"
-                  onClick={() =>
-                    void saveReaderList(
-                      config.readers.filter((item) => item.id !== candidate.id),
-                    )
-                  }
-                >
-                  Delete
-                </button>
-                <button type="button"
-                  onClick={() =>
-                    void saveReaderList(
-                      config.readers.map((item) => ({
-                        ...item,
-                        isDefault: item.id === candidate.id,
-                      })),
-                    )
-                  }
-                >
-                  Set default
-                </button>
-              </div>
-            ))}
-
-            <div className="form-grid">
-              <Field
-                label="Reader name"
-                value={reader.name}
-                set={(name) => setReader({ ...reader, name })}
-              />
-              <label className="field">
-                <span>Mode</span>
-                <select
-                  value={reader.mode}
-                  onChange={(event) =>
-                    setReader({
-                      ...reader,
-                      mode: event.target.value === 'system' ? 'system' : 'executable',
-                    })
-                  }
-                >
-                  <option value="executable">Executable</option>
-                  <option value="system">System default app</option>
-                </select>
-              </label>
-            </div>
-
-            {reader.mode === 'executable' && (
-              <>
-                <div className="row">
-                  <label className="field">
-                    <span>Executable path</span>
-                    <input
-                      value={reader.executable || ''}
-                      onChange={(event) =>
-                        setReader({ ...reader, executable: event.target.value })
-                      }
-                    />
-                  </label>
-                  <button type="button"
-                    onClick={() => {
-                      void window.henshin.chooseExecutable().then((executable) => {
-                        if (executable) {
-                          setReader({ ...reader, executable });
-                        }
-                      });
-                    }}
-                  >
-                    Choose executable
-                  </button>
-                </div>
-                <label className="field">
-                  <span>Arguments (one per line; file path is appended)</span>
-                  <textarea
-                    rows={3}
-                    value={readerArgs}
-                    onChange={(event) => setReaderArgs(event.target.value)}
-                  />
-                </label>
-              </>
-            )}
-
-            <label className="row">
-              <input
-                type="checkbox"
-                checked={reader.isDefault}
-                onChange={(event) =>
-                  setReader({ ...reader, isDefault: event.target.checked })
-                }
-              />
-              Use as default reader
-            </label>
-            <button type="button" className="primary" onClick={() => void saveReader()}>
-              Save reader
-            </button>
-          </section>
-        </main>
-      )}
       <Outlet />
     </div>
   );
@@ -1598,20 +1198,24 @@ const root = document.getElementById('root');
 if (!root) {
   throw new Error('Could not find the renderer root element.');
 }
-const rootRoute = createRootRoute({ component: App });
+const rootRoute = createRootRouteWithContext<RootRouteContext>()({ component: App });
 const guardLockedNavigation = () => appStateStore.get(batchNavigationLockAtom)
   ? redirect({ to: '/library' })
   : undefined;
 const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: 'library', component: () => null });
 const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'roots', beforeLoad: guardLockedNavigation, component: () => null });
-const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'settings', beforeLoad: guardLockedNavigation, component: () => null });
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: 'settings', beforeLoad: guardLockedNavigation, component: SettingsPage });
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   beforeLoad: () => redirect({ to: '/library' }),
 });
 const routeTree = rootRoute.addChildren([libraryRoute, rootsRoute, settingsRoute, indexRoute]);
-const router = createRouter({ routeTree, history: createHashHistory() });
+const router = createRouter({
+  routeTree,
+  history: createHashHistory(),
+  context: { confirmDraftDiscard: () => confirmDraftDiscardRef.current() },
+});
 
 declare module '@tanstack/react-router' {
   interface Register { router: typeof router }
