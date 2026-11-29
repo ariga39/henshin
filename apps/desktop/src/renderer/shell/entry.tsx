@@ -69,7 +69,7 @@ function App() {
           <div className="text-[21px] font-bold tracking-[-.04em]">Henshin</div>
           <nav className="flex gap-[7px]">
             {views.map(({ label, path }) => (
-              <button type="button" key={label} className={`cursor-pointer rounded-lg border border-transparent bg-transparent px-[13px] py-[9px] text-base font-normal text-[#69655f] focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50 ${tab === label ? 'bg-[#e9e5dd] text-[#23211f]' : ''}`} disabled={batchNavigationLocked} onClick={() => navigateToTab(path)}>
+              <button type="button" key={label} aria-current={tab === label ? 'page' : undefined} className={`cursor-pointer rounded-lg border border-transparent px-[13px] py-[9px] text-base font-normal leading-[normal] focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50 ${tab === label ? 'bg-[#e9e5dd] text-[#23211f]' : 'bg-transparent text-[#69655f]'}`} disabled={batchNavigationLocked} onClick={() => navigateToTab(path)}>
                 {label}
               </button>
             ))}
