@@ -17,18 +17,20 @@
     "@electron/asar": "3.4.1",
     "@storybook/react": "10.6.9",
     "@storybook/react-vite": "10.6.9",
-    "@tanstack/react-query": "^5.108.4",
-    "@tanstack/react-router": "^1.170.46",
     "@tailwindcss/cli": "4.3.5",
     "@tailwindcss/vite": "4.3.5",
+    "@tanstack/react-query": "^5.108.4",
+    "@tanstack/react-router": "^1.170.46",
     "@types/node": "26.6.5",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "class-variance-authority": "^0.7.1",
     "clsx": "2.1.1",
     "electron": "44.9.0",
     "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "jotai": "^2.20.3",
+    "radix-ui": "^1.8.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "storybook": "10.6.9",
@@ -39,7 +41,9 @@
   "build": {
     "appId": "com.henshin.desktop",
     "productName": "Henshin",
-    "directories": { "output": "../../dist/release" },
+    "directories": {
+      "output": "../../dist/release"
+    },
     "files": [
       "package.json",
       "dist/main.cjs",
@@ -51,8 +55,25 @@
     "asar": true,
     "npmRebuild": false,
     "nodeGypRebuild": false,
-    "mac": { "identity": "-", "target": ["zip"], "artifactName": "Henshin-${version}-darwin-${arch}.${ext}" },
-    "win": { "target": ["zip"], "artifactName": "Henshin-${version}-windows-${arch}.${ext}" },
-    "linux": { "target": ["AppImage"], "executableName": "henshin", "artifactName": "Henshin-${version}-linux-x64.${ext}" }
+    "mac": {
+      "identity": "-",
+      "target": [
+        "zip"
+      ],
+      "artifactName": "Henshin-${version}-darwin-${arch}.${ext}"
+    },
+    "win": {
+      "target": [
+        "zip"
+      ],
+      "artifactName": "Henshin-${version}-windows-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "executableName": "henshin",
+      "artifactName": "Henshin-${version}-linux-x64.${ext}"
+    }
   }
 }
