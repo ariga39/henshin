@@ -87,7 +87,7 @@ export function BookDetailFiles({
     <section className="my-4 grid gap-3 border-t border-stone-200 pt-4" aria-label="Files and reader">
       {versions.length > 1 && <div className="grid min-w-0 gap-1.5">
         <Label htmlFor="detail-version">File version</Label>
-        <select id="detail-version" aria-label="File version" value={version.versionId}
+        <select id="detail-version" className="[font:inherit]" aria-label="File version" value={version.versionId}
           disabled={lookup.pending || galleryBusy} onChange={(event) => selectVersion(event.target.value)}>
           {versions.map((item) => <option key={item.versionId} value={item.versionId}>
             {item.title} · {item.status}{item.indexError ? ' · index failed' : ''} · {item.relativePath}
@@ -107,7 +107,7 @@ export function BookDetailFiles({
         {' · '}Opened {book.openCount}× · Last opened {lastOpened}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="Reader" value={readerId} onChange={(event) => setReaderId(event.target.value)}>
+        <select className="[font:inherit]" aria-label="Reader" value={readerId} onChange={(event) => setReaderId(event.target.value)}>
           <option value="">Default reader</option>
           {(config.data?.readers ?? []).map((reader) => <option key={reader.id} value={reader.id}>{reader.name}</option>)}
         </select>

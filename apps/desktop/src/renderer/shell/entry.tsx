@@ -69,7 +69,7 @@ function App() {
           <div className="text-[21px] font-bold tracking-[-.04em]">Henshin</div>
           <nav className="flex gap-[7px]">
             {views.map(({ label, path }) => (
-              <button type="button" key={label} aria-current={tab === label ? 'page' : undefined} className={`cursor-pointer rounded-lg border border-transparent px-[13px] py-[9px] text-base font-normal leading-[normal] focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50 ${tab === label ? 'bg-[#e9e5dd] text-[#23211f]' : 'bg-transparent text-[#69655f]'}`} disabled={batchNavigationLocked} onClick={() => navigateToTab(path)}>
+              <button type="button" key={label} aria-current={tab === label ? 'page' : undefined} className={`cursor-pointer rounded-lg border border-transparent px-[13px] py-[9px] text-base font-normal leading-[normal] [font-family:inherit] focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50 ${tab === label ? 'bg-[#e9e5dd] text-[#23211f]' : 'bg-transparent text-[#69655f]'}`} disabled={batchNavigationLocked} onClick={() => navigateToTab(path)}>
                 {label}
               </button>
             ))}
@@ -79,7 +79,7 @@ function App() {
         {(error || notice) && (
           <div className={`my-3 flex items-start justify-between gap-3 rounded-lg px-[14px] py-3 ${error ? 'bg-[#f8e8e5] text-[#812c26]' : 'bg-[#e6f1e8] text-[#285c35]'}`}>
             <span>{error || notice}</span>
-            <button type="button" className="shrink-0 cursor-pointer rounded-lg border border-input bg-white px-[7px] py-[2px] text-inherit focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { setError(''); setNotice(''); }}>Dismiss</button>
+            <button type="button" className="shrink-0 cursor-pointer rounded-lg border border-input bg-white px-[7px] py-[2px] text-inherit [font:inherit] focus-visible:outline-2 focus-visible:outline-ring" onClick={() => { setError(''); setNotice(''); }}>Dismiss</button>
           </div>
         )}
 

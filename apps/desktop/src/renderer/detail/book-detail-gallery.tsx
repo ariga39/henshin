@@ -201,7 +201,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="detail-lookup-site">Site for this search</Label>
-        <select id="detail-lookup-site" value={site}
+        <select id="detail-lookup-site" className="[font:inherit]" value={site}
           onChange={(event) => setSite(event.target.value === 'e-hentai.org' || event.target.value === 'exhentai.org' ? event.target.value : '')}>
           <option value="">Use server preference ({settings.data?.site ?? 'e-hentai.org'})</option>
           <option value="e-hentai.org">e-hentai.org</option>

@@ -53,7 +53,7 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
       {searchText && <Button type="button" variant="outline" onClick={() => { setSearchText(''); applySearch(''); }}>Clear</Button>}
     </form>
     <div className="mb-[10px] flex items-center gap-2">
-      <select aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value === 'exclude' ? 'exclude' : 'include')}>
+      <select className="[font:inherit]" aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value === 'exclude' ? 'exclude' : 'include')}>
         <option value="include">Include all</option><option value="exclude">Exclude</option>
       </select>
       <Input className="min-w-[180px] flex-1" list="tag-suggestions" aria-label="Filter by tag" placeholder="Type a tag and press Enter" value={tagInput}
@@ -63,21 +63,21 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
     </div>
     <div className="my-2 flex flex-wrap gap-[7px]">
       {[...includeTags.map((tag) => ({ tag, mode: 'include' as const })), ...excludeTags.map((tag) => ({ tag, mode: 'exclude' as const }))].map(({ tag, mode }) => (
-        <Button type="button" key={`${mode}:${tag}`} variant="outline" className="h-auto shrink whitespace-normal cursor-pointer gap-[6px] rounded-lg border-[#d8d4cd] bg-white px-[13px] py-[9px] text-base leading-[normal] font-normal text-[#23211f] shadow-none hover:bg-white hover:text-[#23211f]" onClick={() => { (mode === 'include' ? setIncludeTags : setExcludeTags)((tags) => tags.filter((item) => item !== tag)); setOffset(0); }}>
+        <Button type="button" key={`${mode}:${tag}`} variant="outline" className="h-auto shrink whitespace-normal cursor-pointer gap-[6px] rounded-lg border-[#d8d4cd] bg-white px-[13px] py-[9px] text-base leading-[normal] font-normal text-[#23211f] [font-family:inherit] shadow-none hover:bg-white hover:text-[#23211f]" onClick={() => { (mode === 'include' ? setIncludeTags : setExcludeTags)((tags) => tags.filter((item) => item !== tag)); setOffset(0); }}>
           {mode === 'include' ? '＋' : '−'} {tag} ×
         </Button>
       ))}
     </div>
-    <select aria-label="Root" value={rootId} onChange={(event) => { setRootId(event.target.value); setOffset(0); }}>
+    <select className="[font:inherit]" aria-label="Root" value={rootId} onChange={(event) => { setRootId(event.target.value); setOffset(0); }}>
       <option value="">All roots</option>{(rootsQuery.data ?? []).map((root) => <option key={root.id} value={root.id}>{root.label}</option>)}
     </select>
-    <select aria-label="Status" value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
+    <select className="[font:inherit]" aria-label="Status" value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
       <option value="active">Active</option><option value="missing">Missing</option>
     </select>
-    <select aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { setEhBindSource(event.target.value === 'auto' ? 'auto' : ''); setOffset(0); }}>
+    <select className="[font:inherit]" aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { setEhBindSource(event.target.value === 'auto' ? 'auto' : ''); setOffset(0); }}>
       <option value="">All gallery bindings</option><option value="auto">Auto-matched only</option>
     </select>
-    <select aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
+    <select className="[font:inherit]" aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
       <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
     </select>
     <Button type="button" variant="outline" onClick={() => void queryClient.refetchQueries({ queryKey: ['server', serverOrigin], type: 'active' })}>Refresh</Button>
