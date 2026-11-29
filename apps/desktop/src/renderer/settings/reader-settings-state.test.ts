@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyExecutableSelection, createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
+import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError } from './reader-settings-state.js';
 import type { ReaderDraft } from './reader-settings-state.js';
 import { createStore } from 'jotai';
 
@@ -12,6 +12,36 @@ function createPickerResponse() {
 
 void test('a new reader draft has an id before the first save', () => {
   assert.match(createInitialReaderDraft().reader.id, /^[0-9a-f-]{36}$/i);
+});
+
+void test('reader names are required in both modes and executable mode requires a path', () => {
+  const reader = createInitialReaderDraft().reader;
+  assert.equal(readerValidationError(reader), 'Enter a reader name.');
+  assert.equal(readerValidationError({ ...reader, name: ' Reader ' }), 'Choose an executable path.');
+  assert.equal(readerValidationError({ ...reader, name: ' Reader ', executable: '/reader' }), undefined);
+  assert.equal(readerValidationError({ ...reader, mode: 'system', name: 'System app' }), undefined);
+});
+
+void test('deleting the default promotes the first remaining reader', () => {
+  const readers = [
+    { id: 'one', name: 'One', mode: 'system' as const, args: [], isDefault: true },
+    { id: 'two', name: 'Two', mode: 'system' as const, args: [], isDefault: false },
+  ];
+  assert.deepEqual(deleteReaderProfiles(readers, 'one').map(({ id, isDefault }) => ({ id, isDefault })), [
+    { id: 'two', isDefault: true },
+  ]);
+  assert.deepEqual(deleteReaderProfiles(readers.slice(0, 1), 'one'), []);
+});
+
+void test('deleting the profile being edited clears its draft', () => {
+  const initial = createInitialReaderDraft();
+  const editing = { ...initial, reader: { ...initial.reader, id: 'one', name: 'One' }, readerArgs: '--page 4', readerInitialized: true };
+  const cleared = clearDeletedReaderDraft(editing, 'one', true);
+  assert.notEqual(cleared.reader.id, 'one');
+  assert.equal(cleared.reader.name, '');
+  assert.equal(cleared.readerArgs, '');
+  assert.equal(cleared.reader.isDefault, false);
+  assert.equal(clearDeletedReaderDraft(editing, 'other', true), editing);
 });
 
 void test('reader draft survives outside the Settings route', () => {

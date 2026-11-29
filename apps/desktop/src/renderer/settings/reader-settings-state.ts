@@ -27,4 +27,28 @@ export function applyExecutableSelection(
   };
 }
 
+export function readerValidationError(reader: ReaderProfile): string | undefined {
+  if (!reader.name.trim()) { return 'Enter a reader name.'; }
+  if (reader.mode === 'executable' && !reader.executable?.trim()) { return 'Choose an executable path.'; }
+  return undefined;
+}
+
+export function deleteReaderProfiles(readers: Array<ReaderProfile>, readerId: string): Array<ReaderProfile> {
+  const remaining = readers.filter((reader) => reader.id !== readerId);
+  if (!readers.some((reader) => reader.id === readerId && reader.isDefault) || remaining.length === 0) {
+    return remaining;
+  }
+  return remaining.map((reader, index) => ({ ...reader, isDefault: index === 0 }));
+}
+
+export function clearDeletedReaderDraft(current: ReaderDraft, readerId: string, hasReaders: boolean): ReaderDraft {
+  if (current.reader.id !== readerId) { return current; }
+  const fresh = createInitialReaderDraft();
+  return {
+    ...fresh,
+    reader: { ...fresh.reader, isDefault: !hasReaders },
+    readerInitialized: true,
+  };
+}
+
 export const readerDraftAtom = atom(createInitialReaderDraft());
