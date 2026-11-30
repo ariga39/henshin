@@ -63,6 +63,10 @@ export function ReaderSettings({ className }: { className?: string }) {
       }
     },
   });
+  const clearValidation = () => {
+    setMessage('');
+    form.setErrorMap({});
+  };
   const values = useStore(form.baseStore, (state) => state.values);
   const isDefaultFieldDirty = useStore(form.baseStore, (state) => state.fieldMetaBase['reader.isDefault']?.isDirty ?? false);
   const isFormDirty = useStore(form.store, (state) => state.isDirty);
@@ -197,6 +201,7 @@ export function ReaderSettings({ className }: { className?: string }) {
       const current = form.state.values;
       if (executable) {
         if (current.reader.id === selectedReaderId) {
+          clearValidation();
           form.setFieldValue('reader.executable', executable);
         }
         setDraft((latest) => applyExecutableSelection(latest, selectedReaderId, executable));
@@ -255,7 +260,10 @@ export function ReaderSettings({ className }: { className?: string }) {
               aria-label="Reader name"
               required
               value={field.state.value}
-              onChange={(event) => field.handleChange(event.target.value)}
+              onChange={(event) => {
+                clearValidation();
+                field.handleChange(event.target.value);
+              }}
             />
           </Field>}
         </form.Field>
@@ -266,6 +274,7 @@ export function ReaderSettings({ className }: { className?: string }) {
               value={field.state.value}
               onChange={(event) => {
                 const mode = event.target.value === 'system' ? 'system' : 'executable';
+                clearValidation();
                 field.handleChange(mode);
               }}
             >
@@ -284,7 +293,10 @@ export function ReaderSettings({ className }: { className?: string }) {
                 <Input
                   required
                   value={field.state.value ?? ''}
-                  onChange={(event) => field.handleChange(event.target.value)}
+                  onChange={(event) => {
+                    clearValidation();
+                    field.handleChange(event.target.value);
+                  }}
                 />
               </Field>}
             </form.Field>
@@ -295,7 +307,10 @@ export function ReaderSettings({ className }: { className?: string }) {
               <Textarea
                 rows={3}
                 value={field.state.value}
-                onChange={(event) => field.handleChange(event.target.value)}
+                onChange={(event) => {
+                  clearValidation();
+                  field.handleChange(event.target.value);
+                }}
               />
               <p className="mt-1 text-xs text-stone-600">
                 Executables receive the file path after these arguments. For a macOS .app bundle, the file is opened with the app; configured arguments are passed after --args and start a new instance. With no arguments, macOS may reuse a running instance.
@@ -309,7 +324,10 @@ export function ReaderSettings({ className }: { className?: string }) {
         {(field) => <Check
           label="Use as default reader"
           checked={field.state.value}
-          onChange={(value) => field.handleChange(value)}
+          onChange={(value) => {
+            clearValidation();
+            field.handleChange(value);
+          }}
         />}
       </form.Field>
       <div className="flex items-center gap-3">
