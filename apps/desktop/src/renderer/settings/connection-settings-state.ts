@@ -11,6 +11,8 @@ export const connectionDraftAtom = atom<ConnectionDraft>({
   connectionInitialized: false,
 });
 
+export const connectionSavePendingAtom = atom(false);
+
 export function canChangeServer(currentUrl: string, nextUrl: string, confirmDraftDiscard: () => boolean): boolean {
   return sameServerOrigin(currentUrl, nextUrl) || confirmDraftDiscard();
 }

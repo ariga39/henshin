@@ -1,12 +1,11 @@
 import { useForm } from '@tanstack/react-form';
-import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
-import { canChangeServer, connectionDraftAtom, refreshOptionalEhSettings } from './connection-settings-state.js';
+import { canChangeServer, connectionDraftAtom, connectionSavePendingAtom, refreshOptionalEhSettings } from './connection-settings-state.js';
 import { sameServerOrigin } from '../domain/library-state.js';
 import { useServerCache } from '../api/connection.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
@@ -17,8 +16,7 @@ import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-confi
 import { errorMessage, Field } from './settings-common.js';
 
 type ConnectionValues = { connectionUrl: string; token: string };
-type Phase = 'idle' | 'testing' | 'saving';
-const connectionSaveMutationKey = ['device-config', 'connection-save'] as const;
+type Phase = 'idle' | 'testing';
 
 function originOf(url: string): string {
   try { return new URL(url).origin; }
@@ -26,11 +24,7 @@ function originOf(url: string): string {
 }
 
 export function ConnectionSettings() {
-  const connectionSave = useMutation({
-    mutationKey: connectionSaveMutationKey,
-    mutationFn: (candidate: { url: string; token: string }) => window.henshin.saveConnection(candidate),
-  });
-  const connectionSavePending = useIsMutating({ mutationKey: connectionSaveMutationKey }) > 0;
+  const connectionSavePending = useAtomValue(connectionSavePendingAtom);
   const serverCache = useServerCache();
   const store = useStore();
   const setNotice = useSetAtom(noticeAtom);
@@ -73,8 +67,14 @@ export function ConnectionSettings() {
         const result = await window.henshin.testConnection({ url: submitted.connectionUrl, token: submitted.token });
         if (!isCurrent()) { return; }
 
-        setPhase('saving');
-        const saved = await connectionSave.mutateAsync({ url: submitted.connectionUrl, token: submitted.token });
+        if (store.get(connectionSavePendingAtom)) { return; }
+        store.set(connectionSavePendingAtom, true);
+        let saved;
+        try {
+          saved = await window.henshin.saveConnection({ url: submitted.connectionUrl, token: submitted.token });
+        } finally {
+          store.set(connectionSavePendingAtom, false);
+        }
 
         if (!sameServerOrigin(activeOrigin.current, saved.connection.url)) {
           resetLibraryBatchState(store);
@@ -163,7 +163,7 @@ export function ConnectionSettings() {
       </form.Field>
       <div className="flex flex-wrap items-center gap-3">
         <Button disabled={phase !== 'idle' || connectionSavePending} onClick={() => void form.handleSubmit()}>
-          {phase === 'saving' || connectionSavePending ? 'Saving…' : phase === 'testing' ? 'Testing…' : 'Save and test connection'}
+          {connectionSavePending ? 'Saving…' : phase === 'testing' ? 'Testing…' : 'Save and test connection'}
         </Button>
         {health && <span className="text-sm text-stone-600" role="status">{health}</span>}
       </div>
