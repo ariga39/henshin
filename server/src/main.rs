@@ -1,15 +1,7 @@
 use clap::{Parser, Subcommand};
+use henshin_server::{api, app, backup};
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 use tracing_subscriber::EnvFilter;
-
-mod app;
-mod backup;
-mod cover;
-mod db;
-mod eh;
-mod http;
-mod roots;
-mod scanner;
 
 #[derive(Parser)]
 #[command(name = "henshin-server", about = "Read-only comic library server")]
@@ -60,7 +52,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             let state = Arc::new(app::AppState::open(data_dir, token)?);
             let listener = tokio::net::TcpListener::bind(listen).await?;
             tracing::info!(address = %listener.local_addr()?, "server listening");
-            axum::serve(listener, http::router(state))
+            axum::serve(listener, api::router(state))
                 .with_graceful_shutdown(shutdown_signal())
                 .await?;
         }
