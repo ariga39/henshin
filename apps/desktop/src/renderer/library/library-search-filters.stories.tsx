@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Provider, createStore } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
 import { expect, userEvent, within } from 'storybook/test';
 import { useEffect, useState } from 'react';
 import { LibrarySearchFilters } from './library-search-filters.js';
+import { defaultLibrarySearch } from './library-search.js';
+import type { LibrarySearch } from './library-search.js';
 
-const storyStore = createStore();
 const requests: Array<string> = [];
 Object.defineProperty(window, 'henshin', {
   configurable: true,
@@ -29,16 +29,15 @@ Object.defineProperty(window, 'henshin', {
 function SearchFiltersStory() {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   const [requestLog, setRequestLog] = useState<Array<string>>([...requests]);
+  const [search, setSearch] = useState<LibrarySearch>(defaultLibrarySearch);
   useEffect(() => {
     const update = () => setRequestLog([...requests]);
     window.addEventListener('tag-request', update);
     return () => window.removeEventListener('tag-request', update);
   }, []);
   return <QueryClientProvider client={queryClient}>
-    <Provider store={storyStore}>
-      <LibrarySearchFilters serverOrigin="http://storybook.invalid" connected />
+      <LibrarySearchFilters serverOrigin="http://storybook.invalid" connected search={search} onChange={(next) => setSearch((current) => ({ ...current, ...next }))} />
       <pre aria-label="Request log">{requestLog.length ? requestLog.join('\n') : 'No requests'}</pre>
-    </Provider>
   </QueryClientProvider>;
 }
 

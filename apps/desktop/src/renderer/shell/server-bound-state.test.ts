@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createStore, Provider, useStore } from 'jotai';
 import { activateBookSelection, activateDetailOrigin, captureBookDetailAction, continueBookDetailAction, isCurrentBookDetailAction } from '../detail/book-detail-actions.js';
 import { bookDetailPersonalDraftAtom, bookDetailSessionAtom } from '../detail/book-detail-state.js';
-import { libraryQueryAtom } from '../library/library-browse-state.js';
+import { batchSelectedIdsAtom } from '../library/library-batch-state.js';
 import { connectionDraftAtom } from '../settings/connection-settings-state.js';
 import { serverOriginFromUrl } from './server-origin-store.js';
 import { ServerOriginStateProvider, ServerOriginStoreContext } from './server-origin-state.js';
@@ -18,13 +18,13 @@ void test('server-origin stores isolate late library updates while device drafts
     const serverStore = useStore();
     oldServerStores.push(serverStore);
     assert.equal(serverStore, useContext(ServerOriginStoreContext));
-    serverStore.set(libraryQueryAtom, 'old search');
+    serverStore.set(batchSelectedIdsAtom, ['old-entry']);
     activateBookSelection(serverStore, 'http://old.test', 'entry-1');
     serverStore.set(bookDetailPersonalDraftAtom, {
       origin: 'http://old.test', entryId: 'entry-1',
       values: { customTitle: 'Old title', note: '', localTags: [], hiddenTags: [] }, dirtyFields: ['customTitle'],
     });
-    return createElement('span', null, serverStore.get(libraryQueryAtom));
+    return createElement('span', null, serverStore.get(batchSelectedIdsAtom));
   }
   renderToStaticMarkup(createElement(Provider, { store: deviceStore },
     createElement(ServerOriginStateProvider, null, createElement(SeedOldServer))));
@@ -43,7 +43,7 @@ void test('server-origin stores isolate late library updates while device drafts
     createElement(ServerOriginStateProvider, null, createElement(CaptureNewServer))));
   const nextServerStore = nextServerStores[0];
   assert.ok(nextServerStore);
-  assert.equal(nextServerStore.get(libraryQueryAtom), '');
+  assert.deepEqual(nextServerStore.get(batchSelectedIdsAtom), []);
   assert.equal(nextServerStore.get(bookDetailSessionAtom).entryId, null);
   assert.equal(nextServerStore.get(bookDetailPersonalDraftAtom), null);
   assert.deepEqual(deviceStore.get(connectionDraftAtom), {
@@ -56,10 +56,10 @@ void test('server-origin stores isolate late library updates while device drafts
   let finishReply!: () => void;
   const reply = new Promise<void>((resolve) => { finishReply = resolve; });
   const lateUpdate = continueBookDetailAction(oldServerStore, action, reply, () => {
-    oldServerStore.set(libraryQueryAtom, 'late old-server search');
+    oldServerStore.set(batchSelectedIdsAtom, ['late-entry']);
   });
   finishReply();
   assert.equal(await lateUpdate, undefined);
-  assert.equal(oldServerStore.get(libraryQueryAtom), 'old search');
-  assert.equal(nextServerStore.get(libraryQueryAtom), '');
+  assert.deepEqual(oldServerStore.get(batchSelectedIdsAtom), ['old-entry']);
+  assert.deepEqual(nextServerStore.get(batchSelectedIdsAtom), []);
 });

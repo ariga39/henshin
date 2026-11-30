@@ -1,5 +1,4 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { useStore } from 'jotai';
 import { addLibraryTagFilter } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
@@ -7,11 +6,13 @@ import { Popover, PopoverAnchor, PopoverContent } from '../../components/ui/popo
 import { useTagSuggestions } from '../api/books.js';
 import { isComposingEnter } from '../domain/library-state.js';
 import { displayedSuggestions, keepSuggestionVisible, nextSuggestionIndex } from './library-tag-filter-state.js';
+import type { LibrarySearch } from './library-search.js';
 
 const noSuggestions: Array<string> = [];
 
-export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
-  const store = useStore();
+export function LibraryTagFilter({ serverOrigin, connected, search, onChange }: {
+  serverOrigin: string; connected: boolean; search: LibrarySearch; onChange: (next: Partial<LibrarySearch>) => void;
+}) {
   const [tagInput, setTagInput] = useState('');
   const [tagMode, setTagMode] = useState<'include' | 'exclude'>('include');
   const [debouncedTagInput, setDebouncedTagInput] = useState('');
@@ -53,7 +54,7 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
 
   const addTag = (value = tagInput) => {
     const tag = value.trim();
-    if (tag) { addLibraryTagFilter(store, tag, tagMode); }
+    if (tag) { onChange(addLibraryTagFilter(search, tag, tagMode)); }
     setTagInput('');
     setDebouncedTagInput('');
     changePopoverOpen(false);

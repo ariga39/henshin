@@ -7,7 +7,8 @@ import type { LibraryEntry } from './queries.js';
 import type { EhSettings } from './queries.js';
 import type { LookupCandidate } from '../detail/book-detail-state.js';
 import { clampLibraryOffset, ehLookupBody, ehLookupMessage, libraryPageSize, reconcileUnbindPage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
-import { libraryCurrentFiltersAtom, libraryOffsetAtom } from '../library/library-browse-state.js';
+import { libraryFiltersFromSearch } from '../library/library-search.js';
+import type { LibrarySearch } from '../library/library-search.js';
 import { batchSelectedIdsAtom } from '../library/library-batch-state.js';
 import { detailBusyScope, lookupSessionAtom, recordLookupFeedback, setDetailBusy } from '../detail/book-detail-state.js';
 
@@ -37,7 +38,7 @@ type UnbindOutcome = { outcome: { removedFromAutoFilter: boolean; offset?: numbe
 type BindVariables = { action: GalleryAction; binding: Binding; versions: Array<GalleryVersion> };
 type UnbindVariables = GalleryAction & { versions: Array<GalleryVersion> };
 
-export function useGalleryRequests() {
+export function useGalleryRequests(getSearch: () => LibrarySearch, setOffset: (offset: number) => void) {
   const client = useQueryClient();
   const store = useStore();
   const refreshDetail = async (action: GalleryAction) => {
@@ -76,7 +77,7 @@ export function useGalleryRequests() {
     if (outcome.removedFromAutoFilter) {
       store.set(batchSelectedIdsAtom, (ids) => ids.filter((id) => id !== action.entryId));
     }
-    if (outcome.offset !== undefined) { store.set(libraryOffsetAtom, outcome.offset); }
+    if (outcome.offset !== undefined) { setOffset(outcome.offset); }
     store.set(lookupSessionAtom, {
       scope: { origin: action.origin, entryId: action.entryId, versionId: action.versionId ?? '' },
       pending: false,
@@ -90,7 +91,7 @@ export function useGalleryRequests() {
     if (outcome.removedFromAutoFilter) {
       store.set(batchSelectedIdsAtom, (ids) => ids.filter((id) => id !== action.entryId));
     }
-    if (outcome.offset !== undefined) { store.set(libraryOffsetAtom, outcome.offset); }
+    if (outcome.offset !== undefined) { setOffset(outcome.offset); }
     store.set(lookupSessionAtom, {
       scope: { origin: action.origin, entryId: action.entryId, versionId: action.versionId ?? '' },
       pending: false,
@@ -100,31 +101,33 @@ export function useGalleryRequests() {
     });
   };
   const reconcileBind = async (action: GalleryAction, versions: Array<GalleryVersion>, nextBindSource: LibraryEntry['ehBindSource']) => {
-    const filters = store.get(libraryCurrentFiltersAtom);
+    const current = getSearch();
+    const filters = libraryFiltersFromSearch(current);
     const page = currentPage(action.origin, filters);
     const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
       filters.ehBindSource ?? '', page?.entries.map((entry) => entry.id) ?? [], action.entryId,
       versions, action.versionId ?? '', nextBindSource,
     );
     await invalidateFacts(action.origin);
-    if (!action.isCurrent() || store.get(libraryCurrentFiltersAtom) !== filters || !removedFromAutoFilter) {
+    if (!action.isCurrent() || getSearch() !== current || !removedFromAutoFilter) {
       return { removedFromAutoFilter: false, offset: undefined };
     }
     const refreshedPage = currentPage(action.origin, filters);
     return {
       removedFromAutoFilter: true,
-      offset: refreshedPage ? clampLibraryOffset(store.get(libraryOffsetAtom), refreshedPage.total, libraryPageSize) : undefined,
+      offset: refreshedPage ? clampLibraryOffset(current.offset, refreshedPage.total, libraryPageSize) : undefined,
     };
   };
   const reconcileUnbind = async (action: GalleryAction, versions: Array<GalleryVersion>) => {
-    const filters = store.get(libraryCurrentFiltersAtom);
+    const current = getSearch();
+    const filters = libraryFiltersFromSearch(current);
     await invalidateFacts(action.origin);
-    if (!action.isCurrent() || store.get(libraryCurrentFiltersAtom) !== filters) {
+    if (!action.isCurrent() || getSearch() !== current) {
       return { removedFromAutoFilter: false, offset: undefined };
     }
     const page = currentPage(action.origin, filters);
     const reconciliation = reconcileUnbindPage(
-      filters.ehBindSource ?? '', store.get(libraryOffsetAtom), page?.total ?? 0, versions, action.versionId ?? '',
+      filters.ehBindSource ?? '', current.offset, page?.total ?? 0, versions, action.versionId ?? '',
     );
     return { ...reconciliation, offset: page ? reconciliation.offset : undefined };
   };

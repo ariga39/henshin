@@ -1,95 +1,90 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStore } from 'jotai';
+import { createMemoryHistory, createRootRoute, createRoute, createRouter } from '@tanstack/react-router';
 import { entriesQueryKey } from '../domain/query-options.js';
 import { libraryQuery } from '../domain/library-state.js';
-import { batchSelectedIdsAtom } from './library-batch-state.js';
-import {
-  addLibraryTagFilter, libraryCurrentFiltersAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom,
-  libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom,
-  libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom,
-} from './library-browse-state.js';
+import { addLibraryTagFilter } from './library-browse-state.js';
+import { defaultLibrarySearch, libraryFiltersFromSearch, stringifyLibrarySearch, validateLibrarySearch } from './library-search.js';
 
-void test('current library filters derive from browse state and update with it', () => {
-  const store = createStore();
-  store.set(libraryQueryAtom, '猫');
-  store.set(libraryIncludeTagsAtom, ['artist:foo']);
-  store.set(libraryExcludeTagsAtom, ['language:english']);
-  store.set(libraryRootIdAtom, 'root-1');
-  store.set(libraryStatusAtom, 'missing');
-  store.set(librarySortAtom, 'title');
-  store.set(libraryOrderAtom, 'desc');
-  store.set(libraryOffsetAtom, 200);
-  store.set(libraryEhBindSourceAtom, 'auto');
-  store.set(libraryUnboundAtom, true);
-  store.set(libraryHasIndexErrorAtom, true);
-
-  assert.deepEqual(store.get(libraryCurrentFiltersAtom), {
-    q: '猫', includeTags: ['artist:foo'], excludeTags: ['language:english'],
-    rootId: 'root-1', status: 'missing', sort: 'title', order: 'desc', limit: 100, offset: 200,
-    ehBindSource: 'auto', hasIndexError: true,
+void test('library search validates typed values and preserves repeated tag choices', () => {
+  const search = validateLibrarySearch({
+    q: '猫', includeTags: ['artist:foo', 'language:中文'], excludeTags: 'language:english', rootId: 'root/1',
+    status: 'missing', sort: 'title', order: 'asc', offset: '100', ehBindSource: '', unbound: 'true', hasIndexError: 'true',
   });
-
-  store.set(libraryOffsetAtom, 0);
-  store.set(libraryEhBindSourceAtom, '');
-  store.set(libraryOrderAtom, '');
-  store.set(libraryUnboundAtom, false);
-  store.set(libraryHasIndexErrorAtom, false);
-  assert.deepEqual(store.get(libraryCurrentFiltersAtom), {
-    q: '猫', includeTags: ['artist:foo'], excludeTags: ['language:english'],
-    rootId: 'root-1', status: 'missing', sort: 'title', limit: 100, offset: 0,
+  assert.deepEqual(search, {
+    q: '猫', includeTags: ['artist:foo', 'language:中文'], excludeTags: ['language:english'], rootId: 'root/1',
+    status: 'missing', sort: 'title', order: 'asc', offset: 100, ehBindSource: '', unbound: true, hasIndexError: true,
   });
+  const params = new URLSearchParams(libraryQuery(libraryFiltersFromSearch(search)));
+  assert.deepEqual(params.getAll('includeTags'), ['artist:foo', 'language:中文']);
+  assert.deepEqual(params.getAll('excludeTags'), ['language:english']);
+  assert.equal(params.get('limit'), '100');
+  assert.equal(params.get('offset'), '100');
+  const urlParams = new URLSearchParams(stringifyLibrarySearch(search).slice(1));
+  assert.deepEqual(urlParams.getAll('includeTags'), ['artist:foo', 'language:中文']);
+  assert.deepEqual(urlParams.getAll('excludeTags'), ['language:english']);
+  assert.equal(urlParams.get('offset'), '100');
+});
+void test('invalid library search values fall back to defaults', () => {
+  assert.deepEqual(validateLibrarySearch({ status: 'unknown', sort: 'bad', order: 'sideways', offset: '-1' }), defaultLibrarySearch);
+  assert.equal(validateLibrarySearch({ offset: 'not-a-number' }).offset, 0);
+  assert.equal(validateLibrarySearch({ offset: '2.5' }).offset, 0);
+  assert.equal(validateLibrarySearch({ ehBindSource: 'auto', unbound: 'true' }).unbound, false);
 });
 
-void test('filter and order changes produce distinct list query parameters', () => {
-  const store = createStore();
-  store.set(libraryOffsetAtom, 200);
-  store.set(libraryUnboundAtom, true);
-  store.set(libraryHasIndexErrorAtom, true);
-  store.set(libraryOrderAtom, 'asc');
-  const filters = store.get(libraryCurrentFiltersAtom);
-  const previouslyCachedPage = entriesQueryKey('server', filters);
-  const query = new URLSearchParams(libraryQuery(filters));
-  assert.equal(query.get('unbound'), 'true');
-  assert.equal(query.get('hasIndexError'), 'true');
-  assert.equal(query.get('order'), 'asc');
-  assert.equal(query.get('offset'), '200');
-  store.set(libraryOffsetAtom, 0);
-  store.set(libraryUnboundAtom, false);
-  const changed = new URLSearchParams(libraryQuery(store.get(libraryCurrentFiltersAtom)));
-  assert.notDeepEqual(entriesQueryKey('server', store.get(libraryCurrentFiltersAtom)), previouslyCachedPage);
+void test('library deep links load and browser history restores the selected page', async () => {
+  const rootRoute = createRootRoute();
+  const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: '/library', validateSearch: validateLibrarySearch });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([libraryRoute]),
+    history: createMemoryHistory({ initialEntries: ['/library?q=cat&includeTags=artist%3Aone&includeTags=artist%3Atwo&offset=100'] }),
+    stringifySearch: stringifyLibrarySearch,
+  });
+  await router.load();
+  const librarySearch = () => router.state.matches.find((match) => match.routeId === '/library')?.search;
+  assert.deepEqual(librarySearch(), {
+    ...defaultLibrarySearch, q: 'cat', includeTags: ['artist:one', 'artist:two'], offset: 100,
+  });
+  assert.deepEqual(new URLSearchParams(router.state.location.searchStr).getAll('includeTags'), ['artist:one', 'artist:two']);
+
+  const pageTwo = router.buildLocation({ to: '/library', search: (previous) => ({ ...defaultLibrarySearch, ...previous, offset: 200 }) });
+  router.history.push(pageTwo.href);
+  await router.load();
+  assert.equal(librarySearch()?.offset, 200);
+  router.history.back();
+  await router.load();
+  assert.equal(librarySearch()?.offset, 100);
+});
+
+void test('URL filter changes retain existing list query contract', () => {
+  const filters = libraryFiltersFromSearch({ ...defaultLibrarySearch, offset: 200, unbound: true, hasIndexError: true, order: 'asc' });
+  const previousPage = entriesQueryKey('server', filters);
+  const params = new URLSearchParams(libraryQuery(filters));
+  assert.equal(params.get('unbound'), 'true');
+  assert.equal(params.get('hasIndexError'), 'true');
+  assert.equal(params.get('order'), 'asc');
+  assert.equal(params.get('offset'), '200');
+  const next = libraryFiltersFromSearch({ ...defaultLibrarySearch, hasIndexError: true });
+  assert.notDeepEqual(entriesQueryKey('server', next), previousPage);
+  const changed = new URLSearchParams(libraryQuery(next));
   assert.equal(changed.has('unbound'), false);
   assert.equal(changed.get('hasIndexError'), 'true');
   assert.equal(changed.get('offset'), '0');
 });
 
-void test('tag filters use server NFKC, lowercase, and namespace/value trimming identity', () => {
-  const store = createStore();
-  store.set(libraryIncludeTagsAtom, ['artist:sample']);
-  store.set(libraryExcludeTagsAtom, ['Artist:Ｆoo', 'Artist : Foo', 'language:english']);
-  store.set(libraryOffsetAtom, 200);
-  store.set(batchSelectedIdsAtom, ['book-1']);
+void test('tag filter identity preserves repeated choices and moves an opposing choice', () => {
+  const selected = ['artist:sample'];
+  const excluded = ['Artist:Ｆoo', 'Artist : Foo', 'language:english'];
+  const search = { ...defaultLibrarySearch, includeTags: selected, excludeTags: excluded, offset: 200 };
+  const next = addLibraryTagFilter(search, 'artist:foo');
+  assert.deepEqual(next.includeTags, ['artist:sample', 'artist:foo']);
+  assert.deepEqual(next.excludeTags, ['language:english']);
+  assert.equal(next.offset, 0);
+  assert.deepEqual(selected, ['artist:sample']);
+  assert.deepEqual(addLibraryTagFilter({ ...defaultLibrarySearch, ...next, offset: 50 }, 'Artist:Ｆoo').includeTags, next.includeTags);
 
-  addLibraryTagFilter(store, 'artist:foo');
-  assert.deepEqual(store.get(libraryIncludeTagsAtom), ['artist:sample', 'artist:foo']);
-  assert.deepEqual(store.get(libraryExcludeTagsAtom), ['language:english']);
-  assert.equal(store.get(libraryOffsetAtom), 0);
-  assert.deepEqual(store.get(batchSelectedIdsAtom), ['book-1']);
-  assert.deepEqual(new URLSearchParams(libraryQuery(store.get(libraryCurrentFiltersAtom))).getAll('includeTags'), [
-    'artist:sample', 'artist:foo',
-  ]);
-
-  addLibraryTagFilter(store, 'Artist:Ｆoo');
-  assert.deepEqual(store.get(libraryIncludeTagsAtom), ['artist:sample', 'artist:foo']);
-});
-
-void test('tag filter bar can explicitly exclude a tag and moves it out of include', () => {
-  const store = createStore();
-  store.set(libraryIncludeTagsAtom, ['artist:sample']);
-  store.set(libraryOffsetAtom, 100);
-
-  addLibraryTagFilter(store, 'artist:sample', 'exclude');
-  assert.deepEqual(store.get(libraryIncludeTagsAtom), []);
-  assert.deepEqual(store.get(libraryExcludeTagsAtom), ['artist:sample']);
-  assert.equal(store.get(libraryOffsetAtom), 0);
+  const excludedNext = addLibraryTagFilter({ ...defaultLibrarySearch, includeTags: ['artist:sample'], offset: 100 }, 'artist:sample', 'exclude');
+  assert.deepEqual(excludedNext.includeTags, []);
+  assert.deepEqual(excludedNext.excludeTags, ['artist:sample']);
+  assert.equal(excludedNext.offset, 0);
 });

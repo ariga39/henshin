@@ -4,7 +4,7 @@ import { batchSelectedIdsAtom } from './library-batch-state.js';
 import { useEhJob } from '../api/eh-jobs.js';
 import { bookDetailSessionAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { activateBookSelection, captureBookDetailOriginAction, confirmBookDetailDraftDiscard, isCurrentBookDetailAction } from '../detail/book-detail-actions.js';
-import { addLibraryTagFilter, libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
+import { addLibraryTagFilter } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { useEntries } from '../api/books.js';
@@ -12,6 +12,8 @@ import type { LibraryListEntry } from '../api/queries.js';
 import { effectiveTitle, libraryPageSize } from '../domain/library-state.js';
 import { coverUrl } from '../../shared/coverUrl.js';
 import { useOpenBook } from '../detail/use-open-book.js';
+import { libraryFiltersFromSearch } from './library-search.js';
+import type { LibrarySearch } from './library-search.js';
 
 export function LibraryEmptyState({ connected, offset }: { connected: boolean; offset: number }) {
   return <div className="p-[50px] text-center text-[#79746d]">
@@ -56,12 +58,12 @@ export function LibraryBookCard({ entry, selected, active, disabled, opening, on
   </article>;
 }
 
-export function LibraryResults({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
+export function LibraryResults({ serverOrigin, connected, search, onChange }: { serverOrigin: string; connected: boolean; search: LibrarySearch; onChange: (next: Partial<LibrarySearch>) => void }) {
   const store = useStore();
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
   const jobQuery = useEhJob(serverOrigin, connected);
-  const filters = useAtomValue(libraryCurrentFiltersAtom);
-  const [offset, setOffset] = useAtom(libraryOffsetAtom);
+  const filters = libraryFiltersFromSearch(search);
+  const offset = search.offset;
   const entriesQuery = useEntries(serverOrigin, filters, connected, true);
   const entries = entriesQuery.data?.entries ?? [];
   const total = entriesQuery.data?.total ?? 0;
@@ -90,7 +92,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
       : entriesQuery.isPending && connected ? <div className="p-[50px] text-center text-muted-foreground" role="status">Loading library…</div>
       : !connected || entries.length === 0 ? <LibraryEmptyState connected={connected} offset={offset} />
       : <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-[17px]" aria-busy={entriesQuery.isFetching}>
-        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} opening={opening.isPending && opening.variables?.bookId === entry.id} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => addLibraryTagFilter(store, tag)} onOpen={() => {
+        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} opening={opening.isPending && opening.variables?.bookId === entry.id} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => onChange(addLibraryTagFilter(search, tag))} onOpen={() => {
           const scope = captureBookDetailOriginAction(serverOrigin);
           opening.mutate({ origin: serverOrigin, bookId: entry.id, isCurrent: () => isCurrentBookDetailAction(store, scope) });
         }} />)}
@@ -98,8 +100,8 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
 
     {(total > 0 || offset > 0) && <div className="flex items-center justify-end gap-[10px] py-4">
       {entries.length > 0 && <span className="text-xs leading-[normal] text-muted-foreground">Showing {offset + 1}–{Math.min(offset + entries.length, total)} of {total}</span>}
-      <Button type="button" variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - libraryPageSize))}>Previous</Button>
-      <Button type="button" variant="outline" disabled={offset + entries.length >= total} onClick={() => setOffset(offset + libraryPageSize)}>Next</Button>
+      <Button type="button" variant="outline" disabled={offset === 0} onClick={() => onChange({ offset: Math.max(0, offset - libraryPageSize) })}>Previous</Button>
+      <Button type="button" variant="outline" disabled={offset + entries.length >= total} onClick={() => onChange({ offset: offset + libraryPageSize })}>Next</Button>
     </div>}
   </>;
 }

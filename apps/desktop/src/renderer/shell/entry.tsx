@@ -1,8 +1,8 @@
-import React, { useContext, useEffect } from 'react';
+import React, { useContext, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider as JotaiProvider, useAtomValue, useSetAtom } from 'jotai';
-import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
+import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState, useSearch } from '@tanstack/react-router';
 import { errorAtom } from './shell-state.js';
 import { ShellFeedback } from './shell-feedback.js';
 import { ServerOriginStateProvider, shellStore } from './server-origin-state.js';
@@ -15,6 +15,7 @@ import type { DesktopBridge, ReaderProfile } from '../../shared/ipc.js';
 import { SettingsPage } from '../settings/settings-page.js';
 import { ReaderSettingsProvider } from '../settings/reader-settings.js';
 import { LibraryPage } from '../library/library.js';
+import { defaultLibrarySearch, libraryFiltersFromSearch, stringifyLibrarySearch, validateLibrarySearch } from '../library/library-search.js';
 declare global {
   interface Window {
     henshin: DesktopBridge;
@@ -38,7 +39,8 @@ const views = [
 
 function App() {
   const router = useRouter();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const location = useRouterState({ select: (state) => state.location });
+  const pathname = location.pathname;
   const tab = views.find(({ path }) => path === pathname)?.label ?? 'Library';
   const setError = useSetAtom(errorAtom);
   const config = useAtomValue(desktopConfigAtom);
@@ -58,6 +60,8 @@ function App() {
     return () => { active = false; };
   }, [setConfig, setConfigStatus, setError]);
   const serverOrigin = serverOriginFromUrl(config.connection.url);
+  const previousServerOrigin = useRef(serverOrigin);
+  const resetLibrarySearchOnReturn = useRef(false);
   const connection = {
     serverOrigin,
     connected: Boolean(serverOrigin && config.connection.tokenConfigured),
@@ -67,6 +71,24 @@ function App() {
   const navigateToTab = (nextPath: typeof views[number]['path']) => {
     void router.navigate({ to: nextPath });
   };
+  useEffect(() => {
+    if (previousServerOrigin.current && previousServerOrigin.current !== serverOrigin) {
+      previousServerOrigin.current = serverOrigin;
+      if (pathname === '/library') {
+        void router.navigate({ to: '/library', search: defaultLibrarySearch, replace: true });
+      } else {
+        resetLibrarySearchOnReturn.current = true;
+      }
+    } else if (!previousServerOrigin.current && serverOrigin) {
+      previousServerOrigin.current = serverOrigin;
+    }
+  }, [pathname, router, serverOrigin]);
+  useEffect(() => {
+    if (pathname === '/library' && resetLibrarySearchOnReturn.current) {
+      resetLibrarySearchOnReturn.current = false;
+      void router.navigate({ to: '/library', search: defaultLibrarySearch, replace: true });
+    }
+  }, [pathname, router]);
 
   return (
     <ServerConnectionContext.Provider value={connection}>
@@ -84,7 +106,7 @@ function App() {
 
         <ServerOriginStateProvider key={serverOrigin}>
           <ServerOriginFeedback />
-          <LibraryScanRefresh serverOrigin={serverOrigin} connected={connection.connected} />
+          <LibraryScanRefresh serverOrigin={serverOrigin} connected={connection.connected} filters={libraryFiltersFromSearch(pathname === '/library' ? validateLibrarySearch(location.search) : defaultLibrarySearch)} />
           <Outlet />
         </ServerOriginStateProvider>
       </div>
@@ -98,7 +120,7 @@ if (!root) {
 }
 
 const rootRoute = createRootRoute({ component: App });
-const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: views[0].routePath, component: LibraryRoute });
+const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: views[0].routePath, validateSearch: validateLibrarySearch, component: LibraryRoute });
 const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[1].routePath, component: RootsScansRoute });
 const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[2].routePath, component: SettingsRoute });
 const indexRoute = createRoute({
@@ -107,7 +129,7 @@ const indexRoute = createRoute({
   beforeLoad: () => redirect({ to: '/library' }),
 });
 const routeTree = rootRoute.addChildren([libraryRoute, rootsRoute, settingsRoute, indexRoute]);
-const router = createRouter({ routeTree, history: createHashHistory() });
+const router = createRouter({ routeTree, history: createHashHistory(), stringifySearch: stringifyLibrarySearch });
 
 declare module '@tanstack/react-router' {
   interface Register { router: typeof router }
@@ -130,7 +152,8 @@ function RootsScansRoute() {
 
 function LibraryRoute() {
   const connection = useContext(ServerConnectionContext);
-  return <LibraryPage {...connection} />;
+  const search = useSearch({ from: '/library' });
+  return <LibraryPage {...connection} search={search} />;
 }
 
 function SettingsRoute() {

@@ -29,7 +29,7 @@ store.set(bookDetailDirtyAtom, { origin: 'http://storybook.invalid', entryId: bo
 const meta = {
   title: 'Library/Book detail/Personal details',
   component: BookDetailPersonal,
-  args: { origin: 'http://storybook.invalid', book, version: book },
+  args: { origin: 'http://storybook.invalid', book, version: book, onFilterTag: () => undefined },
   decorators: [(Story: () => ReactNode) => (
     <QueryClientProvider client={new QueryClient()}>
       <Provider store={store}><Story /></Provider>
