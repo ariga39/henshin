@@ -91,6 +91,7 @@ mod tests {
         let data = fs::canonicalize(data).unwrap();
         let library = temp.path().join("library");
         fs::create_dir(&library).unwrap();
+        let library = fs::canonicalize(library).unwrap();
         let nested = library.join("nested");
         fs::create_dir(&nested).unwrap();
         let file = temp.path().join("file");
