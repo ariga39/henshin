@@ -25,6 +25,7 @@ pub struct AppState {
     pub(crate) cover_generation_test_hook: Mutex<Option<CoverGenerationTestHook>>,
     pub eh: eh::EhClient,
     pub eh_settings: Mutex<EhSettings>,
+    pub(crate) eh_job: Mutex<Option<crate::api::eh_jobs::EhJobState>>,
     _lock: fs::File,
 }
 
@@ -150,6 +151,7 @@ impl AppState {
             cover_generation_test_hook: Mutex::new(None),
             eh: eh::EhClient::new("https://e-hentai.org", "https://api.e-hentai.org/api.php")?,
             eh_settings: Mutex::new(eh_settings),
+            eh_job: Mutex::new(None),
             _lock: lock,
         })
     }

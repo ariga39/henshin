@@ -1,5 +1,5 @@
 use super::*;
-use crate::{api::eh::wait_after_batch_book, app::AppState};
+use crate::app::AppState;
 use axum::{
     body::Body,
     http::{Request, header},
@@ -52,23 +52,6 @@ async fn wait_for_scan(state: &Arc<AppState>, scan_id: &str) {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     panic!("scan did not finish");
-}
-
-#[tokio::test]
-async fn batch_interval_starts_after_the_delayed_book_finishes() {
-    let response_started = std::time::Instant::now();
-    tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-    let completed = std::time::Instant::now();
-    assert!(completed.duration_since(response_started) >= std::time::Duration::from_millis(100));
-    wait_after_batch_book(std::time::Duration::from_millis(90), true).await;
-    let next_book_started = std::time::Instant::now();
-    assert!(next_book_started.duration_since(completed) >= std::time::Duration::from_millis(80));
-    let completed_last = std::time::Instant::now();
-    wait_after_batch_book(std::time::Duration::from_millis(90), false).await;
-    assert!(
-        std::time::Instant::now().duration_since(completed_last)
-            < std::time::Duration::from_millis(40)
-    );
 }
 
 #[tokio::test]

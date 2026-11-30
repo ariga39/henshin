@@ -4,6 +4,7 @@ use super::{
     },
     err, now,
 };
+use crate::app::EhSettings;
 use crate::eh as eh_client;
 use crate::{app::AppState, eh::GalleryRef};
 use axum::{
@@ -43,8 +44,96 @@ pub(super) async fn eh_lookup(
     Path(id): Path<String>,
     Json(input): Json<EhLookupInput>,
 ) -> Response {
+    eh_lookup_with_settings(s, id, input, None, None).await
+}
+
+pub(super) async fn eh_lookup_job(
+    state: Arc<AppState>,
+    version_id: String,
+    settings: EhSettings,
+    job_id: String,
+) -> EhLookupJobOutcome {
+    let mut job = EhLookupJobContext {
+        state: state.clone(),
+        id: job_id,
+        cancelled: false,
+        binding_committed: false,
+    };
+    let response = eh_lookup_with_settings(
+        state,
+        version_id,
+        EhLookupInput {
+            mode: Some("auto".into()),
+            query: None,
+            include_expunged: None,
+            site: None,
+            auto_bind: Some(true),
+        },
+        Some(settings),
+        Some(&mut job),
+    )
+    .await;
+    if job.cancelled {
+        if job.binding_committed {
+            EhLookupJobOutcome::CommittedMatch
+        } else {
+            EhLookupJobOutcome::Cancelled
+        }
+    } else {
+        EhLookupJobOutcome::Completed(response)
+    }
+}
+
+pub(super) enum EhLookupJobOutcome {
+    Completed(Response),
+    Cancelled,
+    CommittedMatch,
+}
+
+struct EhLookupJobContext {
+    state: Arc<AppState>,
+    id: String,
+    cancelled: bool,
+    binding_committed: bool,
+}
+
+impl EhLookupJobContext {
+    fn before_upstream_request(&mut self) -> bool {
+        if super::eh_jobs::cancel_requested(&self.state, &self.id) {
+            self.cancelled = true;
+            return false;
+        }
+        true
+    }
+
+    fn current_search_credentials(&mut self) -> Result<Option<(Option<String>, bool)>, ()> {
+        if !self.before_upstream_request() {
+            return Ok(None);
+        }
+        self.state
+            .eh_settings
+            .lock()
+            .map(|settings| {
+                Some((
+                    settings.cookie_header.clone(),
+                    settings.send_cookies_to_e_hentai,
+                ))
+            })
+            .map_err(|_| ())
+    }
+}
+
+async fn eh_lookup_with_settings(
+    s: Arc<AppState>,
+    id: String,
+    input: EhLookupInput,
+    settings_override: Option<EhSettings>,
+    mut job: Option<&mut EhLookupJobContext>,
+) -> Response {
     let mode = input.mode.as_deref().unwrap_or("title");
-    let settings_snapshot = {
+    let settings_snapshot = if let Some(settings) = settings_override {
+        settings
+    } else {
         let settings = match s.eh_settings.lock() {
             Ok(v) => v,
             Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "settings unavailable"),
@@ -105,6 +194,12 @@ pub(super) async fn eh_lookup(
     };
     if mode == "auto" && input.auto_bind.unwrap_or(true) {
         if let Some(gallery) = existing_binding {
+            if job
+                .as_deref_mut()
+                .is_some_and(|job| !job.before_upstream_request())
+            {
+                return err(StatusCode::CONFLICT, "job cancelled");
+            }
             let result =
                 s.eh.gdata_with_options(
                     std::slice::from_ref(&gallery),
@@ -124,7 +219,7 @@ pub(super) async fn eh_lookup(
             return Json(json!({"mode":"auto","entry":entry,"candidates":[],"autoBound":false,"refreshedBinding":true})).into_response();
         }
     }
-    if site == "exhentai.org" && cookie.is_none() {
+    if job.is_none() && site == "exhentai.org" && cookie.is_none() {
         return err(
             StatusCode::BAD_REQUEST,
             "ExHentai credentials are not configured. Configure login cookies before searching.",
@@ -181,19 +276,42 @@ pub(super) async fn eh_lookup(
             settings_snapshot.include_expunged,
         ));
         for (search_mode, query, expunged) in queries {
+            let (search_cookie, send_cookies_to_e_hentai) = if let Some(job) = job.as_deref_mut() {
+                match job.current_search_credentials() {
+                    Ok(Some(credentials)) => credentials,
+                    Ok(None) => return err(StatusCode::CONFLICT, "job cancelled"),
+                    Err(()) => {
+                        return err(StatusCode::INTERNAL_SERVER_ERROR, "settings unavailable");
+                    }
+                }
+            } else {
+                (cookie.clone(), settings_snapshot.send_cookies_to_e_hentai)
+            };
+            if site == "exhentai.org" && search_cookie.is_none() {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "ExHentai credentials are not configured. Configure login cookies before searching.",
+                );
+            }
             match s
                 .eh
                 .lookup(
                     &site,
-                    cookie.as_deref(),
+                    search_cookie.as_deref(),
                     search_mode,
                     &query,
                     expunged,
-                    settings_snapshot.send_cookies_to_e_hentai,
+                    send_cookies_to_e_hentai,
                 )
                 .await
             {
                 Ok(candidates) if !candidates.is_empty() => {
+                    if job
+                        .as_deref_mut()
+                        .is_some_and(|job| !job.before_upstream_request())
+                    {
+                        return err(StatusCode::CONFLICT, "job cancelled");
+                    }
                     if !input.auto_bind.unwrap_or(true) {
                         let entry = match entry_value(&s, &id) {
                             Ok(entry) => entry,
@@ -233,8 +351,19 @@ pub(super) async fn eh_lookup(
                                 return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
                             }
                         }
+                        if job
+                            .as_deref_mut()
+                            .is_some_and(|job| !job.before_upstream_request())
+                        {
+                            return err(StatusCode::CONFLICT, "job cancelled");
+                        }
                         if let Err(error) = tx.commit() {
                             return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+                        }
+                        if changed > 0 {
+                            if let Some(job) = job.as_deref_mut() {
+                                job.binding_committed = true;
+                            }
                         }
                         changed
                     };
@@ -244,6 +373,12 @@ pub(super) async fn eh_lookup(
                             Err(error) => return entry_value_error_response(error),
                         };
                         return Json(json!({"mode":"auto","matchedBy":search_mode,"query":query,"entry":entry,"candidates":candidates,"autoBound":false,"bindingChanged":true})).into_response();
+                    }
+                    if job
+                        .as_deref_mut()
+                        .is_some_and(|job| !job.before_upstream_request())
+                    {
+                        return err(StatusCode::CONFLICT, "job cancelled");
                     }
                     let result =
                         s.eh.gdata_with_options(
@@ -495,90 +630,70 @@ pub(super) async fn eh_refresh(State(s): State<Arc<AppState>>, Path(id): Path<St
     save_eh_result(&s, &id, &gallery, result, true)
 }
 
-pub(super) async fn eh_refresh_batch(
-    State(s): State<Arc<AppState>>,
-    Json(input): Json<EhBatchInput>,
-) -> Response {
-    let galleries = {
-        let conn = match s.db.lock() {
-            Ok(c) => c,
-            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
-        };
-        let mut stmt = match conn.prepare("SELECT v.id,v.book_id,v.eh_gid,v.eh_token,v.eh_domain FROM versions v WHERE v.eh_gid IS NOT NULL AND v.status='active' ORDER BY v.id") { Ok(s)=>s,Err(e)=>return err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()) };
-        match stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })
-            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
-        {
-            Ok(rows) => rows
-                .into_iter()
-                .filter(|(version_id, book_id, _, _, _)| {
-                    input
-                        .entry_ids
-                        .as_ref()
-                        .is_none_or(|ids| ids.contains(version_id) || ids.contains(book_id))
-                })
-                .map(|(version_id, book_id, gid, token, domain)| {
-                    (version_id, book_id, GalleryRef { gid, token, domain })
-                })
-                .collect::<Vec<_>>(),
-            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-        }
-    };
-    let total = galleries.len();
-    let eh_options = s
-        .eh_settings
-        .lock()
-        .map(|settings| settings.clone())
-        .unwrap_or_else(|_| crate::app::EhSettings::default());
-    let mut refreshed = 0;
-    let mut failed = 0;
-    let mut errors = Vec::new();
-    for (index, (version_id, book_id, gallery)) in galleries.iter().enumerate() {
-        let result =
-            s.eh.gdata_with_options(std::slice::from_ref(gallery), eh_options.additional_tags)
-                .await
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| Err("No metadata returned".into()));
-        match save_eh_result_data(&s, version_id, gallery, result, true) {
-            Ok(Some(message)) => {
-                failed += 1;
-                errors.push(json!({"entryId":book_id,"versionId":version_id,"error":message}));
-            }
-            Ok(None) => refreshed += 1,
-            Err(message) => {
-                failed += 1;
-                errors.push(json!({"entryId":book_id,"versionId":version_id,"error":message}));
-            }
-        }
-        wait_after_batch_book(
-            std::time::Duration::from_secs(eh_options.interval as u64),
-            index + 1 < total,
-        )
-        .await;
-    }
-    Json(json!({"total":total,"refreshed":refreshed,"failed":failed,"errors":errors}))
-        .into_response()
+pub(super) async fn refresh_bound_version(
+    s: &AppState,
+    id: &str,
+    gallery: &GalleryRef,
+    additional_tags: bool,
+) -> Result<Result<(), String>, String> {
+    let result =
+        s.eh.gdata_with_options(std::slice::from_ref(gallery), additional_tags)
+            .await
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| Err("No metadata returned".into()));
+    save_eh_result_data(s, id, gallery, result, true).map(|result| result.map_or(Ok(()), Err))
 }
 
-pub(super) async fn wait_after_batch_book(interval: std::time::Duration, has_next: bool) {
-    if has_next && !interval.is_zero() {
-        tokio::time::sleep(interval).await;
-    }
+pub(super) fn selected_refresh_versions(
+    s: &AppState,
+    entry_ids: &[String],
+) -> Result<Vec<(String, String, GalleryRef)>, String> {
+    let conn =
+        s.db.lock()
+            .map_err(|_| "database unavailable".to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT v.id,v.book_id,v.eh_gid,v.eh_token,v.eh_domain FROM versions v WHERE v.eh_gid IS NOT NULL AND v.status='active' ORDER BY v.id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    let ids = entry_ids.iter().collect::<std::collections::HashSet<_>>();
+    Ok(rows
+        .into_iter()
+        .filter(|(version_id, book_id, ..)| ids.contains(version_id) || ids.contains(book_id))
+        .map(|(version_id, book_id, gid, token, domain)| {
+            (version_id, book_id, GalleryRef { gid, token, domain })
+        })
+        .collect())
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct EhBatchInput {
-    entry_ids: Option<Vec<String>>,
+pub(super) fn is_explicit_block(message: &str) -> bool {
+    let message = message.to_ascii_lowercase();
+    [
+        "temporarily banned",
+        "rate limiting",
+        "rate limit",
+        "access denied",
+        "login wall",
+        "non-html response",
+        "http 401",
+        "http 403",
+        "http 429",
+        "credentials are not configured",
+    ]
+    .iter()
+    .any(|marker| message.contains(marker))
 }
 
 enum CoverHashLookup {
