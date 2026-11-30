@@ -1,7 +1,7 @@
 import { useForm, useStore } from '@tanstack/react-form';
-import { useIsMutating, useMutation } from '@tanstack/react-query';
-import { useAtom, useAtomValue, useSetAtom, useStore as useAtomStore } from 'jotai';
-import { useEffect, useRef, useState } from 'react';
+import { useMutation } from '@tanstack/react-query';
+import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import type { PropsWithChildren } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -9,100 +9,85 @@ import { Textarea } from '@/components/ui/textarea';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
-import { applyExecutableSelection, applyReaderListDefaultSelection, createInitialReaderValues, deleteReaderProfiles, readerDraftAtom, readerFormFieldNames, readerFormValuesEqual, readerFormValuesForProfile, readerListMutationKey, readerValidationError, reconcileReaderSnapshotAfterSave, restoreReaderDraftSnapshot, upsertReaderProfile } from './reader-settings-state.js';
-import type { ReaderFormValues } from './reader-settings-state.js';
+import { useAtomValue, useSetAtom } from 'jotai';
+import { applyExecutableSelection, applyReaderListDefaultSelection, createInitialReaderValues, createNewReaderValues, deleteReaderProfiles, readerFormValuesForProfile, readerValidationError, reconcileReaderFormAfterListWrite, upsertReaderProfile } from './reader-settings-state.js';
+import type { ReaderFormValues, ReaderListWrite } from './reader-settings-state.js';
 import { errorMessage, Field, Check } from './settings-common.js';
 
-type ReaderListWrite = {
+function useReaderForm(
+  defaultValues: ReaderFormValues,
+  onSubmit: (value: ReaderFormValues) => Promise<void>,
+  onInvalid: (message: string) => void,
+) {
+  return useForm({
+    defaultValues,
+    validators: { onSubmit: ({ value }) => readerValidationError(value.reader) },
+    onSubmitInvalid: ({ formApi }) => {
+      onInvalid(formApi.state.errors.find((error): error is string => typeof error === 'string') ?? '');
+    },
+    onSubmit: async ({ value }) => onSubmit(value),
+  });
+}
+
+type ReaderFormApi = ReturnType<typeof useReaderForm>;
+
+type ReaderSettingsController = {
+  form: ReaderFormApi;
   readers: Array<ReaderProfile>;
-  deletedReaderId?: string;
-  submittedDraft: ReaderFormValues;
-  action: 'form' | 'default' | 'delete';
+  pending: boolean;
+  message: string;
+  addReader: () => void;
+  editReader: (reader: ReaderProfile) => void;
+  deleteReader: (reader: ReaderProfile) => void;
+  setDefaultReader: (reader: ReaderProfile) => void;
 };
 
-export function ReaderSettings({ className }: { className?: string }) {
+const ReaderSettingsContext = createContext<ReaderSettingsController | null>(null);
+
+export function ReaderSettingsProvider({ children }: PropsWithChildren) {
   const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);
-  const [draft, setDraft] = useAtom(readerDraftAtom);
-  const [message, setMessage] = useState('');
   const config = useAtomValue(desktopConfigAtom);
   const configStatus = useAtomValue(desktopConfigStatusAtom);
   const setConfig = useSetAtom(desktopConfigAtom);
-  const atomStore = useAtomStore();
-  const [snapshotAtMount] = useState(() => draft);
-  const [initialSnapshot] = useState(() => snapshotAtMount ? restoreReaderDraftSnapshot(snapshotAtMount, config.readers) : null);
-  const [formDefaults, setFormDefaults] = useState(() => initialSnapshot?.defaultValues ?? createInitialReaderValues(config.readers));
-  const isReaderWritePending = useIsMutating({ mutationKey: readerListMutationKey }) > 0;
-  const form = useForm({
-    defaultValues: formDefaults,
-    validators: {
-      onSubmit: ({ value }) => readerValidationError(value.reader),
-    },
-    onSubmitInvalid: ({ formApi }) => {
-      setMessage(formApi.state.errors.find((error): error is string => typeof error === 'string') ?? '');
-    },
-    onSubmit: async ({ value }) => {
-      const saved = {
-        ...value.reader,
-        args: value.reader.mode === 'system' ? [] : value.readerArgs.split('\n').filter(Boolean),
-      };
-      setMessage('');
-      try {
-        const current = atomStore.get(readerDraftAtom);
-        setDraft({
-          values: value,
-          defaultValues: current?.values.reader.id === value.reader.id ? current.defaultValues : formDefaults,
-          dirtyFields: readerFormFieldNames.filter((name) => form.getFieldMeta(name)?.isDirty),
-        });
-        await saveMutation.mutateAsync({
-          readers: upsertReaderProfile(config.readers, saved),
-          submittedDraft: value,
-          action: 'form',
-        });
-      } catch {
-        // The mutation error handler displays the error and leaves the form values untouched.
-      }
-    },
-  });
-  const restoreFormSnapshot = (snapshot: NonNullable<typeof initialSnapshot>) => {
-    form.update({ ...form.options, defaultValues: snapshot.defaultValues });
-    setFormDefaults(snapshot.defaultValues);
-    form.reset(snapshot.defaultValues);
-    form.reset(snapshot.values, { keepDefaultValues: true });
-    for (const name of readerFormFieldNames) {
-      form.setFieldMeta(name, (meta) => ({ ...meta, isDirty: snapshot.dirtyFields.includes(name) }));
-    }
-  };
+  const [formDefaultValues, setFormDefaultValues] = useState(() => createInitialReaderValues());
+  const [message, setMessage] = useState('');
+  const initialized = useRef(false);
+  const submitReader = useRef<(value: ReaderFormValues) => Promise<void>>(async () => {});
+
+  const form = useReaderForm(formDefaultValues, (value) => submitReader.current(value), setMessage);
+
   const resetForm = (values: ReaderFormValues) => {
-    const snapshot = { values, defaultValues: values, dirtyFields: [] };
-    restoreFormSnapshot(snapshot);
-    setDraft(snapshot);
+    form.update({ ...form.options, defaultValues: values });
+    setFormDefaultValues(values);
+    form.reset(values);
   };
-  const values = useStore(form.baseStore, (state) => state.values);
-  const dirtyFieldsKey = useStore(form.baseStore, (state) => readerFormFieldNames.filter((name) => state.fieldMetaBase[name]?.isDirty).join('|'));
-  const isFormDirty = useStore(form.store, (state) => state.isDirty);
+
+  const rebaseDefault = (isDefault: boolean) => {
+    const currentDefaults = formDefaultValues;
+    const nextDefaults = { ...currentDefaults, reader: { ...currentDefaults.reader, isDefault } };
+    form.update({ ...form.options, defaultValues: nextDefaults });
+    setFormDefaultValues(nextDefaults);
+    form.setFieldValue('reader.isDefault', isDefault, { dontUpdateMeta: true });
+    form.setFieldMeta('reader.isDefault', (meta) => ({ ...meta, isDirty: false }));
+  };
 
   const saveMutation = useMutation({
-    mutationKey: readerListMutationKey,
     mutationFn: ({ readers }: ReaderListWrite) => window.henshin.saveReaders(readers),
-    onSuccess: (readers, variables) => {
-      const currentSnapshot = atomStore.get(readerDraftAtom);
-      const nextSnapshot = reconcileReaderSnapshotAfterSave(
-        currentSnapshot,
-        variables.submittedDraft,
-        readers,
-        variables.action,
-        variables.deletedReaderId,
-      );
+    onSuccess: (readers, write) => {
       setConfig((current) => ({ ...current, readers }));
-      setDraft(nextSnapshot);
-      if (currentSnapshot && nextSnapshot
-        && form.state.values.reader.id === currentSnapshot.values.reader.id
-        && nextSnapshot !== currentSnapshot) {
-        restoreFormSnapshot(nextSnapshot);
+      const result = reconcileReaderFormAfterListWrite(
+        form.state.values,
+        form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
+        write,
+      );
+      if (result.resetBaseline) {
+        resetForm(result.values);
+      } else if (result.rebaseDefault) {
+        rebaseDefault(result.values.reader.isDefault);
       }
       setNotice('Reader settings saved on this device.');
-      setMessage(variables.deletedReaderId ? 'Reader deleted.' : 'Reader saved.');
+      setMessage(write.deletedReaderId ? 'Reader deleted.' : 'Reader saved.');
     },
     onError: (cause) => {
       const messageText = errorMessage(cause);
@@ -112,54 +97,53 @@ export function ReaderSettings({ className }: { className?: string }) {
   });
 
   useEffect(() => {
-    if (!initialSnapshot) { return; }
-    // Restore the serialized route draft once; Form owns subsequent field metadata.
-    form.update({ ...form.options, defaultValues: initialSnapshot.defaultValues });
-    form.reset(initialSnapshot.defaultValues);
-    form.reset(initialSnapshot.values, { keepDefaultValues: true });
-    for (const name of readerFormFieldNames) {
-      form.setFieldMeta(name, (meta) => ({ ...meta, isDirty: initialSnapshot.dirtyFields.includes(name) }));
-    }
-    if (snapshotAtMount) {
-      setDraft((current) => current && readerFormValuesEqual(current.values, snapshotAtMount.values) ? initialSnapshot : current);
-    }
-  }, [form, initialSnapshot, setDraft, snapshotAtMount]);
-
-  const isInitialSnapshotWrite = useRef(true);
-  useEffect(() => {
-    if (isInitialSnapshotWrite.current) {
-      isInitialSnapshotWrite.current = false;
-      return;
-    }
-    const dirtyFields = readerFormFieldNames.filter((name) => dirtyFieldsKey.split('|').includes(name));
-    setDraft((current) => {
-      if (current && current.values.reader.id !== values.reader.id) { return current; }
-      if (current && readerFormValuesEqual(current.values, values) && current.dirtyFields.join('|') === dirtyFieldsKey) { return current; }
-      return { values, defaultValues: current?.defaultValues ?? formDefaults, dirtyFields };
-    });
-  }, [dirtyFieldsKey, formDefaults, setDraft, values]);
+    submitReader.current = async (value) => {
+      const saved = {
+        ...value.reader,
+        args: value.reader.mode === 'system' ? [] : value.readerArgs.split('\n').filter(Boolean),
+      };
+      setMessage('');
+      try {
+        await saveMutation.mutateAsync({
+          readers: upsertReaderProfile(config.readers, saved),
+          submittedDraft: value,
+          submittedDefaultDirty: form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
+          action: 'form',
+        });
+      } catch {
+        // The mutation error handler displays the error and leaves the form values untouched.
+      }
+    };
+  }, [config.readers, form, saveMutation]);
 
   useEffect(() => {
-    if (configStatus !== 'ready' || draft || !config.readers.length || isFormDirty) { return; }
+    if (configStatus !== 'ready' || initialized.current) { return; }
+    initialized.current = true;
+    if (form.state.isDirty || form.state.isTouched) { return; }
     const initial = createInitialReaderValues(config.readers);
-    // Hydrate the Form baseline from the saved device config before creating its route snapshot.
     form.update({ ...form.options, defaultValues: initial });
     // oxlint-disable-next-line react/set-state-in-effect
-    setFormDefaults(initial);
+    setFormDefaultValues(initial);
     form.reset(initial);
-    setDraft({ values: initial, defaultValues: initial, dirtyFields: [] });
-  }, [config.readers, configStatus, draft, form, isFormDirty, setDraft]);
+  }, [config.readers, configStatus, form]);
 
   const saveList = (readers: Array<ReaderProfile>, action: 'default' | 'delete', deletedReaderId?: string) => {
-    const submittedDraft = form.state.values;
-    const current = atomStore.get(readerDraftAtom);
-    setDraft({
-      values: submittedDraft,
-      defaultValues: current?.values.reader.id === submittedDraft.reader.id ? current.defaultValues : formDefaults,
-      dirtyFields: readerFormFieldNames.filter((name) => form.getFieldMeta(name)?.isDirty),
+    saveMutation.mutate({
+      readers,
+      deletedReaderId,
+      submittedDraft: form.state.values,
+      submittedDefaultDirty: form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
+      action,
     });
-    saveMutation.mutate({ readers, deletedReaderId, submittedDraft, action });
   };
+
+  const addReader = () => {
+    const next = createNewReaderValues(config.readers.length === 0);
+    resetForm(next);
+  };
+
+  const editReader = (reader: ReaderProfile) => resetForm(readerFormValuesForProfile(reader));
+
   const setDefaultReader = (reader: ReaderProfile) => {
     const next = applyReaderListDefaultSelection(form.state.values, reader.id);
     if (next.reader.isDefault !== form.state.values.reader.isDefault) {
@@ -170,35 +154,40 @@ export function ReaderSettings({ className }: { className?: string }) {
       isDefault: candidate.id === reader.id,
     })), 'default');
   };
-  const addReader = () => {
-    const next = createInitialReaderValues();
-    next.reader.isDefault = config.readers.length === 0;
-    resetForm(next);
+
+  const deleteReader = (reader: ReaderProfile) => {
+    saveList(deleteReaderProfiles(config.readers, reader.id), 'delete', reader.id);
   };
+
+  return <ReaderSettingsContext.Provider value={{
+    form,
+    readers: config.readers,
+    pending: saveMutation.isPending,
+    message,
+    addReader,
+    editReader,
+    deleteReader,
+    setDefaultReader,
+  }}>{children}</ReaderSettingsContext.Provider>;
+}
+
+export function ReaderSettings({ className }: { className?: string }) {
+  const controller = useContext(ReaderSettingsContext);
+  if (!controller) { throw new Error('ReaderSettings must be rendered inside ReaderSettingsProvider.'); }
+  const { form, readers, pending, message, addReader, editReader, deleteReader, setDefaultReader } = controller;
+  const setError = useSetAtom(errorAtom);
+  const values = useStore(form.baseStore, (state) => state.values);
+
   const chooseExecutable = async () => {
     const selectedReaderId = form.state.values.reader.id;
-    const current = atomStore.get(readerDraftAtom);
-    setDraft({
-      values: form.state.values,
-      defaultValues: current?.values.reader.id === selectedReaderId ? current.defaultValues : formDefaults,
-      dirtyFields: readerFormFieldNames.filter((name) => form.getFieldMeta(name)?.isDirty),
-    });
     try {
       const executable = await window.henshin.chooseExecutable();
-      const current = form.state.values;
       if (executable) {
-        if (current.reader.id === selectedReaderId) {
-          form.setFieldValue('reader.executable', executable);
-        }
-        setDraft((latest) => applyExecutableSelection(latest, selectedReaderId, executable));
+        form.setFieldValue('reader.executable', applyExecutableSelection(form.state.values, selectedReaderId, executable).reader.executable);
       }
     } catch (error) {
       setError(errorMessage(error));
     }
-  };
-  const editReader = (reader: ReaderProfile) => {
-    const next = readerFormValuesForProfile(reader);
-    resetForm(next);
   };
 
   return <Card className={className}>
@@ -212,29 +201,15 @@ export function ReaderSettings({ className }: { className?: string }) {
       </div>
     </CardHeader>
     <CardContent className="grid gap-4">
-      {config.readers.map((reader) => (
+      {readers.map((reader) => (
         <div className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3" key={reader.id}>
           <strong className="mr-auto">
             {reader.name}
             {reader.isDefault && <span className="ml-2 rounded-full bg-stone-100 px-2 py-1 text-xs">Default</span>}
           </strong>
           <Button variant="ghost" size="sm" onClick={() => editReader(reader)}>Edit</Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={isReaderWritePending}
-            onClick={() => saveList(deleteReaderProfiles(config.readers, reader.id), 'delete', reader.id)}
-          >
-            Delete
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={isReaderWritePending}
-            onClick={() => setDefaultReader(reader)}
-          >
-            Set default
-          </Button>
+          <Button variant="ghost" size="sm" disabled={pending} onClick={() => deleteReader(reader)}>Delete</Button>
+          <Button variant="outline" size="sm" disabled={pending} onClick={() => setDefaultReader(reader)}>Set default</Button>
         </div>
       ))}
 
@@ -254,10 +229,7 @@ export function ReaderSettings({ className }: { className?: string }) {
             <select
               className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"
               value={field.state.value}
-              onChange={(event) => {
-                const mode = event.target.value === 'system' ? 'system' : 'executable';
-                field.handleChange(mode);
-              }}
+              onChange={(event) => field.handleChange(event.target.value === 'system' ? 'system' : 'executable')}
             >
               <option value="executable">Executable</option>
               <option value="system">System default app</option>
@@ -266,44 +238,30 @@ export function ReaderSettings({ className }: { className?: string }) {
         </form.Field>
       </div>
 
-      {values.reader.mode === 'executable' && (
-        <>
-          <div className="flex flex-wrap items-end gap-3">
-            <form.Field name="reader.executable">
-              {(field) => <Field label="Executable path">
-                <Input
-                  required
-                  value={field.state.value ?? ''}
-                  onChange={(event) => field.handleChange(event.target.value)}
-                />
-              </Field>}
-            </form.Field>
-            <Button variant="outline" onClick={() => void chooseExecutable()}>Choose executable</Button>
-          </div>
-          <form.Field name="readerArgs">
-            {(field) => <Field label="Arguments (one per line)">
-              <Textarea
-                rows={3}
-                value={field.state.value}
-                onChange={(event) => field.handleChange(event.target.value)}
-              />
-              <p className="mt-1 text-xs text-stone-600">
-                Executables receive the file path after these arguments. For a macOS .app bundle, the file is opened with the app; configured arguments are passed after --args and start a new instance. With no arguments, macOS may reuse a running instance.
-              </p>
+      {values.reader.mode === 'executable' && <>
+        <div className="flex flex-wrap items-end gap-3">
+          <form.Field name="reader.executable">
+            {(field) => <Field label="Executable path">
+              <Input required value={field.state.value ?? ''} onChange={(event) => field.handleChange(event.target.value)} />
             </Field>}
           </form.Field>
-        </>
-      )}
+          <Button variant="outline" onClick={() => void chooseExecutable()}>Choose executable</Button>
+        </div>
+        <form.Field name="readerArgs">
+          {(field) => <Field label="Arguments (one per line)">
+            <Textarea rows={3} value={field.state.value} onChange={(event) => field.handleChange(event.target.value)} />
+            <p className="mt-1 text-xs text-stone-600">
+              Executables receive the file path after these arguments. For a macOS .app bundle, the file is opened with the app; configured arguments are passed after --args and start a new instance. With no arguments, macOS may reuse a running instance.
+            </p>
+          </Field>}
+        </form.Field>
+      </>}
 
       <form.Field name="reader.isDefault">
-        {(field) => <Check
-          label="Use as default reader"
-          checked={field.state.value}
-          onChange={(value) => field.handleChange(value)}
-        />}
+        {(field) => <Check label="Use as default reader" checked={field.state.value} onChange={(value) => field.handleChange(value)} />}
       </form.Field>
       <div className="flex items-center gap-3">
-        <Button disabled={isReaderWritePending} onClick={() => void form.handleSubmit()}>Save reader</Button>
+        <Button disabled={pending} onClick={() => void form.handleSubmit()}>Save reader</Button>
         {message && <span className={`text-sm ${message.startsWith('Enter ') || message.startsWith('Choose ') ? 'text-red-700' : 'text-stone-600'}`} role={message.startsWith('Enter ') || message.startsWith('Choose ') ? 'alert' : 'status'}>{message}</span>}
       </div>
     </CardContent>

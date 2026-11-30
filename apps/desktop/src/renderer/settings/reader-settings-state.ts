@@ -1,4 +1,3 @@
-import { atom } from 'jotai';
 import type { ReaderProfile } from '../../shared/ipc.js';
 
 export type ReaderFormValues = {
@@ -6,30 +5,34 @@ export type ReaderFormValues = {
   readerArgs: string;
 };
 
-export const readerFormFieldNames = ['reader.name', 'reader.mode', 'reader.executable', 'reader.isDefault', 'readerArgs'] as const;
-export type ReaderFormFieldName = typeof readerFormFieldNames[number];
+export type ReaderListAction = 'form' | 'default' | 'delete';
 
-export type ReaderDraftSnapshot = {
-  // This serializes Form values, baseline, and dirty field names for route remount hydration.
-  values: ReaderFormValues;
-  defaultValues: ReaderFormValues;
-  dirtyFields: Array<ReaderFormFieldName>;
+export type ReaderListWrite = {
+  readers: Array<ReaderProfile>;
+  submittedDraft: ReaderFormValues;
+  submittedDefaultDirty: boolean;
+  action: ReaderListAction;
+  deletedReaderId?: string;
 };
 
-export const readerListMutationKey = ['desktop-config', 'reader-list'] as const;
-
-export function createNewReaderValues(isDefault = true): ReaderFormValues {
-  return {
-    reader: { id: crypto.randomUUID(), name: '', mode: 'executable', executable: '', args: [], isDefault },
-    readerArgs: '',
-  };
-}
+export type ReaderFormReconciliation = {
+  values: ReaderFormValues;
+  resetBaseline: boolean;
+  rebaseDefault: boolean;
+};
 
 export function createInitialReaderValues(readers: Array<ReaderProfile> = []): ReaderFormValues {
   const selected = readers.find((reader) => reader.isDefault) ?? readers[0];
   return selected
     ? readerFormValuesForProfile(selected)
     : createNewReaderValues(readers.length === 0);
+}
+
+export function createNewReaderValues(isDefault = true): ReaderFormValues {
+  return {
+    reader: { id: crypto.randomUUID(), name: '', mode: 'executable', executable: '', args: [], isDefault },
+    readerArgs: '',
+  };
 }
 
 export function readerFormValuesForProfile(reader: ReaderProfile): ReaderFormValues {
@@ -45,20 +48,6 @@ export function readerFormValuesEqual(left: ReaderFormValues, right: ReaderFormV
     && left.readerArgs === right.readerArgs;
 }
 
-export function restoreReaderDraftSnapshot(
-  snapshot: ReaderDraftSnapshot,
-  readers: Array<ReaderProfile>,
-): ReaderDraftSnapshot {
-  const savedReader = readers.find((reader) => reader.id === snapshot.values.reader.id);
-  if (!savedReader || snapshot.dirtyFields.includes('reader.isDefault')) { return snapshot; }
-  if (snapshot.values.reader.isDefault === savedReader.isDefault && snapshot.defaultValues.reader.isDefault === savedReader.isDefault) { return snapshot; }
-  return {
-    values: { ...snapshot.values, reader: { ...snapshot.values.reader, isDefault: savedReader.isDefault } },
-    defaultValues: { ...snapshot.defaultValues, reader: { ...snapshot.defaultValues.reader, isDefault: savedReader.isDefault } },
-    dirtyFields: snapshot.dirtyFields,
-  };
-}
-
 export function applyReaderListDefaultSelection(current: ReaderFormValues, readerId: string): ReaderFormValues {
   return {
     ...current,
@@ -66,70 +55,44 @@ export function applyReaderListDefaultSelection(current: ReaderFormValues, reade
   };
 }
 
-export function applyExecutableSelection(
-  current: ReaderDraftSnapshot | null,
-  selectedReaderId: string,
-  executable: string,
-): ReaderDraftSnapshot | null {
-  if (!current || current.values.reader.id !== selectedReaderId) { return current; }
-  return {
-    ...current,
-    values: {
-      ...current.values,
-      reader: { ...current.values.reader, executable },
-    },
-  };
+export function applyExecutableSelection(current: ReaderFormValues, selectedReaderId: string, executable: string): ReaderFormValues {
+  if (current.reader.id !== selectedReaderId) { return current; }
+  return { ...current, reader: { ...current.reader, executable } };
 }
 
-export function reconcileReaderSnapshotAfterSave(
-  current: ReaderDraftSnapshot | null,
-  submitted: ReaderFormValues,
-  readers: Array<ReaderProfile>,
-  action: 'form' | 'default' | 'delete',
-  deletedReaderId?: string,
-): ReaderDraftSnapshot | null {
-  if (!current) { return current; }
-
-  if (action === 'delete' && current.values.reader.id === deletedReaderId) {
-    const fresh = createNewReaderValues(readers.length === 0);
-    return { values: fresh, defaultValues: fresh, dirtyFields: [] };
+export function reconcileReaderFormAfterListWrite(
+  current: ReaderFormValues,
+  currentDefaultDirty: boolean,
+  write: ReaderListWrite,
+): ReaderFormReconciliation {
+  if (write.action === 'delete' && current.reader.id === write.deletedReaderId) {
+    return { values: createInitialReaderValues(write.readers), resetBaseline: true, rebaseDefault: false };
   }
 
-  if (action === 'default'
-    && current.values.reader.id === submitted.reader.id
-    && current.values.reader.isDefault === submitted.reader.isDefault) {
-    const savedReader = readers.find((reader) => reader.id === current.values.reader.id);
-    return savedReader
-      ? rebaseReaderDefault(current, savedReader.isDefault)
-      : current;
+  if (write.action === 'form' && readerFormValuesEqual(current, write.submittedDraft)) {
+    const saved = write.readers.find((reader) => reader.id === write.submittedDraft.reader.id);
+    if (saved) {
+      return { values: readerFormValuesForProfile(saved), resetBaseline: true, rebaseDefault: false };
+    }
   }
 
-  if (action === 'form') {
-    if (!readerFormValuesEqual(current.values, submitted)) { return current; }
-    const savedReader = readers.find((reader) => reader.id === submitted.reader.id);
-    return savedReader
-      ? { values: readerFormValuesForProfile(savedReader), defaultValues: readerFormValuesForProfile(savedReader), dirtyFields: [] }
-      : current;
+  const saved = write.readers.find((reader) => reader.id === current.reader.id);
+  const sameDefaultAsSubmission = current.reader.isDefault === write.submittedDraft.reader.isDefault;
+  const explicitDefault = write.action === 'default';
+  const cleanSiblingDelete = write.action === 'delete'
+    && current.reader.id !== write.deletedReaderId
+    && !write.submittedDefaultDirty
+    && !currentDefaultDirty;
+  const sameProfileSave = write.action === 'form';
+  if (saved && ((sameDefaultAsSubmission && (explicitDefault || sameProfileSave)) || cleanSiblingDelete)) {
+    return {
+      values: { ...current, reader: { ...current.reader, isDefault: saved.isDefault } },
+      resetBaseline: false,
+      rebaseDefault: current.reader.isDefault !== saved.isDefault || currentDefaultDirty,
+    };
   }
 
-  return restoreReaderDraftSnapshot(current, readers);
-}
-
-function rebaseReaderDefault(snapshot: ReaderDraftSnapshot, isDefault: boolean): ReaderDraftSnapshot {
-  if (snapshot.values.reader.isDefault === isDefault
-    && snapshot.defaultValues.reader.isDefault === isDefault
-    && !snapshot.dirtyFields.includes('reader.isDefault')) { return snapshot; }
-  return {
-    values: { ...snapshot.values, reader: { ...snapshot.values.reader, isDefault } },
-    defaultValues: { ...snapshot.defaultValues, reader: { ...snapshot.defaultValues.reader, isDefault } },
-    dirtyFields: snapshot.dirtyFields.filter((field) => field !== 'reader.isDefault'),
-  };
-}
-
-export function readerValidationError(reader: ReaderProfile): string | undefined {
-  if (!reader.name.trim()) { return 'Enter a reader name.'; }
-  if (reader.mode === 'executable' && !reader.executable?.trim()) { return 'Choose an executable path.'; }
-  return undefined;
+  return { values: current, resetBaseline: false, rebaseDefault: false };
 }
 
 export function deleteReaderProfiles(readers: Array<ReaderProfile>, readerId: string): Array<ReaderProfile> {
@@ -150,4 +113,8 @@ export function upsertReaderProfile(readers: Array<ReaderProfile>, saved: Reader
   ];
 }
 
-export const readerDraftAtom = atom<ReaderDraftSnapshot | null>(null);
+export function readerValidationError(reader: ReaderProfile): string | undefined {
+  if (!reader.name.trim()) { return 'Enter a reader name.'; }
+  if (reader.mode === 'executable' && !reader.executable?.trim()) { return 'Choose an executable path.'; }
+  return undefined;
+}
