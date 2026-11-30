@@ -1,5 +1,6 @@
 import { atom } from 'jotai';
 import type { EhSettingsValues } from '../domain/library-state.js';
+import { rebaseEhSettingsDraft } from '../domain/library-state.js';
 
 export type EhDraft = {
   ehSettings: EhSettingsValues;
@@ -38,16 +39,18 @@ export function adoptEhSettingsQuery(current: EhDraft, origin: string, values: E
   return resetEhDraftForOrigin(origin, values);
 }
 
-export function adoptEhSaveResult(
+export function reconcileEhSaveResult(
   current: EhDraft,
   activeOrigin: string,
   resultOrigin: string,
   submitted: EhSettingsValues,
   updated: EhSettingsValues,
+  clearCredentials = false,
 ): EhDraft {
-  if (activeOrigin !== resultOrigin || current.ehOrigin !== resultOrigin) { return current; }
-  if (!sameValues(current.ehSettings, submitted)) { return current; }
-  return resetEhDraftForOrigin(resultOrigin, updated);
+  if (clearCredentials || activeOrigin !== resultOrigin || current.ehOrigin !== resultOrigin) { return current; }
+  const ehSettings = rebaseEhSettingsDraft(current.ehSettings, submitted, updated);
+  if (sameValues(ehSettings, current.ehSettings) && sameValues(updated, current.ehBaseline)) { return current; }
+  return { ehSettings, ehBaseline: updated, ehOrigin: resultOrigin };
 }
 
 function sameValues(left: EhSettingsValues, right: EhSettingsValues): boolean {
