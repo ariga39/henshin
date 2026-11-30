@@ -837,13 +837,13 @@ fn parse_patch_tags(value: Option<Value>, name: &str) -> Result<Option<Vec<Strin
     let Some(value) = value else {
         return Ok(None);
     };
-    if !value.is_array() {
+    let Value::Array(values) = value else {
         return Err(format!("{name} must be an array"));
-    }
-    let values = serde_json::from_value::<Vec<String>>(value)
-        .map_err(|_| format!("{name} values must be strings"))?;
+    };
     let mut tags = Vec::new();
     for value in values {
+        let value = serde_json::from_value::<String>(value)
+            .map_err(|_| format!("{name} values must be strings"))?;
         let tag = normalize_tag(&value)?;
         if !tags.contains(&tag) {
             tags.push(tag);
@@ -1120,6 +1120,10 @@ mod tests {
         assert_eq!(
             EntryPatch::parse(json!({"localTags": [false]})).unwrap_err(),
             "localTags values must be strings"
+        );
+        assert_eq!(
+            EntryPatch::parse(json!({"localTags": [":bad", false]})).unwrap_err(),
+            "invalid tag: :bad"
         );
         assert!(
             EntryPatch::parse(json!({"unknown": true}))
