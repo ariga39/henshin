@@ -38,11 +38,36 @@ pub fn initialize(conn: &Connection) -> rusqlite::Result<()> {
         )
         .optional()?;
     match entry_type.as_deref() {
-        Some("table") => migrate_legacy(conn),
-        Some("view") => migrate_current(conn),
-        None => create_current_schema(conn),
-        _ => Err(rusqlite::Error::InvalidQuery),
+        Some("table") => migrate_legacy(conn)?,
+        Some("view") => migrate_current(conn)?,
+        None => {
+            create_current_schema(conn)?;
+            conn.execute_batch("PRAGMA user_version = 1;")?;
+            return Ok(());
+        }
+        _ => return Err(rusqlite::Error::InvalidQuery),
+    };
+    normalize_tags_once(conn)
+}
+
+fn normalize_tags_once(conn: &Connection) -> rusqlite::Result<()> {
+    let user_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if user_version >= 1 {
+        return Ok(());
     }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch("CREATE TEMP TABLE normalized_version_tags(version_id TEXT NOT NULL,tag TEXT NOT NULL,PRIMARY KEY(version_id,tag));
+        INSERT OR IGNORE INTO normalized_version_tags SELECT version_id,norm_text(tag) FROM version_tags;
+        DELETE FROM version_tags;
+        INSERT INTO version_tags SELECT version_id,tag FROM normalized_version_tags;
+        DROP TABLE normalized_version_tags;
+        CREATE TEMP TABLE normalized_book_tags(book_id TEXT NOT NULL,tag TEXT NOT NULL,origin TEXT NOT NULL,PRIMARY KEY(book_id,tag,origin));
+        INSERT OR IGNORE INTO normalized_book_tags SELECT book_id,norm_text(tag),origin FROM book_tags;
+        DELETE FROM book_tags;
+        INSERT INTO book_tags SELECT book_id,tag,origin FROM normalized_book_tags;
+        DROP TABLE normalized_book_tags;
+        PRAGMA user_version = 1;")?;
+    tx.commit()
 }
 
 fn create_current_schema(conn: &Connection) -> rusqlite::Result<()> {
@@ -256,6 +281,104 @@ mod tests {
             )
             .unwrap(),
             2
+        );
+    }
+
+    #[test]
+    fn tag_normalization_handles_current_legacy_and_repeat_startup() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO roots VALUES('root','Library','/library','[]',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO books(id,created_at,updated_at) VALUES('book',0,0)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,title,created_at,updated_at) VALUES('book','book','root','book.zip','Book',0,0)", []).unwrap();
+        conn.execute(
+            "INSERT INTO version_tags VALUES('book','Artist:Ａ'),('book','artist:a')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO book_tags VALUES('book','Artist:A','local'),('book','artist:Ａ','local'),('book','Ａrtist:a','hidden')", []).unwrap();
+        conn.execute_batch("PRAGMA user_version = 0;").unwrap();
+
+        initialize(&conn).unwrap();
+        initialize(&conn).unwrap();
+
+        assert_eq!(
+            conn.query_row("SELECT tag FROM version_tags", [], |row| row
+                .get::<_, String>(0))
+                .unwrap(),
+            "artist:a"
+        );
+        assert_eq!(conn.query_row("SELECT group_concat(origin, ',') FROM (SELECT origin FROM book_tags WHERE tag='artist:a' ORDER BY origin)", [], |row| row.get::<_, String>(0)).unwrap(), "hidden,local");
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn legacy_tag_migration_normalizes_collisions_without_losing_origins() {
+        let conn = legacy_connection();
+        conn.execute("INSERT INTO entry_tags VALUES('active','ARTIST:A','eh'),('active','Artist:Ａ','hidden'),('active','artist:a','local')", []).unwrap();
+
+        initialize(&conn).unwrap();
+
+        assert_eq!(
+            conn.query_row(
+                "SELECT count(*) FROM version_tags WHERE version_id='active' AND tag='artist:a'",
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(conn.query_row("SELECT group_concat(origin, ',') FROM (SELECT origin FROM book_tags WHERE book_id='active' AND tag='artist:a' ORDER BY origin)", [], |row| row.get::<_, String>(0)).unwrap(), "hidden,local");
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn tag_marker_rolls_back_with_failed_normalization() {
+        let conn = Connection::open_in_memory().unwrap();
+        initialize(&conn).unwrap();
+        conn.execute(
+            "INSERT INTO roots VALUES('root','Library','/library','[]',1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO books(id,created_at,updated_at) VALUES('book',0,0)",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,title,created_at,updated_at) VALUES('book','book','root','book.zip','Book',0,0)", []).unwrap();
+        conn.execute("INSERT INTO version_tags VALUES('book','Artist:Ａ')", [])
+            .unwrap();
+        conn.execute_batch("PRAGMA user_version = 0;
+            CREATE TRIGGER reject_normalized_tag BEFORE INSERT ON version_tags WHEN NEW.tag='artist:a' BEGIN SELECT RAISE(ABORT,'rewrite rejected'); END;").unwrap();
+
+        assert!(initialize(&conn).is_err());
+        assert_eq!(
+            conn.query_row("SELECT tag FROM version_tags", [], |row| row
+                .get::<_, String>(0))
+                .unwrap(),
+            "Artist:Ａ"
+        );
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            0
         );
     }
 

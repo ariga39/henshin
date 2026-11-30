@@ -31,6 +31,20 @@ const ENTRY_COLUMNS: &str = concat!(
 );
 const REPRESENTATIVE_VERSION_QUERY: &str = "SELECT id FROM versions WHERE book_id=?1 ORDER BY (status='active') DESC,created_at,id LIMIT 1";
 
+fn tag_filter_clause(tag: usize, exclude: bool) -> String {
+    let matching_books = format!(
+        "(SELECT v.book_id FROM version_tags t INDEXED BY idx_version_tags_tag JOIN versions v ON v.id=t.version_id WHERE t.tag=?{tag} UNION ALL SELECT t.book_id FROM book_tags t INDEXED BY idx_book_tags_tag WHERE t.tag=?{tag} AND t.origin='local')"
+    );
+    let hidden_books = format!(
+        "(SELECT h.book_id FROM book_tags h INDEXED BY idx_book_tags_tag WHERE h.tag=?{tag} AND h.origin='hidden')"
+    );
+    if exclude {
+        format!("(entries.id NOT IN {matching_books} OR entries.id IN {hidden_books})")
+    } else {
+        format!("(entries.id IN {matching_books} AND entries.id NOT IN {hidden_books})")
+    }
+}
+
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/health", get(health))
@@ -559,13 +573,11 @@ async fn list_entries(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -
     }
     for tag in include {
         values.push(SqlValue::Text(tag));
-        let n = values.len();
-        clauses.push(format!("EXISTS(SELECT 1 FROM entry_tags t WHERE t.entry_id=entries.id AND norm_text(t.tag)=norm_text(?{n}) AND t.origin IN ('eh','local') AND NOT EXISTS(SELECT 1 FROM entry_tags h WHERE h.entry_id=entries.id AND norm_text(h.tag)=norm_text(t.tag) AND h.origin='hidden'))"));
+        clauses.push(tag_filter_clause(values.len(), false));
     }
     for tag in exclude {
         values.push(SqlValue::Text(tag));
-        let n = values.len();
-        clauses.push(format!("NOT EXISTS(SELECT 1 FROM entry_tags t WHERE t.entry_id=entries.id AND norm_text(t.tag)=norm_text(?{n}) AND t.origin IN ('eh','local') AND NOT EXISTS(SELECT 1 FROM entry_tags h WHERE h.entry_id=entries.id AND norm_text(h.tag)=norm_text(t.tag) AND h.origin='hidden'))"));
+        clauses.push(tag_filter_clause(values.len(), true));
     }
     let where_sql = clauses.join(" AND ");
     let conn = match s.db.lock() {
@@ -617,7 +629,7 @@ async fn list_tags(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -> R
         Ok(c) => c,
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
     };
-    match conn.prepare("SELECT DISTINCT t.tag FROM entry_tags t WHERE t.origin IN ('eh','local') AND NOT EXISTS(SELECT 1 FROM entry_tags h WHERE h.entry_id=t.entry_id AND norm_text(h.tag)=norm_text(t.tag) AND h.origin='hidden') AND instr(norm_text(t.tag),?1)>0 ORDER BY t.tag ASC").and_then(|mut st|st.query_map([q],|r|r.get::<_,String>(0)).and_then(|r|r.collect::<rusqlite::Result<Vec<_>>>())) {
+    match conn.prepare("SELECT DISTINCT t.tag FROM entry_tags t WHERE t.origin IN ('eh','local') AND NOT EXISTS(SELECT 1 FROM entry_tags h WHERE h.entry_id=t.entry_id AND h.tag=t.tag AND h.origin='hidden') AND instr(t.tag,?1)>0 ORDER BY t.tag ASC").and_then(|mut st|st.query_map([q],|r|r.get::<_,String>(0)).and_then(|r|r.collect::<rusqlite::Result<Vec<_>>>())) {
         Ok(tags)=>Json(json!({"tags":tags})).into_response(),Err(e)=>err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string())
     }
 }
@@ -701,12 +713,7 @@ fn attach_tags(conn: &rusqlite::Connection, entry: &mut Entry) -> rusqlite::Resu
         .eh_tags
         .iter()
         .chain(entry.local_tags.iter())
-        .filter(|tag| {
-            !entry
-                .hidden_tags
-                .iter()
-                .any(|hidden| crate::db::normalize_text(hidden) == crate::db::normalize_text(tag))
-        })
+        .filter(|tag| !entry.hidden_tags.iter().any(|hidden| hidden == *tag))
         .cloned()
         .collect();
     entry.tags.sort();
@@ -795,11 +802,7 @@ fn attach_tags_batch(conn: &rusqlite::Connection, entries: &mut [Entry]) -> rusq
             .eh_tags
             .iter()
             .chain(entry.local_tags.iter())
-            .filter(|tag| {
-                !entry.hidden_tags.iter().any(|hidden| {
-                    crate::db::normalize_text(hidden) == crate::db::normalize_text(tag)
-                })
-            })
+            .filter(|tag| !entry.hidden_tags.iter().any(|hidden| hidden == *tag))
             .cloned()
             .collect();
         entry.tags.sort();
@@ -834,12 +837,7 @@ fn attach_version_tags(
         .eh_tags
         .iter()
         .chain(entry.local_tags.iter())
-        .filter(|tag| {
-            !entry
-                .hidden_tags
-                .iter()
-                .any(|hidden| crate::db::normalize_text(hidden) == crate::db::normalize_text(tag))
-        })
+        .filter(|tag| !entry.hidden_tags.iter().any(|hidden| hidden == *tag))
         .cloned()
         .collect();
     entry.tags.sort();
@@ -2028,7 +2026,7 @@ fn save_eh_result_data(
                 for tag in metadata.tags {
                     tx.execute(
                         "INSERT OR IGNORE INTO version_tags(version_id,tag) VALUES(?1,?2)",
-                        params![id, tag],
+                        params![id, crate::db::normalize_text(&tag)],
                     )
                     .map_err(|e| e.to_string())?;
                 }
@@ -2509,6 +2507,45 @@ mod tests {
         conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at) VALUES(?1,?1,?2,?3,'active',?4,0,0)", rusqlite::params![id,root,path,title]).unwrap();
     }
 
+    #[test]
+    fn eh_metadata_writes_store_nfkc_lowercase_tags() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "book", "root", "book.zip", "Book");
+            conn.execute("UPDATE versions SET eh_gid='1',eh_token='token',eh_domain='e-hentai.org' WHERE id='book'", []).unwrap();
+        }
+        let gallery = GalleryRef {
+            gid: "1".into(),
+            token: "token".into(),
+            domain: "e-hentai.org".into(),
+        };
+        save_eh_result_data(
+            &state,
+            "book",
+            &gallery,
+            Ok(eh::Metadata {
+                title: None,
+                title_jpn: None,
+                tags: vec!["Artist:Ａlice".into(), "uploader:MixedCase".into()],
+            }),
+            true,
+        )
+        .unwrap();
+        let conn = state.db.lock().unwrap();
+        let tags = conn
+            .prepare("SELECT tag FROM version_tags ORDER BY tag")
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(tags, ["artist:alice", "uploader:mixedcase"]);
+    }
+
     #[tokio::test]
     async fn batch_tags_use_books_for_representatives_and_preserve_list_results() {
         let temp = tempfile::tempdir().unwrap();
@@ -2535,7 +2572,7 @@ mod tests {
             )
             .unwrap();
             conn.execute(
-                "INSERT INTO version_tags(version_id,tag) VALUES('book-custom','Artist:Historical'),('book-custom','artist:tag'),('missing-sibling','artist:missing-sibling')",
+                "INSERT INTO version_tags(version_id,tag) VALUES('book-custom','artist:historical'),('book-custom','artist:tag'),('missing-sibling','artist:missing-sibling')",
                 [],
             )
             .unwrap();
@@ -2574,7 +2611,7 @@ mod tests {
         let custom = by_id("book-custom");
         assert_eq!(custom["effectiveTitle"], "Personal title");
         assert_eq!(custom["ehDisplayTitle"], "原題");
-        assert_eq!(custom["ehTags"], json!(["Artist:Historical", "artist:tag"]));
+        assert_eq!(custom["ehTags"], json!(["artist:historical", "artist:tag"]));
         assert_eq!(custom["hiddenTags"], json!(["artist:historical"]));
         assert_eq!(custom["localTags"], json!(["series:personal"]));
         assert_eq!(custom["tags"], json!(["artist:tag", "series:personal"]));
@@ -2592,6 +2629,88 @@ mod tests {
         assert_eq!(detail["effectiveTitle"], "Personal title");
         assert_eq!(detail["ehTags"], custom["ehTags"]);
         assert_eq!(detail["hiddenTags"], custom["hiddenTags"]);
+    }
+
+    #[test]
+    fn full_tag_filter_plans_use_both_tag_indexes_on_2000_books() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        let conn = state.db.lock().unwrap();
+        conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+            .unwrap();
+        for index in 0..2000 {
+            let id = index.to_string();
+            conn.execute(
+                "INSERT INTO books(id,created_at,updated_at) VALUES(?1,0,0)",
+                [&id],
+            )
+            .unwrap();
+            conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,title,created_at,updated_at) VALUES(?1,?1,'root',?2,?1,0,0)", rusqlite::params![id, format!("{id}.zip")]).unwrap();
+            conn.execute(
+                "INSERT INTO version_tags VALUES(?1,'uploader:mixedcase')",
+                [&id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO version_tags VALUES(?1,'artist:example')",
+                [&id],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_tags VALUES(?1,'uploader:mixedcase','hidden')",
+                [&id],
+            )
+            .unwrap();
+            if index == 50 {
+                conn.execute("INSERT INTO version_tags VALUES(?1,'artist:rare')", [&id])
+                    .unwrap();
+                conn.execute(
+                    "INSERT INTO book_tags VALUES(?1,'artist:example','hidden')",
+                    [&id],
+                )
+                .unwrap();
+            }
+            if index == 51 {
+                conn.execute(
+                    "INSERT INTO book_tags VALUES(?1,'artist:example','local')",
+                    [&id],
+                )
+                .unwrap();
+            }
+        }
+
+        for tag in ["artist:example", "artist:rare"] {
+            for exclude in [false, true] {
+                let predicate = tag_filter_clause(2, exclude);
+                let filter = format!("status=?1 AND {predicate}");
+                let count = format!("SELECT count(*) FROM entries WHERE {filter}");
+                let page = format!(
+                    "SELECT {ENTRY_COLUMNS} FROM entries WHERE {filter} ORDER BY created_at DESC,id ASC LIMIT ?3 OFFSET ?4"
+                );
+                for sql in [count, page] {
+                    let mut params =
+                        vec![SqlValue::Text("active".into()), SqlValue::Text(tag.into())];
+                    if sql.contains("OFFSET") {
+                        params.push(SqlValue::Integer(100));
+                        params.push(SqlValue::Integer(0));
+                    }
+                    let plan = conn
+                        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                        .unwrap()
+                        .query_map(params_from_iter(params.iter()), |row| {
+                            row.get::<_, String>(3)
+                        })
+                        .unwrap()
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .unwrap()
+                        .join("\n");
+                    let tag_plan = plan.split("CORRELATED SCALAR SUBQUERY").next().unwrap();
+                    assert!(tag_plan.contains("LIST SUBQUERY"), "{plan}");
+                    assert!(tag_plan.contains("idx_version_tags_tag"), "{plan}");
+                    assert!(tag_plan.contains("idx_book_tags_tag"), "{plan}");
+                }
+            }
+        }
     }
 
     #[tokio::test]
@@ -5048,7 +5167,7 @@ mod tests {
                 [],
             )
             .unwrap();
-            conn.execute("INSERT INTO version_tags VALUES('a','artist:alice'),('a','female:sole female'),('b','artist:alice'),('b','uploader:MixedCase')", []).unwrap();
+            conn.execute("INSERT INTO version_tags VALUES('a','artist:alice'),('a','female:sole female'),('b','artist:alice'),('b','uploader:mixedcase')", []).unwrap();
             conn.execute("INSERT INTO book_tags VALUES('a','language:japanese','local'),('a','female:sole female','hidden')", []).unwrap();
         }
         let app = router(state.clone());
@@ -5084,7 +5203,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             entry_b["ehTags"],
-            json!(["artist:alice", "uploader:MixedCase"])
+            json!(["artist:alice", "uploader:mixedcase"])
         );
 
         for (q, id) in [
@@ -5141,7 +5260,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             value["tags"],
-            json!(["artist:alice", "language:japanese", "uploader:MixedCase"])
+            json!(["artist:alice", "language:japanese", "uploader:mixedcase"])
         );
         let (status, detail) = api(app.clone(), "GET", "/api/entries/b", None).await;
         assert_eq!(status, StatusCode::OK);
