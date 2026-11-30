@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
-import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, rebaseBookDetailPersonalDraft } from './book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, detailBusyScope, rebaseBookDetailPersonalDraft, setDetailBusy } from './book-detail-state.js';
 import type { BookDetailPersonalDraft } from './book-detail-state.js';
-import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, captureBookDetailOriginAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, captureBookDetailOriginAction, confirmBookDetailDraftDiscard, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
 
 void test('late book and version replies are rejected after selection, version, or server changes', () => {
@@ -68,6 +68,26 @@ void test('book selection owns draft clearing and preserves same-book edits', ()
   activateBookSelection(store, 'http://server-a', 'book-b');
   assert.equal(store.get(bookDetailPersonalDraftAtom), null);
   assert.equal(store.get(bookDetailDirtyAtom), null);
+});
+
+void test('a pending personal save prompts before discarding a reverted draft', () => {
+  const store = createStore();
+  activateBookSelection(store, 'http://server-a', 'book-a');
+  store.set(bookDetailDirtyAtom, { origin: 'http://server-a', entryId: 'book-a', dirty: false });
+  setDetailBusy(store, detailBusyScope('http://server-a', 'book-a'), 'save', true);
+
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  let promptCount = 0;
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    confirm: () => { promptCount += 1; return false; },
+  } });
+  try {
+    assert.equal(confirmBookDetailDraftDiscard(store), false);
+    assert.equal(promptCount, 1);
+  } finally {
+    if (originalWindow) { Object.defineProperty(globalThis, 'window', originalWindow); }
+    else { Reflect.deleteProperty(globalThis, 'window'); }
+  }
 });
 
 void test('a delayed save advances the matching cross-route baseline and preserves newer field edits', () => {

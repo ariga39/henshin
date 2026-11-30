@@ -1,5 +1,5 @@
 import type { createStore } from 'jotai';
-import { bookDetailDirtyAtom, bookDetailLookupQueryAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, lookupSessionAtom } from './book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailLookupQueryAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, detailBusyAtom, detailBusyScope, lookupSessionAtom } from './book-detail-state.js';
 
 type DetailStore = ReturnType<typeof createStore>;
 
@@ -107,8 +107,10 @@ export async function continueBookDetailAction<T>(
 export function confirmBookDetailDraftDiscard(store: DetailStore): boolean {
   const dirty = store.get(bookDetailDirtyAtom);
   const session = store.get(bookDetailSessionAtom);
-  return !dirty?.dirty || dirty.origin !== session.origin || dirty.entryId !== session.entryId
-    || window.confirm('Discard unsaved personal changes?');
+  const savePending = session.entryId !== null
+    && Boolean(store.get(detailBusyAtom)[detailBusyScope(session.origin, session.entryId)]?.save);
+  const hasUnsavedDraft = dirty?.dirty && dirty.origin === session.origin && dirty.entryId === session.entryId;
+  return !(hasUnsavedDraft || savePending) || window.confirm('Discard unsaved personal changes?');
 }
 
 export function resetBookDetailState(store: DetailStore): void {
