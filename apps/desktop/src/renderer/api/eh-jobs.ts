@@ -59,11 +59,17 @@ export const ehJobQueryOptions = (origin: string) => ({
     query.state.data?.job?.status === 'running' ? 1000 : false,
 });
 
+async function writeEhJobMutationResult(client: QueryClient, origin: string, job: EhJob): Promise<void> {
+  const queryKey = ehJobQueryKey(origin);
+  await client.cancelQueries({ queryKey, exact: true });
+  client.setQueryData(queryKey, { job });
+}
+
 export async function startEhJob(client: QueryClient, origin: string, entryIds: Array<string>): Promise<EhJobStartResult> {
   clearEhJobStartFeedback(client, origin);
   try {
     const { job } = await window.henshin.request<{ job: EhJob }>('/api/eh/jobs', 'POST', { kind: 'lookup', entryIds });
-    client.setQueryData(ehJobQueryKey(origin), { job });
+    await writeEhJobMutationResult(client, origin, job);
     return { job, started: true };
   } catch (error) {
     const current = await client.fetchQuery(ehJobQueryOptions(origin)).catch(() => null);
@@ -120,6 +126,6 @@ export function useCancelEhJob(origin: string) {
 
 export async function cancelEhJob(client: QueryClient, origin: string, id: string): Promise<EhJob> {
   const { job } = await window.henshin.request<{ job: EhJob }>(`/api/eh/jobs/${encodeURIComponent(id)}/cancel`, 'POST', {});
-  client.setQueryData(ehJobQueryKey(origin), { job });
+  await writeEhJobMutationResult(client, origin, job);
   return job;
 }

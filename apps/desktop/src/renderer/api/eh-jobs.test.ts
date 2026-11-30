@@ -54,6 +54,55 @@ void test('a fresh renderer hydrates the running job with GET only', async () =>
   }
 });
 
+void test('start and cancel writes cancel older exact job GETs before updating the cache', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const origin = 'http://server-a';
+  const startedJob = { ...job, id: 'new-job' };
+  const cancelledJob = { ...startedJob, status: 'cancelled', cancelRequested: true };
+  const olderGets: Array<{ resolve: (value: { job: EhJob | null }) => void }> = [];
+  const calls: Array<string> = [];
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { henshin: {
+    request: async (path: string, method?: string) => {
+      calls.push(`${method ?? 'GET'} ${path}`);
+      if (method === 'POST' && path === '/api/eh/jobs') { return { job: startedJob }; }
+      if (method === 'POST' && path.endsWith('/cancel')) { return { job: cancelledJob }; }
+      throw new Error(`Unexpected request: ${method ?? 'GET'} ${path}`);
+    },
+  } } });
+  const observer = new QueryObserver(client, {
+    ...ehJobQueryOptions(origin),
+    refetchInterval: false,
+    queryFn: () => new Promise((resolve) => { olderGets.push({ resolve }); }),
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const olderStartGet = observer.refetch();
+    assert.equal(olderGets.length, 1);
+    await startEhJob(client, origin, ['book-1']);
+    olderGets[0].resolve({ job: null });
+    await olderStartGet.catch(() => {});
+    assert.deepEqual(client.getQueryData(ehJobQueryKey(origin)), { job: startedJob });
+
+    const olderCancelGet = observer.refetch();
+    assert.equal(olderGets.length, 2);
+    await cancelEhJob(client, origin, startedJob.id);
+    olderGets[1].resolve({ job: startedJob });
+    await olderCancelGet.catch(() => {});
+    assert.deepEqual(client.getQueryData(ehJobQueryKey(origin)), { job: cancelledJob });
+    assert.deepEqual(calls, [
+      'POST /api/eh/jobs',
+      'POST /api/eh/jobs/new-job/cancel',
+    ]);
+  } finally {
+    for (const request of olderGets) { request.resolve({ job: null }); }
+    unsubscribe();
+    if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
+    else { Reflect.deleteProperty(globalThis, 'window'); }
+    client.clear();
+  }
+});
+
 void test('recovers from a status-stripped 409 by fetching and attaching to the current job', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const calls: Array<string> = [];
