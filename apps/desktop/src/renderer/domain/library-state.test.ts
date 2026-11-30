@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reconcileUnbindPage, refreshEntryDraft, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
-import type { EhSettingsValues, LibraryFilters } from './library-state.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, reconcileUnbindPage, refreshEntryDraft, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
+import type { LibraryFilters } from './library-state.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
   const query = new URLSearchParams(libraryQuery({
@@ -82,31 +82,6 @@ void test('ordinary lookup uses server preferences and bound entries request alt
   });
   assert.deepEqual(ehLookupBody('cover', '', 'exhentai.org', false, true), {
     mode: 'cover', site: 'exhentai.org',
-  });
-});
-
-void test('EH settings saves send changed fields only and clear credentials separately', () => {
-  const baseline: EhSettingsValues = {
-    site: 'e-hentai.org', language: '', useThumbnails: false, searchGid: false,
-    preferOriginalTitle: false, additionalTags: false, includeExpunged: false,
-    interval: 4, sendCookiesToEHentai: false,
-  };
-  const draft: EhSettingsValues = { ...baseline, site: 'exhentai.org', interval: 7 };
-  assert.deepEqual(ehSettingsUpdateBody(draft, baseline), { site: 'exhentai.org', interval: 7 });
-  assert.deepEqual(ehSettingsUpdateBody(draft, baseline, true, 'unsaved cookie draft'), { clearCredentials: true });
-});
-
-void test('rebasing settings adopts remote changes while preserving unsaved preference drafts', () => {
-  const baseline: EhSettingsValues = {
-    site: 'e-hentai.org', language: '', useThumbnails: false, searchGid: false,
-    preferOriginalTitle: false, additionalTags: false, includeExpunged: false,
-    interval: 4, sendCookiesToEHentai: false,
-  };
-  const draft: EhSettingsValues = { ...baseline, includeExpunged: true };
-  const current: EhSettingsValues = { ...baseline, site: 'exhentai.org', interval: 8 };
-  assert.deepEqual(rebaseEhSettingsDraft(draft, baseline, current), {
-    ...current,
-    includeExpunged: true,
   });
 });
 

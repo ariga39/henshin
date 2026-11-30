@@ -5,10 +5,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { ehSettingsUpdateBody } from '../domain/library-state.js';
 import type { EhSettingsValues } from '../domain/library-state.js';
 import type { EhSettings as EhSettingsData } from '../api/queries.js';
-import { adoptEhSettingsQuery, ehDefaults, ehDraftAtom, reconcileEhSaveResult, resetEhDraftForOrigin } from './eh-settings-state.js';
+import { ehDefaults, ehDraftAtom, ehSettingFields, resetEhDraftForOrigin } from './eh-settings-state.js';
 import type { EhDraft } from './eh-settings-state.js';
 import { desktopConfigAtom } from '../shell/local-config-state.js';
 import { errorMessage, Field, Check } from './settings-common.js';
@@ -22,12 +21,10 @@ export function EhSettings() {
   const [draft, setDraft] = useAtom(ehDraftAtom);
   const [cookie, setCookie] = useState('');
   const [message, setMessage] = useState('');
-  const [saving, setSaving] = useState(false);
   const activeOrigin = useRef(origin);
   const previousOrigin = useRef(origin);
   const generation = useRef(0);
   const draftRef = useRef(draft);
-  const hydrated = useRef(false);
 
   const rememberDraft = useCallback((next: EhDraft) => {
     draftRef.current = next;
@@ -36,81 +33,85 @@ export function EhSettings() {
 
   const form = useForm({
     defaultValues: draft.ehBaseline,
-    onSubmit: async ({ value }) => save(false, value),
+    onSubmit: async () => save(false),
   });
   const values = useStore(form.baseStore, (state) => state.values);
-  const restoreFormValues = useCallback((next: EhSettingsValues, baseline: EhSettingsValues) => {
-    form.reset(baseline);
-    if (next.site !== baseline.site) { form.setFieldValue('site', next.site); }
-    if (next.language !== baseline.language) { form.setFieldValue('language', next.language); }
-    if (next.useThumbnails !== baseline.useThumbnails) { form.setFieldValue('useThumbnails', next.useThumbnails); }
-    if (next.searchGid !== baseline.searchGid) { form.setFieldValue('searchGid', next.searchGid); }
-    if (next.preferOriginalTitle !== baseline.preferOriginalTitle) { form.setFieldValue('preferOriginalTitle', next.preferOriginalTitle); }
-    if (next.additionalTags !== baseline.additionalTags) { form.setFieldValue('additionalTags', next.additionalTags); }
-    if (next.includeExpunged !== baseline.includeExpunged) { form.setFieldValue('includeExpunged', next.includeExpunged); }
-    if (next.interval !== baseline.interval) { form.setFieldValue('interval', next.interval); }
-    if (next.sendCookiesToEHentai !== baseline.sendCookiesToEHentai) { form.setFieldValue('sendCookiesToEHentai', next.sendCookiesToEHentai); }
+
+  const dirtyValuesFromForm = useCallback(() => {
+    const dirty: Partial<EhSettingsValues> = {};
+    for (const field of ehSettingFields) {
+      if (form.getFieldMeta(field)?.isDirty) {
+        Object.assign(dirty, { [field]: form.state.values[field] });
+      }
+    }
+    return dirty;
   }, [form]);
+
+  const restoreServerSettings = useCallback((server: EhSettingsValues, dirty: Partial<EhSettingsValues>, resultOrigin: string) => {
+    form.reset(server);
+    for (const field of ehSettingFields) {
+      const value = dirty[field];
+      if (value !== undefined && value !== server[field]) {
+        form.setFieldValue(field, value);
+      }
+    }
+    rememberDraft({ ehOrigin: resultOrigin, ehBaseline: server, ehDirty: dirtyValuesFromForm() });
+  }, [dirtyValuesFromForm, form, rememberDraft]);
 
   useLayoutEffect(() => {
     if (previousOrigin.current !== origin || (draft.ehOrigin && draft.ehOrigin !== origin)) {
       generation.current += 1;
       const reset = resetEhDraftForOrigin(origin);
-      restoreFormValues(reset.ehSettings, reset.ehBaseline);
+      form.reset(reset.ehBaseline);
       rememberDraft(reset);
       setCookie('');
       setMessage('');
-      setSaving(false);
-    } else if (!hydrated.current) {
-      restoreFormValues(draft.ehSettings, draft.ehBaseline);
-      hydrated.current = true;
     }
     previousOrigin.current = origin;
     activeOrigin.current = origin;
-  }, [draft.ehBaseline, draft.ehOrigin, draft.ehSettings, origin, rememberDraft, restoreFormValues]);
+  }, [draft.ehOrigin, form, origin, rememberDraft]);
   useEffect(() => () => { generation.current += 1; }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const loadedSettings = settingsQuery.data;
     if (!loadedSettings || activeOrigin.current !== origin) { return; }
     if (draftRef.current.ehOrigin && draftRef.current.ehOrigin !== origin) { return; }
-    const next = adoptEhSettingsQuery(draftRef.current, origin, ehValues(loadedSettings));
-    if (next !== draftRef.current) {
-      restoreFormValues(next.ehSettings, next.ehBaseline);
-      rememberDraft(next);
-    }
-  }, [origin, rememberDraft, restoreFormValues, settingsQuery.data]);
+    const dirty: Partial<EhSettingsValues> = draftRef.current.ehOrigin === origin
+      ? { ...draftRef.current.ehDirty }
+      : {};
+    Object.assign(dirty, dirtyValuesFromForm());
+    restoreServerSettings(ehValues(loadedSettings), dirty, origin);
+  }, [dirtyValuesFromForm, origin, restoreServerSettings, settingsQuery.data]);
 
-  const change = <K extends keyof EhSettingsValues>(key: K, value: EhSettingsValues[K], updateForm: () => void) => {
+  const change = (updateForm: () => void) => {
     updateForm();
-    const current = draftRef.current;
-    if (current.ehOrigin === origin) {
-      rememberDraft({ ...current, ehSettings: { ...current.ehSettings, [key]: value } });
-    }
+    rememberDraft({
+      ehOrigin: origin,
+      ehBaseline: draftRef.current.ehOrigin === origin ? draftRef.current.ehBaseline : (form.options.defaultValues ?? ehDefaults),
+      ehDirty: dirtyValuesFromForm(),
+    });
   };
 
-  async function save(clearCredentials: boolean, submitted: EhSettingsValues = form.state.values) {
+  async function save(clearCredentials: boolean) {
     const requestOrigin = origin;
     const requestGeneration = generation.current;
     const submittedCookie = cookie;
-    const baseline = draftRef.current.ehBaseline;
-    const body = clearCredentials
+    const dirty = dirtyValuesFromForm();
+    const body: Partial<EhSettingsValues> & { clearCredentials?: true; cookieHeader?: string } = clearCredentials
       ? { clearCredentials: true }
-      : ehSettingsUpdateBody(submitted, baseline, false, cookie || undefined);
+      : { ...dirty };
+    if (!clearCredentials && cookie) { body.cookieHeader = cookie; }
     setMessage('');
     if (!clearCredentials && Object.keys(body).length === 0) {
       setMessage('No settings changes to save.');
       return;
     }
 
-    setSaving(true);
     try {
       const updated = await saveSettings.mutateAsync({ origin: requestOrigin, body });
       if (activeOrigin.current !== requestOrigin || generation.current !== requestGeneration) { return; }
-      const updatedValues = ehValues(updated);
-      const next = reconcileEhSaveResult(draftRef.current, activeOrigin.current, requestOrigin, submitted, updatedValues, clearCredentials);
-      if (next !== draftRef.current) {
-        restoreFormValues(next.ehSettings, next.ehBaseline);
-        rememberDraft(next);
+      if (!clearCredentials) {
+        const server = ehValues(updated);
+        restoreServerSettings(server, dirtyValuesFromForm(), requestOrigin);
       }
       if (submittedCookie) { setCookie((current) => current === submittedCookie ? '' : current); }
       setMessage(clearCredentials ? 'Credentials cleared.' : 'Settings saved.');
@@ -118,8 +119,6 @@ export function EhSettings() {
       if (activeOrigin.current === requestOrigin && generation.current === requestGeneration) {
         setMessage(errorMessage(error));
       }
-    } finally {
-      if (activeOrigin.current === requestOrigin && generation.current === requestGeneration) { setSaving(false); }
     }
   }
 
@@ -128,7 +127,8 @@ export function EhSettings() {
     ...values,
     credentialsConfigured: settingsQuery.data?.credentialsConfigured ?? false,
   };
-  const preferencesReady = connected && settingsQuery.data !== undefined;
+  const preferencesReady = connected && settingsQuery.data !== undefined && draft.ehOrigin === origin;
+  const saving = saveSettings.isPending;
 
   return <Card>
     <CardHeader>
@@ -146,7 +146,7 @@ export function EhSettings() {
           value={settings.site}
           onChange={(event) => {
             const site = event.target.value === 'exhentai.org' ? 'exhentai.org' : 'e-hentai.org';
-            change('site', site, () => form.setFieldValue('site', site));
+            change(() => form.setFieldValue('site', site));
           }}
         >
           <option value="e-hentai.org">e-hentai.org</option>
@@ -154,14 +154,14 @@ export function EhSettings() {
         </select>
       </Field>
       <Field label="Preferred language">
-        <Input disabled={!preferencesReady} value={settings.language} onChange={(event) => change('language', event.target.value, () => form.setFieldValue('language', event.target.value))} placeholder="Any language" />
+        <Input disabled={!preferencesReady} value={settings.language} onChange={(event) => change(() => form.setFieldValue('language', event.target.value))} placeholder="Any language" />
       </Field>
       <div className="grid gap-3">
-        <Check label="Try cover search first, then fall back to title" checked={settings.useThumbnails} disabled={!preferencesReady} onChange={(value) => change('useThumbnails', value, () => form.setFieldValue('useThumbnails', value))} />
-        <Check label="Use a bracketed filename number as gallery ID" checked={settings.searchGid} disabled={!preferencesReady} onChange={(value) => change('searchGid', value, () => form.setFieldValue('searchGid', value))} />
-        <Check label="Include expunged galleries" checked={settings.includeExpunged} disabled={!preferencesReady} onChange={(value) => change('includeExpunged', value, () => form.setFieldValue('includeExpunged', value))} />
-        <Check label="Prefer the original gallery title" checked={settings.preferOriginalTitle} disabled={!preferencesReady} onChange={(value) => change('preferOriginalTitle', value, () => form.setFieldValue('preferOriginalTitle', value))} />
-        <Check label="Include uploader and upload time" checked={settings.additionalTags} disabled={!preferencesReady} onChange={(value) => change('additionalTags', value, () => form.setFieldValue('additionalTags', value))} />
+        <Check label="Try cover search first, then fall back to title" checked={settings.useThumbnails} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('useThumbnails', value))} />
+        <Check label="Use a bracketed filename number as gallery ID" checked={settings.searchGid} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('searchGid', value))} />
+        <Check label="Include expunged galleries" checked={settings.includeExpunged} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('includeExpunged', value))} />
+        <Check label="Prefer the original gallery title" checked={settings.preferOriginalTitle} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('preferOriginalTitle', value))} />
+        <Check label="Include uploader and upload time" checked={settings.additionalTags} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('additionalTags', value))} />
       </div>
       <Field label="Wait between books in a batch (seconds)">
         <Input
@@ -173,7 +173,7 @@ export function EhSettings() {
           value={settings.interval}
           onChange={(event) => {
             const interval = event.target.value === '' ? 0 : Number(event.target.value);
-            change('interval', interval, () => form.setFieldValue('interval', interval));
+            change(() => form.setFieldValue('interval', interval));
           }}
         />
       </Field>
@@ -193,7 +193,7 @@ export function EhSettings() {
         label="Send configured cookies to public e-hentai.org searches"
         checked={settings.sendCookiesToEHentai}
         disabled={!preferencesReady}
-        onChange={(value) => change('sendCookiesToEHentai', value, () => form.setFieldValue('sendCookiesToEHentai', value))}
+        onChange={(value) => change(() => form.setFieldValue('sendCookiesToEHentai', value))}
       />
       <p className="text-xs text-stone-500">
         This opt-in applies only to searches on e-hentai.org. Cookies are write-only and are never returned to the desktop.

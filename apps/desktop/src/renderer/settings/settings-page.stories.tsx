@@ -73,9 +73,6 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       || scenario === 'Mapping malformed URL'
       ? { ...sampleConfig, connection: inactiveConnection }
       : sampleConfig;
-    const ehSettings = scenario === 'Gallery Preferences And Credentials'
-      ? sampleEhSettings
-      : ehDefaults;
 
     store.set(desktopConfigAtom, config);
     store.set(desktopConfigStatusAtom, 'ready');
@@ -97,7 +94,7 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       connectionInitialized: scenario === 'Connection',
     });
     store.set(ehDraftAtom, {
-      ehSettings,
+      ehDirty: {},
       ehBaseline: sampleEhSettings,
       ehOrigin: origin,
     });

@@ -1,11 +1,10 @@
 import { atom } from 'jotai';
 import type { EhSettingsValues } from '../domain/library-state.js';
-import { rebaseEhSettingsDraft } from '../domain/library-state.js';
 
 export type EhDraft = {
-  ehSettings: EhSettingsValues;
-  ehBaseline: EhSettingsValues;
   ehOrigin: string;
+  ehBaseline: EhSettingsValues;
+  ehDirty: Partial<EhSettingsValues>;
 };
 
 export const ehDefaults: EhSettingsValues = {
@@ -20,39 +19,24 @@ export const ehDefaults: EhSettingsValues = {
   sendCookiesToEHentai: false,
 };
 
+export const ehSettingFields = [
+  'site',
+  'language',
+  'useThumbnails',
+  'searchGid',
+  'preferOriginalTitle',
+  'additionalTags',
+  'includeExpunged',
+  'interval',
+  'sendCookiesToEHentai',
+] as const satisfies ReadonlyArray<keyof EhSettingsValues>;
+
 export const ehDraftAtom = atom<EhDraft>({
-  ehSettings: ehDefaults,
-  ehBaseline: ehDefaults,
   ehOrigin: '',
+  ehBaseline: ehDefaults,
+  ehDirty: {},
 });
 
-export function resetEhDraftForOrigin(origin: string, values = ehDefaults): EhDraft {
-  return { ehSettings: values, ehBaseline: values, ehOrigin: origin };
-}
-
-export function ehSettingsDraftIsDirty(current: EhDraft): boolean {
-  return !sameValues(current.ehSettings, current.ehBaseline);
-}
-
-export function adoptEhSettingsQuery(current: EhDraft, origin: string, values: EhSettingsValues): EhDraft {
-  if ((current.ehOrigin && current.ehOrigin !== origin) || ehSettingsDraftIsDirty(current)) { return current; }
-  return resetEhDraftForOrigin(origin, values);
-}
-
-export function reconcileEhSaveResult(
-  current: EhDraft,
-  activeOrigin: string,
-  resultOrigin: string,
-  submitted: EhSettingsValues,
-  updated: EhSettingsValues,
-  clearCredentials = false,
-): EhDraft {
-  if (clearCredentials || activeOrigin !== resultOrigin || current.ehOrigin !== resultOrigin) { return current; }
-  const ehSettings = rebaseEhSettingsDraft(current.ehSettings, submitted, updated);
-  if (sameValues(ehSettings, current.ehSettings) && sameValues(updated, current.ehBaseline)) { return current; }
-  return { ehSettings, ehBaseline: updated, ehOrigin: resultOrigin };
-}
-
-function sameValues(left: EhSettingsValues, right: EhSettingsValues): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+export function resetEhDraftForOrigin(origin: string, baseline = ehDefaults): EhDraft {
+  return { ehOrigin: origin, ehBaseline: baseline, ehDirty: {} };
 }
