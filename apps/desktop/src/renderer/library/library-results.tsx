@@ -4,7 +4,7 @@ import { useAtom, useAtomValue, useStore } from 'jotai';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
 import { bookDetailSessionAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { activateBookSelection, confirmBookDetailDraftDiscard } from '../detail/book-detail-actions.js';
-import { libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
+import { addLibraryTagFilter, libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { entriesQueryOptions } from '../domain/query-options.js';
@@ -20,9 +20,9 @@ export function LibraryEmptyState({ connected, offset }: { connected: boolean; o
   </div>;
 }
 
-export function LibraryBookCard({ entry, selected, active, disabled, onToggle, onSelect, coverSrc }: {
+export function LibraryBookCard({ entry, selected, active, disabled, onToggle, onSelect, onTagClick, coverSrc }: {
   entry: LibraryListEntry; selected: boolean; active?: boolean; disabled: boolean;
-  onToggle: () => void; onSelect: () => void;
+  onToggle: () => void; onSelect: () => void; onTagClick: (tag: string) => void;
   coverSrc?: string;
 }) {
   return <article className={`overflow-hidden rounded-xl border bg-white ${active ? 'border-primary ring-2 ring-primary' : 'border-[#e8e4de]'}`}>
@@ -36,10 +36,15 @@ export function LibraryBookCard({ entry, selected, active, disabled, onToggle, o
         {entry.ehBindSource === 'auto' && <Badge>Auto-matched</Badge>}
         {entry.indexError && <Badge>Index failed</Badge>}
         {entry.status === 'missing' && <Badge>Missing</Badge>}
-        {!!entry.tags?.length && <div className="text-xs leading-[normal] text-muted-foreground">{entry.tags.slice(0, 4).join(' · ')}{entry.tags.length > 4 ? ` · +${entry.tags.length - 4}` : ''}</div>}
         <div className="text-xs leading-[normal] text-muted-foreground">{!entry.coverKey && entry.pageCount === 0 && entry.indexError ? 'Indexing failed' : `${entry.pageCount} pages`} · Opened {entry.openCount}×</div>
       </div>
     </button>
+    {!!entry.tags?.length && <div className="flex flex-wrap items-center gap-1 px-[11px] pb-[11px]" aria-label="Filter by tag">
+      {entry.tags.slice(0, 4).map((tag) => <Button key={tag} type="button" variant="outline" size="xs"
+        className="h-auto max-w-full whitespace-normal rounded-full px-2 py-1 text-[11px] leading-tight"
+        aria-label={`Filter by ${tag}`} onClick={(event) => { event.stopPropagation(); onTagClick(tag); }}>{tag}</Button>)}
+      {entry.tags.length > 4 && <span className="text-xs text-muted-foreground">+{entry.tags.length - 4}</span>}
+    </div>}
   </article>;
 }
 
@@ -76,7 +81,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
       : entriesQuery.isPending && connected ? <div className="p-[50px] text-center text-muted-foreground" role="status">Loading library…</div>
       : !connected || entries.length === 0 ? <LibraryEmptyState connected={connected} offset={offset} />
       : <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-[17px]" aria-busy={entriesQuery.isFetching}>
-        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} />)}
+        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => addLibraryTagFilter(store, tag)} />)}
       </div>}
 
     {(total > 0 || offset > 0) && <div className="flex items-center justify-end gap-[10px] py-4">
