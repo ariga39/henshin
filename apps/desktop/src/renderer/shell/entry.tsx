@@ -61,6 +61,7 @@ function App() {
   }, [setConfig, setConfigStatus, setError]);
   const serverOrigin = serverOriginFromUrl(config.connection.url);
   const previousServerOrigin = useRef(serverOrigin);
+  const lastLibrarySearch = useRef(defaultLibrarySearch);
   const resetLibrarySearchOnReturn = useRef(false);
   const connection = {
     serverOrigin,
@@ -69,11 +70,19 @@ function App() {
     readers: config.readers,
   };
   const navigateToTab = (nextPath: typeof views[number]['path']) => {
-    void router.navigate({ to: nextPath });
+    if (nextPath === '/library') {
+      void router.navigate({ to: nextPath, search: lastLibrarySearch.current });
+    } else {
+      void router.navigate({ to: nextPath });
+    }
   };
+  useEffect(() => {
+    if (pathname === '/library') { lastLibrarySearch.current = validateLibrarySearch(location.search); }
+  }, [location.search, pathname]);
   useEffect(() => {
     if (previousServerOrigin.current && previousServerOrigin.current !== serverOrigin) {
       previousServerOrigin.current = serverOrigin;
+      lastLibrarySearch.current = defaultLibrarySearch;
       if (pathname === '/library') {
         void router.navigate({ to: '/library', search: defaultLibrarySearch, replace: true });
       } else {

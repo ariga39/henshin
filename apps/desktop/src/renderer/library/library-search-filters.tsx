@@ -12,11 +12,20 @@ export function LibrarySearchFilters({ serverOrigin, connected, search, location
 }) {
   const currentLocationKey = locationKey ?? '';
   const searchEdit = useRef<{ committed: boolean } | null>(null);
+  const pendingDraftQuery = useRef<string | null>(null);
   const [draftSearch, setDraftSearch] = useState({ appliedQuery: search.q, value: search.q, locationKey: currentLocationKey });
-  if (draftSearch.locationKey !== currentLocationKey) {
-    setDraftSearch(historyTraversalKey === currentLocationKey || draftSearch.appliedQuery !== search.q
-      ? { appliedQuery: search.q, value: search.q, locationKey: currentLocationKey }
-      : { ...draftSearch, locationKey: currentLocationKey });
+  if (draftSearch.locationKey !== currentLocationKey || draftSearch.appliedQuery !== search.q) {
+    const historyTraversal = historyTraversalKey === currentLocationKey;
+    const queryChanged = draftSearch.appliedQuery !== search.q;
+    const ownNavigation = !historyTraversal && queryChanged && pendingDraftQuery.current === search.q;
+    if (historyTraversal || queryChanged) {
+      pendingDraftQuery.current = null;
+      setDraftSearch(ownNavigation
+        ? { ...draftSearch, appliedQuery: search.q, locationKey: currentLocationKey }
+        : { appliedQuery: search.q, value: search.q, locationKey: currentLocationKey });
+    } else {
+      setDraftSearch({ ...draftSearch, locationKey: currentLocationKey });
+    }
   }
   const searchText = draftSearch.appliedQuery === search.q ? draftSearch.value : search.q;
   const setSearchText = (value: string) => {
@@ -31,6 +40,7 @@ export function LibrarySearchFilters({ serverOrigin, connected, search, location
     if (q === search.q) { return; }
     const replace = searchEdit.current?.committed ?? false;
     if (searchEdit.current) { searchEdit.current.committed = true; }
+    pendingDraftQuery.current = q;
     onChange({ q, offset: 0 }, replace);
   }, [onChange, search.q]);
 
