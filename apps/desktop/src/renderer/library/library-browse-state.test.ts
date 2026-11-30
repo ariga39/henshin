@@ -38,19 +38,34 @@ void test('library search parsing preserves numeric text, boolean text, repeats,
   });
 });
 
+void test('book selection is typed route search and leaves the library filters intact', () => {
+  const search = validateLibrarySearch({ q: 'cat', includeTags: ['artist:one'], offset: '100', book: 'book-1' });
+  assert.deepEqual(search, { ...defaultLibrarySearch, q: 'cat', includeTags: ['artist:one'], offset: 100, book: 'book-1' });
+  const params = new URLSearchParams(stringifyLibrarySearch(search).slice(1));
+  assert.equal(params.get('book'), 'book-1');
+  assert.equal(params.get('q'), 'cat');
+  assert.deepEqual(params.getAll('includeTags'), ['artist:one']);
+  const closed = { ...search, book: undefined };
+  const closedParams = new URLSearchParams(stringifyLibrarySearch(closed).slice(1));
+  assert.equal(closedParams.has('book'), false);
+  assert.equal(closedParams.get('q'), 'cat');
+  assert.deepEqual(closedParams.getAll('includeTags'), ['artist:one']);
+  assert.equal(closedParams.get('offset'), '100');
+});
+
 void test('library deep links load and browser history restores the selected page', async () => {
   const rootRoute = createRootRoute();
   const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: '/library', validateSearch: validateLibrarySearch });
   const router = createRouter({
     routeTree: rootRoute.addChildren([libraryRoute]),
-    history: createMemoryHistory({ initialEntries: ['/library?q=12345&includeTags=true&includeTags=artist%3Atwo&offset=100'] }),
+    history: createMemoryHistory({ initialEntries: ['/library?q=12345&includeTags=true&includeTags=artist%3Atwo&offset=100&book=book-0'] }),
     parseSearch: parseLibrarySearch,
     stringifySearch: stringifyLibrarySearch,
   });
   await router.load();
   const librarySearch = () => router.state.matches.find((match) => match.routeId === '/library')?.search;
   assert.deepEqual(librarySearch(), {
-    ...defaultLibrarySearch, q: '12345', includeTags: ['true', 'artist:two'], offset: 100,
+    ...defaultLibrarySearch, q: '12345', includeTags: ['true', 'artist:two'], offset: 100, book: 'book-0',
   });
   assert.deepEqual(new URLSearchParams(router.state.location.searchStr).getAll('includeTags'), ['true', 'artist:two']);
 
@@ -60,6 +75,19 @@ void test('library deep links load and browser history restores the selected pag
   assert.equal(librarySearch()?.offset, 200);
   router.history.back();
   await router.load();
+  assert.equal(librarySearch()?.offset, 100);
+  assert.equal(librarySearch()?.book, 'book-0');
+  router.history.push(router.buildLocation({ to: '/library', search: (previous) => ({ ...defaultLibrarySearch, ...previous, book: 'book-1' }) }).href);
+  await router.load();
+  assert.equal(librarySearch()?.book, 'book-1');
+  assert.equal(librarySearch()?.offset, 100);
+  router.history.back();
+  await router.load();
+  assert.equal(librarySearch()?.offset, 100);
+  assert.equal(librarySearch()?.book, 'book-0');
+  router.history.forward();
+  await router.load();
+  assert.equal(librarySearch()?.book, 'book-1');
   assert.equal(librarySearch()?.offset, 100);
 });
 

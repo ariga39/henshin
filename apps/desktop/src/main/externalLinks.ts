@@ -33,11 +33,11 @@ export type ExternalNavigationContents = {
 };
 
 function isAppRoute(url: string, appUrl: string): boolean {
-  return url === appUrl
-    || url === `${appUrl}#/`
-    || url === `${appUrl}#/library`
-    || url === `${appUrl}#/roots`
-    || url === `${appUrl}#/settings`;
+  const hashIndex = url.indexOf('#');
+  const documentUrl = hashIndex < 0 ? url : url.slice(0, hashIndex);
+  const route = hashIndex < 0 ? '' : url.slice(hashIndex + 1);
+  return documentUrl === appUrl
+    && (route === '' || route === '/' || /^\/(?:library|roots|settings)(?:\?[^#]*)?$/.test(route));
 }
 
 export function installExternalNavigationPolicy(

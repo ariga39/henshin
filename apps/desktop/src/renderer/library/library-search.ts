@@ -13,6 +13,7 @@ export type LibrarySearch = {
   ehBindSource: '' | 'auto';
   unbound: boolean;
   hasIndexError: boolean;
+  book?: string;
 };
 
 type LibrarySearchInput = {
@@ -43,7 +44,7 @@ export function validateLibrarySearch(search: LibrarySearchInput): LibrarySearch
   const offsetValue = search.offset;
   const offset = typeof offsetValue === 'number' ? offsetValue
     : typeof offsetValue === 'string' && /^\d+$/.test(offsetValue) ? Number(offsetValue) : 0;
-  return {
+  const result: LibrarySearch = {
     q: text(search.q),
     includeTags: strings(search.includeTags),
     excludeTags: strings(search.excludeTags),
@@ -56,12 +57,15 @@ export function validateLibrarySearch(search: LibrarySearchInput): LibrarySearch
     unbound: search.ehBindSource !== 'auto' && (search.unbound === true || search.unbound === 'true'),
     hasIndexError: search.hasIndexError === true || search.hasIndexError === 'true',
   };
+  if (typeof search.book === 'string' && search.book.length > 0) { result.book = search.book; }
+  return result;
 }
 
 export function parseLibrarySearch(searchString: string): LibrarySearchInput {
   const params = new URLSearchParams(searchString.startsWith('?') ? searchString.slice(1) : searchString);
   return {
     q: params.get('q') ?? undefined,
+    book: params.get('book') ?? undefined,
     includeTags: params.getAll('includeTags'),
     excludeTags: params.getAll('excludeTags'),
     rootId: params.get('rootId') ?? undefined,
