@@ -4,6 +4,7 @@ import type { DesktopBridge } from '../shared/ipc.js';
 contextBridge.exposeInMainWorld('henshin', {
   getConfig: () => ipcRenderer.invoke('config:get'),
   saveConfig: config => ipcRenderer.invoke('config:save', config),
+  testConnection: connection => ipcRenderer.invoke('connection:test', connection),
   request: <T>(endpoint: string, method?: string, body?: unknown): Promise<T> => ipcRenderer.invoke('api:request', endpoint, method, body),
   chooseDirectory: () => ipcRenderer.invoke('dialog:directory'),
   chooseExecutable: () => ipcRenderer.invoke('dialog:executable'),

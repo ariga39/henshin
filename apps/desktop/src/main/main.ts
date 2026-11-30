@@ -7,6 +7,7 @@ import type { DesktopConfig } from './config.js';
 import type { EntryToOpen } from '../shared/ipc.js';
 import type { WebContents } from 'electron';
 import { createConfigIpcHandlers } from './config-ipc.js';
+import { registerConnectionIpcHandler } from './connection-ipc.js';
 import { installExternalNavigationPolicy } from './externalLinks.js';
 import { request } from './api.js';
 import { createCoverRequestHandler } from './coverProtocol.js';
@@ -119,6 +120,7 @@ async function startApplication() {
   const configHandlers = createConfigIpcHandlers(() => config, next => { config = next; }, persist);
   ipcMain.handle('config:get', configHandlers['config:get']);
   ipcMain.handle('config:save', configHandlers['config:save']);
+  registerConnectionIpcHandler(ipcMain, () => config);
   ipcMain.handle('root:map', configHandlers['root:map']);
   ipcMain.handle('reader:save', configHandlers['reader:save']);
   ipcMain.handle('api:request', async (_event, endpoint: string, method: string = 'GET', body?: unknown) => {

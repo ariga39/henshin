@@ -19,6 +19,8 @@ export type DesktopConfigInput = {
   readers: Array<ReaderProfile>;
 };
 
+export type TestConnectionInput = { url: string; token: string };
+
 export type EntryToOpen = {
   id: string;
   readerId?: string;
@@ -35,6 +37,7 @@ export type ReaderOpenResult = {
 export interface DesktopBridge {
   getConfig(): Promise<DesktopConfigView>;
   saveConfig(config: DesktopConfigInput): Promise<DesktopConfigView>;
+  testConnection(connection: TestConnectionInput): Promise<{ serverId: string; version: string }>;
   request<T>(endpoint: string, method?: string, body?: unknown): Promise<T>;
   chooseDirectory(): Promise<string | null>;
   chooseExecutable(): Promise<string | null>;
