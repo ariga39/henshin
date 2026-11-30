@@ -17,10 +17,12 @@ export const libraryPageSize = 100;
 
 export type GalleryBindingFilter = 'all' | 'auto' | 'unbound';
 
-export function galleryBindingFilters(selection: GalleryBindingFilter): {
+export type GalleryBindingFilters = {
   ehBindSource: '' | 'auto';
   unbound: boolean;
-} {
+};
+
+export function galleryBindingFilters(selection: GalleryBindingFilter): GalleryBindingFilters {
   return {
     ehBindSource: selection === 'auto' ? 'auto' : '',
     unbound: selection === 'unbound',

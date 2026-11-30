@@ -5,7 +5,8 @@ import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAt
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { rootsQueryOptions, tagsQueryOptions } from '../domain/query-options.js';
-import { galleryBindingFilters, isComposingEnter, type GalleryBindingFilter } from '../domain/library-state.js';
+import { galleryBindingFilters, isComposingEnter } from '../domain/library-state.js';
+import type { GalleryBindingFilter } from '../domain/library-state.js';
 
 export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
   const queryClient = useQueryClient();

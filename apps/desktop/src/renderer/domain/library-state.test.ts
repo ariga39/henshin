@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
-import type { EhSettingsValues } from './library-state.js';
+import type { EhSettingsValues, LibraryFilters } from './library-state.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
   const query = new URLSearchParams(libraryQuery({
@@ -31,19 +31,17 @@ void test('gallery binding filter selections are mutually exclusive', () => {
   assert.deepEqual(galleryBindingFilters('unbound'), { ehBindSource: '', unbound: true });
   assert.deepEqual(galleryBindingFilters('all'), { ehBindSource: '', unbound: false });
 
-  const baseFilters = {
+  const baseFilters: Omit<LibraryFilters, 'ehBindSource' | 'unbound'> = {
     q: '', includeTags: [], excludeTags: [], rootId: '', status: 'active', sort: 'added', limit: 100, offset: 0,
   };
   const autoSelection = galleryBindingFilters('auto');
   const unboundSelection = galleryBindingFilters('unbound');
-  const autoQuery = new URLSearchParams(libraryQuery({
-    ...baseFilters,
-    ...(autoSelection.ehBindSource === 'auto' ? { ehBindSource: autoSelection.ehBindSource } : {}),
-    unbound: autoSelection.unbound,
-  }));
-  const unboundQuery = new URLSearchParams(libraryQuery({
-    ...baseFilters, unbound: unboundSelection.unbound,
-  }));
+  const autoFilters: LibraryFilters = { ...baseFilters, unbound: autoSelection.unbound };
+  if (autoSelection.ehBindSource) { autoFilters.ehBindSource = autoSelection.ehBindSource; }
+  const unboundFilters: LibraryFilters = { ...baseFilters, unbound: unboundSelection.unbound };
+  if (unboundSelection.ehBindSource) { unboundFilters.ehBindSource = unboundSelection.ehBindSource; }
+  const autoQuery = new URLSearchParams(libraryQuery(autoFilters));
+  const unboundQuery = new URLSearchParams(libraryQuery(unboundFilters));
   assert.equal(autoQuery.get('ehBindSource'), 'auto');
   assert.equal(autoQuery.has('unbound'), false);
   assert.equal(unboundQuery.has('ehBindSource'), false);
