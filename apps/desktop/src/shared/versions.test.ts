@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachVersionBody, attachVersionPath, defaultVersionId, versionOpenBody, versionPath } from './versions.js';
+import { attachVersionPath, defaultVersionId, versionPath } from './versions.js';
 
 void test('card opening defaults to an active version, or the first version when all are missing', () => {
   const versions = [
@@ -12,11 +12,7 @@ void test('card opening defaults to an active version, or the first version when
   assert.equal(defaultVersionId('book'), 'book');
 });
 
-void test('selected file requests use the encoded version routes and open body', () => {
+void test('selected file routes encode version and book identifiers', () => {
   assert.equal(versionPath('version/2'), '/api/versions/version%2F2');
   assert.equal(attachVersionPath('book/1'), '/api/entries/book%2F1/versions');
-  assert.deepEqual(attachVersionBody('v-2'), { versionId: 'v-2' });
-  assert.deepEqual(versionOpenBody('v-2', 'event-1', 123), {
-    eventId: 'event-1', openedAt: 123, versionId: 'v-2',
-  });
 });

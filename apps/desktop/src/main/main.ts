@@ -12,7 +12,6 @@ import { request } from './api.js';
 import { createCoverRequestHandler } from './coverProtocol.js';
 import { resolveLocalPath } from './paths.js';
 import { launchReader } from './reader.js';
-import { versionOpenBody } from '../shared/versions.js';
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'henshin-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
 let config: DesktopConfig;
@@ -147,7 +146,11 @@ async function startApplication() {
         `/api/entries/${encodeURIComponent(entry.id)}/open`,
         {
           method: 'POST',
-          body: JSON.stringify(versionOpenBody(entry.versionId, randomUUID(), Math.floor(Date.now() / 1000))),
+          body: JSON.stringify({
+            eventId: randomUUID(),
+            openedAt: Math.floor(Date.now() / 1000),
+            versionId: entry.versionId,
+          }),
         },
       );
       return {
