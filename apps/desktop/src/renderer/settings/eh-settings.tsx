@@ -1,5 +1,6 @@
 import { useForm, useStore } from '@tanstack/react-form';
-import { useSaveEhSettings, useEhSettings } from '../api/gallery.js';
+import { useIsMutating } from '@tanstack/react-query';
+import { ehSettingsSaveMutationKey, useSaveEhSettings, useEhSettings } from '../api/gallery.js';
 import { useAtom, useAtomValue } from 'jotai';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -17,7 +18,9 @@ export function EhSettings() {
   const origin = getServerOrigin(config.connection.url);
   const connected = Boolean(origin && config.connection.tokenConfigured);
   const settingsQuery = useEhSettings(origin, connected);
-  const saveSettings = useSaveEhSettings();
+  const saveSettings = useSaveEhSettings(origin);
+  const pendingSaves = useIsMutating({ mutationKey: ehSettingsSaveMutationKey(origin) });
+  const savePending = saveSettings.isPending || pendingSaves > 0;
   const [draft, setDraft] = useAtom(ehDraftAtom);
   const [cookie, setCookie] = useState('');
   const [message, setMessage] = useState('');
@@ -74,15 +77,15 @@ export function EhSettings() {
       ? { ...draftRef.current.ehDirty }
       : {};
     Object.assign(dirty, dirtyValuesFromForm());
-    restoreServerSettings(ehValues(loadedSettings), dirty, origin, form.state.isSubmitting);
-  }, [dirtyValuesFromForm, form, origin, restoreServerSettings, settingsQuery.data]);
+    restoreServerSettings(ehValues(loadedSettings), dirty, origin, form.state.isSubmitting || savePending);
+  }, [dirtyValuesFromForm, form, origin, restoreServerSettings, savePending, settingsQuery.data]);
 
   const change = (field: keyof EhSettingsValues, value: EhSettingsValues[keyof EhSettingsValues], updateForm: () => void) => {
     const baseline = draftRef.current.ehOrigin === origin
       ? draftRef.current.ehBaseline
       : (form.options.defaultValues ?? ehDefaults);
     updateForm();
-    if (shouldResetEhSettingField(field, value, baseline, saveSettings.isPending)) {
+    if (shouldResetEhSettingField(field, value, baseline, savePending)) {
       form.resetField(field);
     }
     rememberDraft({

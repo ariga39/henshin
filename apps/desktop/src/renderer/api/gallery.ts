@@ -15,6 +15,8 @@ export function refreshEhSettingsAfterSave(client: ReturnType<typeof useQueryCli
   return client.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey, exact: true });
 }
 
+export const ehSettingsSaveMutationKey = (origin: string) => ['server', origin, 'settings', 'eh', 'save'] as const;
+
 export { ehSettingsQueryOptions } from './queries.js';
 
 export function useEhSettings(origin: string, enabled = Boolean(origin)) {
@@ -182,9 +184,10 @@ export function useGalleryRequests() {
   return { lookup, bind, unbind, refresh };
 }
 
-export function useSaveEhSettings() {
+export function useSaveEhSettings(origin: string) {
   const client = useQueryClient();
   return useMutation<EhSettings, Error, { origin: string; body: unknown }>({
+    mutationKey: ehSettingsSaveMutationKey(origin),
     mutationFn: (variables: { origin: string; body: unknown }) => window.henshin.request('/api/settings/eh', 'PUT', variables.body),
     onSettled: async (_updated, error, { origin: requestOrigin, body }) => {
       await refreshEhSettingsAfterSave(client, requestOrigin);
