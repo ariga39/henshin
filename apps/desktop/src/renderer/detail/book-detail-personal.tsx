@@ -1,63 +1,25 @@
-import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useAtom, useSetAtom, useStore } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Textarea } from '../../components/ui/textarea.js';
-import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import { entryDraftAtom } from './book-detail-state.js';
+import { detailBusyAtom, detailBusyScope, entryDraftAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
-import { effectiveTagOrigins, entryDraft, entryPatch, entryPath, updateEntryDraft, isComposingEnter } from '../domain/library-state.js';
-import { entriesQueryPrefix, entryDetailQueryKey, tagsQueryKey } from '../domain/query-options.js';
+import { effectiveTagOrigins, entryDraft, entryPatch, updateEntryDraft, isComposingEnter } from '../domain/library-state.js';
+import { useSavePersonalEntry } from '../api/books.js';
 import { addLibraryTagFilter } from '../library/library-browse-state.js';
-import type { LibraryEntry } from '../domain/query-options.js';
-
-const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
-const call = <T,>(path: string, method: string, body?: unknown) => window.henshin.request<T>(path, method, body);
+import type { LibraryEntry } from '../api/queries.js';
 
 export function BookDetailPersonal({ origin, book, version }: { origin: string; book: LibraryEntry; version: LibraryEntry }) {
-  const client = useQueryClient();
   const store = useStore();
   const [draft, setDraft] = useAtom(entryDraftAtom);
-  const setError = useSetAtom(errorAtom);
-  const setNotice = useSetAtom(noticeAtom);
   const [tagInput, setTagInput] = useState('');
-  const saving = useIsMutating({ mutationKey: ['book-detail-save', origin, book.id], exact: true }) > 0;
-  const attaching = useIsMutating({ mutationKey: ['book-detail-attach', origin, book.id], exact: true }) > 0;
-  const mutation = useMutation({
-    mutationKey: ['book-detail-save', origin, book.id],
-    mutationFn: ({ action, patch }: { action: ReturnType<typeof captureBookDetailAction>; patch: ReturnType<typeof entryPatch> }) => {
-      if (!isCurrentBookDetailAction(store, action)) { throw new Error('The selected book changed before its details were saved.'); }
-      return call<LibraryEntry>(entryPath(action.entryId), 'PATCH', patch);
-    },
-    onSuccess: async (updated, variables) => {
-      const key = entryDetailQueryKey(variables.action.origin, variables.action.entryId);
-      await client.cancelQueries({ queryKey: key, exact: true });
-      if (!isCurrentBookDetailAction(store, variables.action)) {
-        await Promise.all([
-          client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.action.origin) }),
-          client.invalidateQueries({ queryKey: tagsQueryKey(variables.action.origin) }),
-          client.invalidateQueries({ queryKey: key, exact: true }),
-        ]);
-        return;
-      }
-      client.setQueryData(key, (current: LibraryEntry | undefined) =>
-        current ? { ...updated, versions: current.versions } : updated,
-      );
-      setDraft(entryDraft(updated));
-      setError('');
-      setNotice('Personal details saved.');
-      await Promise.all([
-        client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.action.origin) }),
-        client.invalidateQueries({ queryKey: tagsQueryKey(variables.action.origin) }),
-      ]);
-    },
-    onError: (cause, variables) => {
-      if (isCurrentBookDetailAction(store, variables.action)) { setError(errorMessage(cause)); }
-    },
-  });
+  const busyState = useAtomValue(detailBusyAtom)[detailBusyScope(origin, book.id)];
+  const saving = Boolean(busyState?.save);
+  const attaching = Boolean(busyState?.attach);
+  const mutation = useSavePersonalEntry();
   if (!draft || draft.entryId !== book.id) { return null; }
   const disabled = saving || attaching;
   const tags = effectiveTagOrigins({ ehTags: version.ehTags ?? [], localTags: draft.localTags, hiddenTags: draft.hiddenTags });
@@ -70,7 +32,8 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
   const save = () => {
     const patch = entryPatch(draft);
     if (Object.keys(patch).length) {
-      mutation.mutate({ action: captureBookDetailAction(store, origin, book.id), patch });
+      const action = captureBookDetailAction(store, origin, book.id);
+      mutation.mutate({ action: { origin: action.origin, entryId: action.entryId, isCurrent: () => isCurrentBookDetailAction(store, action) }, patch });
     }
   };
 

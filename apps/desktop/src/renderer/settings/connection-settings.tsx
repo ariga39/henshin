@@ -1,4 +1,3 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -7,7 +6,7 @@ import { Input } from '@/components/ui/input';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { canChangeServer, connectionDraftAtom, refreshOptionalEhSettings } from './connection-settings-state.js';
 import { sameServerOrigin } from '../domain/library-state.js';
-import { ehSettingsQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
+import { useServerCache, useServerHealth } from '../api/connection.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
 import { resetEhLookupBatchForServerSwitch } from '../library/eh-batch-runner.js';
 import { resetLibraryBrowseState } from '../library/library-browse-state.js';
@@ -16,7 +15,8 @@ import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-confi
 import { errorMessage, Field } from './settings-common.js';
 
 export function ConnectionSettings() {
-  const queryClient = useQueryClient();
+  const serverCache = useServerCache();
+  const healthCheck = useServerHealth();
   const store = useStore();
   const setNotice = useSetAtom(noticeAtom);
   const setError = useSetAtom(errorAtom);
@@ -58,7 +58,7 @@ export function ConnectionSettings() {
       });
       if (!sameServer) {
         resetEhLookupBatchForServerSwitch(store);
-        queryClient.removeQueries({ queryKey: ['server'] });
+        serverCache.reset();
         resetBookDetailState(store);
         resetLibraryBrowseState(store);
         resetRootState(store);
@@ -67,15 +67,14 @@ export function ConnectionSettings() {
       setDraft((current) => ({ ...current, connectionUrl: saved.connection.url }));
       setToken('');
 
-      const result = await window.henshin.request<{ serverId: string; version: string }>('/api/health');
+      const result = await healthCheck.mutateAsync();
       if (generation !== requestGeneration.current) { return; }
       setHealth(`Connected to ${result.serverId} · v${result.version}`);
       setNotice('Connection tested successfully.');
 
       const origin = new URL(saved.connection.url).origin;
-      void queryClient.invalidateQueries({ queryKey: rootsQueryOptions(origin).queryKey })
-        .catch((error: unknown) => setError(errorMessage(error)));
-      await refreshOptionalEhSettings(() => queryClient.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey }));
+      void serverCache.refreshRoots(origin).catch((error: unknown) => setError(errorMessage(error)));
+      await refreshOptionalEhSettings(() => serverCache.refreshEhSettings(origin));
     } catch (error) {
       if (generation === requestGeneration.current) {
         setHealth('');

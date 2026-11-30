@@ -1,5 +1,4 @@
 import React, { useEffect } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
 import { bookDetailSessionAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
@@ -7,8 +6,8 @@ import { activateBookSelection, captureBookDetailOriginAction, confirmBookDetail
 import { addLibraryTagFilter, libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
-import { entriesQueryOptions } from '../domain/query-options.js';
-import type { LibraryListEntry } from '../domain/query-options.js';
+import { useEntries } from '../api/books.js';
+import type { LibraryListEntry } from '../api/queries.js';
 import { effectiveTitle, libraryPageSize } from '../domain/library-state.js';
 import { coverUrl } from '../../shared/coverUrl.js';
 import { useOpenBook } from '../detail/use-open-book.js';
@@ -62,7 +61,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
   const batchProgress = useAtomValue(ehBatchProgressAtom);
   const filters = useAtomValue(libraryCurrentFiltersAtom);
   const [offset, setOffset] = useAtom(libraryOffsetAtom);
-  const entriesQuery = useQuery({ ...entriesQueryOptions(serverOrigin, filters), enabled: connected && Boolean(serverOrigin), placeholderData: keepPreviousData });
+  const entriesQuery = useEntries(serverOrigin, filters, connected, true);
   const entries = entriesQuery.data?.entries ?? [];
   const total = entriesQuery.data?.total ?? 0;
 

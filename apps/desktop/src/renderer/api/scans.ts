@@ -1,0 +1,23 @@
+import { useMemo } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useScans } from './roots.js';
+import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, fetchFreshQuery, tagsQueryKey } from './queries.js';
+import type { LibraryFilters } from '../domain/library-state.js';
+
+export { useScans };
+
+export function useScanRefresh(origin: string) {
+  const client = useQueryClient();
+  return useMemo(() => ({
+    refreshAfterScanSettle: (filters: LibraryFilters, selectedEntryId: string | null) => Promise.all([
+      fetchFreshQuery(client, entriesQueryOptions(origin, filters)),
+      ...(selectedEntryId ? [fetchFreshQuery(client, entryDetailQueryOptions(origin, selectedEntryId))] : []),
+      client.invalidateQueries({ queryKey: tagsQueryKey(origin) }),
+    ]),
+    refreshWhileScanRuns: (selectedEntryId: string | null) => Promise.all([
+      client.invalidateQueries({ queryKey: entriesQueryPrefix(origin) }),
+      ...(selectedEntryId ? [client.invalidateQueries({ queryKey: entryDetailQueryOptions(origin, selectedEntryId).queryKey })] : []),
+    ]),
+    refreshSelectedDetail: (entryId: string) => client.fetchQuery(entryDetailQueryOptions(origin, entryId)),
+  }), [client, origin]);
+}

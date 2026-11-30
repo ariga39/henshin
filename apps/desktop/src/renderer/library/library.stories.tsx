@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react';
 import { LibraryBookCard, LibraryEmptyState } from './library.js';
-import type { LibraryListEntry } from '../domain/query-options.js';
+import type { LibraryListEntry } from '../api/queries.js';
 
 const baseEntry: LibraryListEntry = {
   id: 'book-1', rootId: 'comics', relativePath: 'Manga/Blue Period Vol 01 (Digital).zip', status: 'active',

@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSaveEhSettings, useEhSettings } from '../api/gallery.js';
 import { useAtom, useAtomValue } from 'jotai';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -6,18 +6,17 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { ehSettingsUpdateBody } from '../domain/library-state.js';
 import type { EhSettingsValues } from '../domain/library-state.js';
-import { ehSettingsQueryKey, ehSettingsQueryOptions, entriesQueryPrefix, entryDetailsQueryPrefix } from '../domain/query-options.js';
-import type { EhSettings } from '../domain/query-options.js';
+import type { EhSettings } from '../api/queries.js';
 import { ehDefaults, ehDraftAtom, rebaseEhDraftForOrigin, resetEhDraftForOrigin } from './eh-settings-state.js';
 import { desktopConfigAtom } from '../shell/local-config-state.js';
 import { errorMessage, Field, Check } from './settings-common.js';
 
 export function EhSettings() {
-  const queryClient = useQueryClient();
   const config = useAtomValue(desktopConfigAtom);
   const origin = getServerOrigin(config.connection.url);
   const connected = Boolean(origin && config.connection.tokenConfigured);
-  const settingsQuery = useQuery({ ...ehSettingsQueryOptions(origin), enabled: connected });
+  const settingsQuery = useEhSettings(origin, connected);
+  const saveSettings = useSaveEhSettings();
   const [draft, setDraft] = useAtom(ehDraftAtom);
   const [cookie, setCookie] = useState('');
   const [message, setMessage] = useState('');
@@ -72,13 +71,8 @@ export function EhSettings() {
 
     setSaving(true);
     try {
-      const updated = await window.henshin.request<EhSettings>('/api/settings/eh', 'PUT', body);
+      const updated = await saveSettings.mutateAsync({ origin: requestOrigin, body });
       if (activeOrigin.current !== requestOrigin || generation.current !== requestGeneration) { return; }
-      queryClient.setQueryData(ehSettingsQueryKey(requestOrigin), updated);
-      if ('preferOriginalTitle' in body) {
-        await queryClient.invalidateQueries({ queryKey: entriesQueryPrefix(requestOrigin) });
-        await queryClient.invalidateQueries({ queryKey: entryDetailsQueryPrefix(requestOrigin) });
-      }
       setDraft((current) => rebaseEhDraftForOrigin(
         current,
         activeOrigin.current,
