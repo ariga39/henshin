@@ -1,4 +1,5 @@
 import { useForm } from '@tanstack/react-form';
+import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -17,6 +18,7 @@ import { errorMessage, Field } from './settings-common.js';
 
 type ConnectionValues = { connectionUrl: string; token: string };
 type Phase = 'idle' | 'testing' | 'saving';
+const connectionSaveMutationKey = ['device-config', 'connection-save'] as const;
 
 function originOf(url: string): string {
   try { return new URL(url).origin; }
@@ -24,6 +26,11 @@ function originOf(url: string): string {
 }
 
 export function ConnectionSettings() {
+  const connectionSave = useMutation({
+    mutationKey: connectionSaveMutationKey,
+    mutationFn: (candidate: { url: string; token: string }) => window.henshin.saveConnection(candidate),
+  });
+  const connectionSavePending = useIsMutating({ mutationKey: connectionSaveMutationKey }) > 0;
   const serverCache = useServerCache();
   const store = useStore();
   const setNotice = useSetAtom(noticeAtom);
@@ -49,7 +56,6 @@ export function ConnectionSettings() {
       setHealth('');
       const currentUrl = config.connection.url;
       const currentOrigin = originOf(currentUrl);
-      const sameServer = sameServerOrigin(currentUrl, value.connectionUrl);
       if (!canChangeServer(currentUrl, value.connectionUrl, () => confirmBookDetailDraftDiscard(store))) {
         return;
       }
@@ -68,9 +74,9 @@ export function ConnectionSettings() {
         if (!isCurrent()) { return; }
 
         setPhase('saving');
-        const saved = await window.henshin.saveConnection({ url: submitted.connectionUrl, token: submitted.token });
+        const saved = await connectionSave.mutateAsync({ url: submitted.connectionUrl, token: submitted.token });
 
-        if (!sameServer) {
+        if (!sameServerOrigin(activeOrigin.current, saved.connection.url)) {
           resetLibraryBatchState(store);
           serverCache.reset();
           resetBookDetailState(store);
@@ -131,7 +137,6 @@ export function ConnectionSettings() {
           <Input
             aria-label="Server URL"
             value={field.state.value}
-            disabled={phase === 'saving'}
             onChange={(event) => {
               invalidatePendingRequest();
               setDraft((current) => ({ ...current, connectionUrl: event.target.value, connectionInitialized: true }));
@@ -148,7 +153,6 @@ export function ConnectionSettings() {
             type="password"
             autoComplete="new-password"
             value={field.state.value}
-            disabled={phase === 'saving'}
             onChange={(event) => {
               invalidatePendingRequest();
               field.handleChange(event.target.value);
@@ -158,8 +162,8 @@ export function ConnectionSettings() {
         </Field>}
       </form.Field>
       <div className="flex flex-wrap items-center gap-3">
-        <Button disabled={phase !== 'idle'} onClick={() => void form.handleSubmit()}>
-          {phase === 'idle' ? 'Save and test connection' : phase === 'testing' ? 'Testing…' : 'Saving…'}
+        <Button disabled={phase !== 'idle' || connectionSavePending} onClick={() => void form.handleSubmit()}>
+          {phase === 'saving' || connectionSavePending ? 'Saving…' : phase === 'testing' ? 'Testing…' : 'Save and test connection'}
         </Button>
         {health && <span className="text-sm text-stone-600" role="status">{health}</span>}
       </div>
