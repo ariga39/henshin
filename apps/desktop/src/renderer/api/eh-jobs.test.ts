@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import { cancelEhJob, ehJobQueryKey, invalidateEhJobCachesOnce, rejectedEhJobStartNotice, startEhJob } from './eh-jobs.js';
 import { ehJobQueryOptions } from './eh-jobs.js';
+import { refreshActiveServerQueries } from './roots.js';
 import { entriesQueryPrefix, entryDetailsQueryPrefix, tagsQueryKey } from './queries.js';
 import type { EhJob } from './eh-jobs.js';
 
@@ -64,12 +65,36 @@ void test('recovers from a status-stripped 409 by fetching and attaching to the 
   try {
     const result = await startEhJob(client, 'http://server-a', ['book-1']);
     assert.deepEqual(result, { job, started: false, error: 'an E-Hentai job is already running' });
-    assert.equal(rejectedEhJobStartNotice(result.error), 'Your selected books did not start (an E-Hentai job is already running). The running batch is shown.');
+    assert.equal(rejectedEhJobStartNotice(result, job), 'Your selected books did not start (an E-Hentai job is already running). The running batch is shown.');
+    assert.equal(rejectedEhJobStartNotice(result, { ...job, status: 'completed' }), '');
+    assert.equal(rejectedEhJobStartNotice(result, { ...job, id: 'next-job' }), '');
     assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
     assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });
   } finally {
     if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
     else { Reflect.deleteProperty(globalThis, 'window'); }
+    client.clear();
+  }
+});
+
+void test('Library Refresh refetches the active EH job for the selected origin', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const origin = 'http://server-a';
+  let currentJob: EhJob | null = job;
+  let requests = 0;
+  const observer = new QueryObserver(client, {
+    ...ehJobQueryOptions(origin),
+    queryFn: async () => { requests += 1; return { job: currentJob }; },
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    await observer.refetch();
+    currentJob = { ...job, processed: 1 };
+    await refreshActiveServerQueries(client, origin);
+    assert.equal(requests, 2);
+    assert.deepEqual(observer.getCurrentResult().data, { job: currentJob });
+  } finally {
+    unsubscribe();
     client.clear();
   }
 });

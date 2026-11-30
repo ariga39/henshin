@@ -22,7 +22,7 @@ export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }
   const entries = entriesQuery.data?.entries ?? [];
   const busy = Boolean(batchProgress?.running);
   const actionError = startJob.error ?? cancelJob.error;
-  const rejectedStart = startJob.data?.started === false ? rejectedEhJobStartNotice(startJob.data.error) : '';
+  const rejectedStart = rejectedEhJobStartNotice(startJob.data, job);
   useEffect(() => {
     const jobId = job?.id ?? null;
     if (summaryJobId !== jobId) {
