@@ -11,7 +11,7 @@ import { batchSelectedIdsAtom, ehBatchProgressAtom } from '../library/library-ba
 import { libraryCurrentFiltersAtom, libraryOffsetAtom } from '../library/library-browse-state.js';
 import { bookDetailGalleryMutationKeyAtom, bookDetailLookupQueryAtom, lookupSessionAtom, recordLookupFeedback } from './book-detail-state.js';
 import type { LookupCandidate } from './book-detail-state.js';
-import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { captureBookDetailAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from '../domain/query-options.js';
 import type { LibraryEntry } from '../domain/query-options.js';
 import { versionPath } from '../../shared/versions.js';
@@ -72,15 +72,15 @@ export function BookDetailGallery({ origin, book, version, versions }: {
       filters.ehBindSource ?? '', (page?.entries ?? []).map((entry) => entry.id), action.entryId,
       versions, action.versionId ?? '', nextBindSource,
     );
-    await invalidateGalleryFacts(action);
-    if (!removedFromAutoFilter) { return false; }
-
-    setBatchIds((ids) => ids.filter((id) => id !== action.entryId));
-    const refreshedPage = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(query.queryKey);
-    if (refreshedPage) {
-      setOffset(clampLibraryOffset(store.get(libraryOffsetAtom), refreshedPage.total, libraryPageSize));
-    }
-    return true;
+    return continueBookDetailAction(store, action, invalidateGalleryFacts(action), () => {
+      if (store.get(libraryCurrentFiltersAtom) !== filters || !removedFromAutoFilter) { return false; }
+      setBatchIds((ids) => ids.filter((id) => id !== action.entryId));
+      const refreshedPage = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(query.queryKey);
+      if (refreshedPage) {
+        setOffset(clampLibraryOffset(store.get(libraryOffsetAtom), refreshedPage.total, libraryPageSize));
+      }
+      return true;
+    });
   };
   const recordMessage = (action: ReturnType<typeof captureBookDetailAction>, message: string) => {
     setSession((current) => recordLookupFeedback(current, sessionScope(action), message));
@@ -132,6 +132,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
       if (!isCurrentBookDetailAction(store, variables.action) || !await refreshDetail(variables.action)) { return; }
       setBindUrl('');
       const removedFromAutoFilter = await reconcileAutoFilterPage(variables.action, updated.ehBindSource);
+      if (!isCurrentBookDetailAction(store, variables.action)) { return; }
       setSession({
         scope: sessionScope(variables.action),
         pending: false,
@@ -154,6 +155,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     onSuccess: async (_result, action) => {
       if (!isCurrentBookDetailAction(store, action) || !await refreshDetail(action)) { return; }
       const removedFromAutoFilter = await reconcileAutoFilterPage(action, null);
+      if (!isCurrentBookDetailAction(store, action)) { return; }
       setSession({
         scope: sessionScope(action), pending: false, candidates: [],
         message: removedFromAutoFilter

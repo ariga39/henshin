@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
 import { entryDraft, updateEntryDraft } from '../domain/library-state.js';
 import { entryDraftAtom } from './book-detail-state.js';
-import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
 
 void test('late book and version replies are rejected after selection, version, or server changes', () => {
@@ -25,6 +25,24 @@ void test('late book and version replies are rejected after selection, version, 
   assert.equal(isCurrentBookDetailAction(store, otherBook), true);
   activateDetailOrigin(store, 'http://server-b');
   assert.equal(isCurrentBookDetailAction(store, otherBook), false);
+});
+
+void test('delayed book-detail work skips shared writes after selection changes', async () => {
+  const store = createStore();
+  activateDetailOrigin(store, 'http://server-a');
+  activateBookSelection(store, 'http://server-a', 'book-a');
+  activateBookVersion(store, 'http://server-a', 'book-a', 'version-a');
+  const action = captureBookDetailAction(store, 'http://server-a', 'book-a', 'version-a');
+  let finishRefetch!: () => void;
+  const delayedRefetch = new Promise<void>((resolve) => { finishRefetch = resolve; });
+  let sharedWrites = 0;
+  const update = continueBookDetailAction(store, action, delayedRefetch, () => { sharedWrites += 1; });
+
+  activateBookSelection(store, 'http://server-a', 'book-b');
+  finishRefetch();
+
+  assert.equal(await update, undefined);
+  assert.equal(sharedWrites, 0);
 });
 
 void test('book selection owns draft clearing and preserves same-book edits', () => {
