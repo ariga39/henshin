@@ -13,6 +13,9 @@
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-surface: var(--destructive-surface);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-border: var(--border);
@@ -34,6 +37,9 @@
   --secondary: #eeeae2;
   --secondary-foreground: #23211f;
   --destructive: #a32f28;
+  --destructive-surface: #f8e8e5;
+  --success: #e6f1e8;
+  --success-foreground: #285c35;
   --popover: #fff;
   --popover-foreground: #23211f;
   --border: #d8d4cd;

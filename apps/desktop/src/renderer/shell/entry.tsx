@@ -102,11 +102,11 @@ function App() {
   return (
     <ServerConnectionContext.Provider value={connection}>
       <div className="mx-auto max-w-[1440px] px-8 py-6 [@media(max-width:720px)]:p-4">
-        <header className="flex items-center justify-between border-b border-[#e3dfd8] pb-[18px]">
+        <header className="flex items-center justify-between border-b border-border pb-[18px]">
           <div className="text-[21px] font-bold tracking-[-.04em]">Henshin</div>
           <nav className="flex gap-[7px]">
             {views.map(({ label, path }) => (
-              <button type="button" key={label} aria-current={tab === label ? 'page' : undefined} className={`cursor-pointer rounded-lg border border-transparent px-[13px] py-[9px] text-base font-normal leading-[normal] [font-family:inherit] focus-visible:outline-2 focus-visible:outline-ring ${tab === label ? 'bg-[#e9e5dd] text-[#23211f]' : 'bg-transparent text-[#69655f]'}`} onClick={() => navigateToTab(path)}>
+              <button type="button" key={label} aria-current={tab === label ? 'page' : undefined} className={`cursor-pointer rounded-lg border border-transparent px-3 py-2 text-base font-normal leading-normal [font-family:inherit] focus-visible:outline-2 focus-visible:outline-ring ${tab === label ? 'bg-accent text-accent-foreground' : 'bg-transparent text-muted-foreground'}`} onClick={() => navigateToTab(path)}>
                 {label}
               </button>
             ))}

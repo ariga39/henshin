@@ -80,7 +80,7 @@ export function LibrarySearchFilters({ serverOrigin, connected, search, location
     <LibraryTagFilter serverOrigin={serverOrigin} connected={connected} search={search} onChange={onChange} />
     <div className="my-2 flex flex-wrap gap-[7px]">
       {[...search.includeTags.map((tag) => ({ tag, mode: 'include' as const })), ...search.excludeTags.map((tag) => ({ tag, mode: 'exclude' as const }))].map(({ tag, mode }) => (
-        <Button type="button" key={`${mode}:${tag}`} variant="outline" className="h-auto shrink whitespace-normal cursor-pointer gap-[6px] rounded-lg border-[#d8d4cd] bg-white px-[13px] py-[9px] text-base leading-[normal] font-normal text-[#23211f] [font-family:inherit] shadow-none hover:bg-white hover:text-[#23211f]" onClick={() => onChange({ [mode === 'include' ? 'includeTags' : 'excludeTags']: (mode === 'include' ? search.includeTags : search.excludeTags).filter((item) => item !== tag), offset: 0 })}>
+        <Button type="button" key={`${mode}:${tag}`} variant="outline" className="h-auto shrink whitespace-normal cursor-pointer gap-1.5 rounded-lg border-border bg-card px-3 py-2 text-base leading-[normal] font-normal text-card-foreground [font-family:inherit] shadow-none hover:bg-card hover:text-card-foreground" onClick={() => onChange({ [mode === 'include' ? 'includeTags' : 'excludeTags']: (mode === 'include' ? search.includeTags : search.excludeTags).filter((item) => item !== tag), offset: 0 })}>
           {mode === 'include' ? '＋' : '−'} {tag} ×
         </Button>
       ))}
