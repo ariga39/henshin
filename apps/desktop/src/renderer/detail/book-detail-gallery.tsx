@@ -6,7 +6,7 @@ import { Badge } from '../../components/ui/badge.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
-import { clampLibraryOffset, ehLookupBody, ehLookupMessage, libraryPageSize, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
+import { clampLibraryOffset, ehLookupBody, ehLookupMessage, libraryPageSize, reconcileUnbindPage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { libraryCurrentFiltersAtom, libraryOffsetAtom } from '../library/library-browse-state.js';
 import { bookDetailGalleryMutationKeyAtom, bookDetailLookupQueryAtom, lookupSessionAtom, recordLookupFeedback } from './book-detail-state.js';
@@ -82,6 +82,23 @@ export function BookDetailGallery({ origin, book, version, versions }: {
       return true;
     });
   };
+  const reconcileUnboundPage = async (action: ReturnType<typeof captureBookDetailAction>) => {
+    const filters = store.get(libraryCurrentFiltersAtom);
+    const query = entriesQueryOptions(action.origin, filters);
+    return continueBookDetailAction(store, action, invalidateGalleryFacts(action), () => {
+      if (store.get(libraryCurrentFiltersAtom) !== filters) { return false; }
+      const refreshedPage = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(query.queryKey);
+      const reconciliation = reconcileUnbindPage(
+        filters.ehBindSource ?? '', store.get(libraryOffsetAtom), refreshedPage?.total ?? 0,
+        versions, action.versionId ?? '',
+      );
+      if (reconciliation.removedFromAutoFilter) {
+        setBatchIds((ids) => ids.filter((id) => id !== action.entryId));
+      }
+      if (refreshedPage) { setOffset(reconciliation.offset); }
+      return reconciliation.removedFromAutoFilter;
+    });
+  };
   const recordMessage = (action: ReturnType<typeof captureBookDetailAction>, message: string) => {
     setSession((current) => recordLookupFeedback(current, sessionScope(action), message));
   };
@@ -154,7 +171,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     },
     onSuccess: async (_result, action) => {
       if (!isCurrentBookDetailAction(store, action) || !await refreshDetail(action)) { return; }
-      const removedFromAutoFilter = await reconcileAutoFilterPage(action, null);
+      const removedFromAutoFilter = await reconcileUnboundPage(action);
       if (!isCurrentBookDetailAction(store, action)) { return; }
       setSession({
         scope: sessionScope(action), pending: false, candidates: [],

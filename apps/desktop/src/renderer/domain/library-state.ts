@@ -269,6 +269,27 @@ export function shouldRemoveVersionFromAutoFilter(
   );
 }
 
+export type UnbindPageReconciliation = {
+  offset: number;
+  removedFromAutoFilter: boolean;
+};
+
+export function reconcileUnbindPage(
+  filter: '' | 'auto',
+  offset: number,
+  refreshedTotal: number,
+  versions: Array<{ versionId?: string; status?: string; ehBindSource?: 'auto' | 'manual' | null }>,
+  unboundVersionId: string,
+): UnbindPageReconciliation {
+  const representativeVersion = versions.find((version) => version.status === 'active') ?? versions[0];
+  return {
+    offset: clampLibraryOffset(offset, refreshedTotal, libraryPageSize),
+    removedFromAutoFilter: filter === 'auto'
+      && representativeVersion?.versionId === unboundVersionId
+      && representativeVersion.ehBindSource === 'auto',
+  };
+}
+
 export function canAttachSingleVersionSource(source: {
   versions?: Array<unknown>;
   customTitle?: string | null;

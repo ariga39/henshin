@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reconcileUnbindPage, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
 import type { EhSettingsValues, LibraryFilters } from './library-state.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -143,6 +143,22 @@ void test('auto-only filter follows the projected active version when its bindin
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'older', 'manual'), true);
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'active', 'manual'), false);
   assert.equal(clampLibraryOffset(100, Math.max(0, 101 - 1), 100), 0);
+});
+
+void test('unbind clamps refreshed filtered totals even for a nonrepresentative off-page version', () => {
+  const versions = [
+    { versionId: 'representative', status: 'active', ehBindSource: 'auto' as const },
+    { versionId: 'other', status: 'active', ehBindSource: 'auto' as const },
+  ];
+  assert.deepEqual(reconcileUnbindPage('', 100, 100, versions, 'other'), {
+    offset: 0, removedFromAutoFilter: false,
+  });
+  assert.deepEqual(reconcileUnbindPage('auto', 100, 100, versions, 'other'), {
+    offset: 0, removedFromAutoFilter: false,
+  });
+  assert.deepEqual(reconcileUnbindPage('auto', 100, 100, versions, 'representative'), {
+    offset: 0, removedFromAutoFilter: true,
+  });
 });
 
 void test('attach guidance excludes saved source fields and tags but permits previous opens', () => {
