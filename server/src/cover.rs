@@ -17,6 +17,71 @@ pub struct Cover {
     pub key: String,
 }
 
+pub fn clean_stale_cover_temps(covers_dir: &Path) {
+    let entries = match fs::read_dir(covers_dir) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::warn!(path = %covers_dir.display(), %error, "failed to read cover cache");
+            return;
+        }
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                tracing::warn!(path = %covers_dir.display(), %error, "failed to inspect cover cache entry");
+                continue;
+            }
+        };
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(error) => {
+                tracing::warn!(path = %entry.path().display(), %error, "failed to inspect cover cache entry type");
+                continue;
+            }
+        };
+        if !file_type.is_file() {
+            continue;
+        }
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !is_cover_temp_name(&name) {
+            continue;
+        }
+        if let Err(error) = fs::remove_file(entry.path()) {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!(path = %entry.path().display(), %error, "failed to remove stale cover temp");
+            }
+        }
+    }
+}
+
+fn is_cover_temp_name(name: &str) -> bool {
+    let Some(name) = name.strip_prefix('.') else {
+        return false;
+    };
+    let Some((stem, suffix)) = name.rsplit_once(".jpg.") else {
+        return false;
+    };
+    if suffix.len() != 6 || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return false;
+    }
+    let Some((stem, size)) = stem.rsplit_once('-') else {
+        return false;
+    };
+    let Some((id, stamp)) = stem.rsplit_once('-') else {
+        return false;
+    };
+    let (id, stamp) = if id.ends_with('-') {
+        (id.strip_suffix('-').unwrap(), format!("-{stamp}"))
+    } else {
+        (id, stamp.to_owned())
+    };
+    !id.is_empty() && stamp.parse::<i64>().is_ok() && size.parse::<u64>().is_ok()
+}
+
 pub fn extract(
     zip_path: &Path,
     covers_dir: &Path,
@@ -210,6 +275,82 @@ mod tests {
             zip.write_all(&png_bytes(*color)).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn cover_temp_name_shape() {
+        assert!(is_cover_temp_name(".book-123-456.jpg.A1b2C3"));
+        assert!(is_cover_temp_name(".book--123-456.jpg.A1b2C3"));
+        assert!(!is_cover_temp_name("book-123-456.jpg.A1b2C3"));
+        assert!(!is_cover_temp_name(".book-123-456.jpg"));
+        assert!(!is_cover_temp_name(".book-123-456.jpg.A1b2C"));
+        assert!(!is_cover_temp_name(".book-123-456.jpg.A1b2C!"));
+        assert!(!is_cover_temp_name(".-123-456.jpg.A1b2C3"));
+        assert!(!is_cover_temp_name(".book-nope-456.jpg.A1b2C3"));
+        assert!(!is_cover_temp_name(".book-123-nope.jpg.A1b2C3"));
+        assert!(!is_cover_temp_name("book-123-456.jpg"));
+        assert!(!is_cover_temp_name("sentinel.jpg"));
+        assert!(!is_cover_temp_name("notes.txt"));
+        assert!(!is_cover_temp_name(".hidden.jpg"));
+    }
+
+    #[test]
+    fn stale_cover_temp_cleanup_preserves_valid_and_foreign_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("book.zip");
+        let covers_dir = temp.path().join("covers");
+        fs::create_dir(&covers_dir).unwrap();
+        write_zip(&archive_path, &[("cover.png", [255, 0, 0])]);
+        let cover = extract(&archive_path, &covers_dir, "book", 123, 456).unwrap();
+        let final_path = covers_dir.join(&cover.key);
+        let jpeg_bytes = fs::read(&final_path).unwrap();
+
+        let mut abandoned = tempfile::Builder::new()
+            .prefix(&format!(".{}.", cover.key))
+            .tempfile_in(&covers_dir)
+            .unwrap();
+        abandoned.write_all(&jpeg_bytes).unwrap();
+        abandoned.as_file().sync_all().unwrap();
+        let (_file, abandoned_path) = abandoned.keep().unwrap();
+
+        let sentinel_path = covers_dir.join("sentinel.jpg");
+        fs::write(&sentinel_path, &jpeg_bytes).unwrap();
+        fs::write(covers_dir.join("notes.txt"), b"leave me").unwrap();
+        let nested = covers_dir.join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("file.txt"), b"leave me too").unwrap();
+        let orphan_path = covers_dir.join("orphan-7-8.jpg");
+        fs::write(&orphan_path, &jpeg_bytes).unwrap();
+        #[cfg(unix)]
+        let link_path = {
+            use std::os::unix::fs::symlink;
+            let link_path = covers_dir.join(format!(".{}.A1b2C3", cover.key));
+            symlink(&final_path, &link_path).unwrap();
+            link_path
+        };
+
+        clean_stale_cover_temps(&covers_dir);
+
+        assert!(!abandoned_path.exists());
+        for path in [&final_path, &sentinel_path, &orphan_path] {
+            assert!(
+                image::ImageReader::open(path)
+                    .unwrap()
+                    .with_guessed_format()
+                    .unwrap()
+                    .decode()
+                    .is_ok()
+            );
+        }
+        assert_eq!(fs::read(covers_dir.join("notes.txt")).unwrap(), b"leave me");
+        assert_eq!(fs::read(nested.join("file.txt")).unwrap(), b"leave me too");
+        #[cfg(unix)]
+        assert!(
+            fs::symlink_metadata(link_path)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 
     #[test]

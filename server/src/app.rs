@@ -89,6 +89,7 @@ impl AppState {
         let lock = acquire_data_dir_lock(&data_dir)?;
         let covers_dir = data_dir.join("covers");
         fs::create_dir_all(&covers_dir)?;
+        crate::cover::clean_stale_cover_temps(&covers_dir);
         let token_path = data_dir.join("token");
         let token = if let Some(token) = supplied_token {
             if token.is_empty() {
@@ -199,15 +200,91 @@ pub fn acquire_data_dir_lock(data_dir: &Path) -> std::io::Result<fs::File> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    fn write_cover_archive(path: &Path) {
+        let mut png_bytes = Vec::new();
+        image::DynamicImage::ImageRgb8(image::ImageBuffer::from_pixel(
+            2,
+            2,
+            image::Rgb([255, 0, 0]),
+        ))
+        .write_to(
+            &mut std::io::Cursor::new(&mut png_bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+        let file = fs::File::create(path).unwrap();
+        let mut zip = ZipWriter::new(file);
+        zip.start_file("cover.png", SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&png_bytes).unwrap();
+        zip.finish().unwrap();
+    }
+
+    #[test]
+    fn startup_cleans_stale_cover_temp() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let covers_dir = data_dir.join("covers");
+        fs::create_dir_all(&covers_dir).unwrap();
+        let archive_path = temp.path().join("book.zip");
+        write_cover_archive(&archive_path);
+        let cover = crate::cover::extract(&archive_path, &covers_dir, "book", 123, 456).unwrap();
+        let final_path = covers_dir.join(&cover.key);
+        let jpeg_bytes = fs::read(&final_path).unwrap();
+
+        let mut abandoned = tempfile::Builder::new()
+            .prefix(&format!(".{}.", cover.key))
+            .tempfile_in(&covers_dir)
+            .unwrap();
+        abandoned.write_all(&jpeg_bytes).unwrap();
+        abandoned.as_file().sync_all().unwrap();
+        let (_file, abandoned_path) = abandoned.keep().unwrap();
+        fs::write(covers_dir.join("sentinel.jpg"), &jpeg_bytes).unwrap();
+        fs::write(covers_dir.join("notes.txt"), b"leave me").unwrap();
+
+        let state = AppState::open(data_dir, Some("secret".into())).unwrap();
+
+        assert!(!abandoned_path.exists());
+        for path in [&final_path, &state.covers_dir.join("sentinel.jpg")] {
+            assert!(
+                image::ImageReader::open(path)
+                    .unwrap()
+                    .with_guessed_format()
+                    .unwrap()
+                    .decode()
+                    .is_ok()
+            );
+        }
+        assert_eq!(
+            fs::read(state.covers_dir.join("notes.txt")).unwrap(),
+            b"leave me"
+        );
+    }
 
     #[test]
     fn data_directory_lock_is_exclusive_for_the_process_lifetime() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("data");
         let first = AppState::open(path.clone(), Some("secret".into())).unwrap();
+
+        let covers_dir = path.join("covers");
+        let mut abandoned = tempfile::Builder::new()
+            .prefix(".book-123-456.jpg.")
+            .tempfile_in(&covers_dir)
+            .unwrap();
+        abandoned.write_all(b"abandoned writer").unwrap();
+        abandoned.as_file().sync_all().unwrap();
+        let (_file, abandoned_path) = abandoned.keep().unwrap();
+
         assert!(AppState::open(path.clone(), Some("secret".into())).is_err());
+        assert!(abandoned_path.exists());
         drop(first);
-        assert!(AppState::open(path, Some("secret".into())).is_ok());
+        let second = AppState::open(path, Some("secret".into())).unwrap();
+        assert!(!abandoned_path.exists());
+        drop(second);
     }
 
     #[test]
