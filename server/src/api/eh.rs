@@ -4,6 +4,7 @@ use super::{
     },
     err, now,
 };
+use crate::app::EhSettings;
 use crate::eh as eh_client;
 use crate::{app::AppState, eh::GalleryRef};
 use axum::{
@@ -43,8 +44,39 @@ pub(super) async fn eh_lookup(
     Path(id): Path<String>,
     Json(input): Json<EhLookupInput>,
 ) -> Response {
+    eh_lookup_with_settings(s, id, input, None).await
+}
+
+pub(super) async fn eh_lookup_job(
+    state: Arc<AppState>,
+    version_id: String,
+    settings: EhSettings,
+) -> Response {
+    eh_lookup_with_settings(
+        state,
+        version_id,
+        EhLookupInput {
+            mode: Some("auto".into()),
+            query: None,
+            include_expunged: None,
+            site: None,
+            auto_bind: Some(true),
+        },
+        Some(settings),
+    )
+    .await
+}
+
+async fn eh_lookup_with_settings(
+    s: Arc<AppState>,
+    id: String,
+    input: EhLookupInput,
+    settings_override: Option<EhSettings>,
+) -> Response {
     let mode = input.mode.as_deref().unwrap_or("title");
-    let settings_snapshot = {
+    let settings_snapshot = if let Some(settings) = settings_override {
+        settings
+    } else {
         let settings = match s.eh_settings.lock() {
             Ok(v) => v,
             Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "settings unavailable"),
@@ -495,90 +527,74 @@ pub(super) async fn eh_refresh(State(s): State<Arc<AppState>>, Path(id): Path<St
     save_eh_result(&s, &id, &gallery, result, true)
 }
 
-pub(super) async fn eh_refresh_batch(
-    State(s): State<Arc<AppState>>,
-    Json(input): Json<EhBatchInput>,
-) -> Response {
-    let galleries = {
-        let conn = match s.db.lock() {
-            Ok(c) => c,
-            Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
-        };
-        let mut stmt = match conn.prepare("SELECT v.id,v.book_id,v.eh_gid,v.eh_token,v.eh_domain FROM versions v WHERE v.eh_gid IS NOT NULL AND v.status='active' ORDER BY v.id") { Ok(s)=>s,Err(e)=>return err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()) };
-        match stmt
-            .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, String>(2)?,
-                    r.get::<_, String>(3)?,
-                    r.get::<_, String>(4)?,
-                ))
-            })
-            .and_then(|rows| rows.collect::<rusqlite::Result<Vec<_>>>())
-        {
-            Ok(rows) => rows
-                .into_iter()
-                .filter(|(version_id, book_id, _, _, _)| {
-                    input
-                        .entry_ids
-                        .as_ref()
-                        .is_none_or(|ids| ids.contains(version_id) || ids.contains(book_id))
-                })
-                .map(|(version_id, book_id, gid, token, domain)| {
-                    (version_id, book_id, GalleryRef { gid, token, domain })
-                })
-                .collect::<Vec<_>>(),
-            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-        }
-    };
-    let total = galleries.len();
-    let eh_options = s
-        .eh_settings
-        .lock()
-        .map(|settings| settings.clone())
-        .unwrap_or_else(|_| crate::app::EhSettings::default());
-    let mut refreshed = 0;
-    let mut failed = 0;
-    let mut errors = Vec::new();
-    for (index, (version_id, book_id, gallery)) in galleries.iter().enumerate() {
-        let result =
-            s.eh.gdata_with_options(std::slice::from_ref(gallery), eh_options.additional_tags)
-                .await
-                .into_iter()
-                .next()
-                .unwrap_or_else(|| Err("No metadata returned".into()));
-        match save_eh_result_data(&s, version_id, gallery, result, true) {
-            Ok(Some(message)) => {
-                failed += 1;
-                errors.push(json!({"entryId":book_id,"versionId":version_id,"error":message}));
-            }
-            Ok(None) => refreshed += 1,
-            Err(message) => {
-                failed += 1;
-                errors.push(json!({"entryId":book_id,"versionId":version_id,"error":message}));
-            }
-        }
-        wait_after_batch_book(
-            std::time::Duration::from_secs(eh_options.interval as u64),
-            index + 1 < total,
-        )
-        .await;
-    }
-    Json(json!({"total":total,"refreshed":refreshed,"failed":failed,"errors":errors}))
-        .into_response()
+pub(super) async fn refresh_bound_version(
+    s: &AppState,
+    id: &str,
+    gallery: &GalleryRef,
+    additional_tags: bool,
+) -> Result<Result<(), String>, String> {
+    let result =
+        s.eh.gdata_with_options(std::slice::from_ref(gallery), additional_tags)
+            .await
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| Err("No metadata returned".into()));
+    save_eh_result_data(s, id, gallery, result, true).map(|result| result.map_or(Ok(()), Err))
 }
 
-pub(super) async fn wait_after_batch_book(interval: std::time::Duration, has_next: bool) {
-    if has_next && !interval.is_zero() {
-        tokio::time::sleep(interval).await;
-    }
+pub(super) fn selected_refresh_versions(
+    s: &AppState,
+    entry_ids: &[String],
+) -> Result<Vec<(String, String, GalleryRef)>, String> {
+    let conn =
+        s.db.lock()
+            .map_err(|_| "database unavailable".to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT v.id,v.book_id,v.eh_gid,v.eh_token,v.eh_domain FROM versions v WHERE v.eh_gid IS NOT NULL AND v.status='active' ORDER BY v.id")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+    let ids = entry_ids.iter().collect::<std::collections::HashSet<_>>();
+    Ok(rows
+        .into_iter()
+        .filter(|(version_id, book_id, ..)| ids.contains(version_id) || ids.contains(book_id))
+        .map(|(version_id, book_id, gid, token, domain)| {
+            (version_id, book_id, GalleryRef { gid, token, domain })
+        })
+        .collect())
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct EhBatchInput {
-    entry_ids: Option<Vec<String>>,
+pub(super) fn is_explicit_block(message: &str, status: Option<u16>) -> bool {
+    let message = message.to_ascii_lowercase();
+    matches!(status, Some(401 | 403 | 429))
+        || [
+            "temporarily banned",
+            "rate limit",
+            "rate limiting",
+            "too many requests",
+            "access denied",
+            "login",
+            "non-html",
+            "non-html response",
+            "unexpected page",
+            "credentials are not configured",
+            "returned http 401",
+            "returned http 403",
+            "returned http 429",
+        ]
+        .iter()
+        .any(|marker| message.contains(marker))
 }
 
 enum CoverHashLookup {

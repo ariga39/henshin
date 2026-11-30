@@ -14,6 +14,7 @@ use std::{
 };
 mod covers;
 mod eh;
+pub(crate) mod eh_jobs;
 mod entries;
 mod roots;
 mod settings;
@@ -75,7 +76,14 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/entries/{id}/eh-refresh",
             axum::routing::post(eh::eh_refresh_book),
         )
-        .route("/api/eh/refresh", axum::routing::post(eh::eh_refresh_batch))
+        .route(
+            "/api/eh/jobs",
+            axum::routing::post(eh_jobs::start).get(eh_jobs::current),
+        )
+        .route(
+            "/api/eh/jobs/{id}/cancel",
+            axum::routing::post(eh_jobs::cancel),
+        )
         .route("/api/covers/{key}", get(covers::get_cover))
         .layer(middleware::from_fn_with_state(state.clone(), auth))
         .with_state(state)
