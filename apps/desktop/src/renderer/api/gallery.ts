@@ -15,6 +15,10 @@ export function refreshEhSettingsAfterSave(client: ReturnType<typeof useQueryCli
   return client.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey, exact: true });
 }
 
+export function cacheSavedEhSettings(client: ReturnType<typeof useQueryClient>, origin: string, settings: EhSettings) {
+  client.setQueryData(ehSettingsQueryOptions(origin).queryKey, settings);
+}
+
 export const ehSettingsSaveMutationKey = (origin: string) => ['server', origin, 'settings', 'eh', 'save'] as const;
 
 export { ehSettingsQueryOptions } from './queries.js';
@@ -195,6 +199,7 @@ export function useSaveEhSettings(origin: string, cookieRef: { current: string |
       cookieRef.current = null;
       return window.henshin.request('/api/settings/eh', 'PUT', cookieHeader ? { ...body, cookieHeader } : body);
     },
+    onSuccess: (updated, { origin: requestOrigin }) => cacheSavedEhSettings(client, requestOrigin, updated),
     onSettled: async (_updated, error, { origin: requestOrigin, body }) => {
       await refreshEhSettingsAfterSave(client, requestOrigin);
       if (!error && body && typeof body === 'object' && 'preferOriginalTitle' in body) {
