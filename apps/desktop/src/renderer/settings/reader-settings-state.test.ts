@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
+import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError, reconcileReaderDraftAfterSave, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
 import type { ReaderDraft } from './reader-settings-state.js';
 import { createStore } from 'jotai';
+
+function createPickerResponse() {
+  let resolve!: (executable: string) => void;
+  const promise = new Promise<string>((finish) => { resolve = finish; });
+  return { promise, resolve };
+}
 
 void test('a new reader draft has an id before the first save', () => {
   assert.match(createInitialReaderDraft().reader.id, /^[0-9a-f-]{36}$/i);
@@ -71,4 +77,111 @@ void test('reader draft survives outside the Settings route', () => {
   store.set(readerDraftAtom, { ...initial, reader: { ...initial.reader, name: 'Draft reader' } });
 
   assert.equal(store.get(readerDraftAtom).reader.name, 'Draft reader');
+});
+
+void test('a late save reconciles against the current shared reader draft', () => {
+  const saved = { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true };
+  const submitted: ReaderDraft = {
+    reader: { ...saved, name: 'Submitted name' },
+    readerArgs: '',
+    readerInitialized: true,
+  };
+  const current: ReaderDraft = {
+    reader: { ...saved, name: 'Newer draft' },
+    readerArgs: '--newer',
+    readerInitialized: true,
+  };
+  const store = createStore();
+  store.set(readerDraftAtom, submitted);
+  store.set(readerDraftAtom, current);
+  store.set(readerDraftAtom, (latest) => reconcileReaderDraftAfterSave(latest, submitted, [saved], [{ ...saved, name: 'Submitted name' }]));
+  assert.deepEqual(store.get(readerDraftAtom), current);
+});
+
+void test('deleting the default promotes a newly selected clean draft', () => {
+  const previous = [
+    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
+    { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: false },
+  ];
+  const current: ReaderDraft = {
+    reader: { ...previous[1] },
+    readerArgs: '',
+    readerInitialized: true,
+  };
+  const afterDelete = [{ ...previous[1], isDefault: true }];
+  const store = createStore();
+  store.set(readerDraftAtom, { ...current, reader: previous[0] });
+  store.set(readerDraftAtom, current);
+  store.set(readerDraftAtom, (latest) => reconcileReaderDraftAfterSave(latest, { ...current, reader: previous[0] }, previous, afterDelete, 'a'));
+
+  const reconciled = store.get(readerDraftAtom);
+  assert.equal(reconciled.reader.id, 'b');
+  assert.equal(reconciled.reader.isDefault, true);
+});
+
+void test('deleting an unrelated reader preserves a dirty default toggle in the shared snapshot', () => {
+  const previous = [
+    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: false },
+    { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: false },
+    { id: 'c', name: 'Reader C', mode: 'system' as const, args: [], isDefault: true },
+  ];
+  const submitted: ReaderDraft = {
+    reader: { ...previous[0], isDefault: true },
+    readerArgs: '',
+    readerInitialized: true,
+  };
+  const current: ReaderDraft = { ...submitted, reader: { ...submitted.reader } };
+
+  const store = createStore();
+  store.set(readerDraftAtom, current);
+  store.set(readerDraftAtom, (latest) => reconcileReaderDraftAfterSave(latest, submitted, previous, [previous[0], previous[2]], 'b'));
+  const reconciled = store.get(readerDraftAtom);
+  assert.equal(reconciled.reader.id, 'a');
+  assert.equal(reconciled.reader.isDefault, true);
+});
+
+void test('a delayed picker merges its executable into edits to the selected reader', async () => {
+  const initial = createInitialReaderDraft();
+  const selectedReaderId = initial.reader.id;
+  let current: ReaderDraft = {
+    ...initial,
+    reader: { ...initial.reader, name: 'Original name', executable: '/old/reader' },
+    readerArgs: '--old-arg',
+    readerInitialized: true,
+  };
+  const picker = createPickerResponse();
+  const pendingUpdate = picker.promise.then((executable) => applyExecutableSelection(current, selectedReaderId, executable));
+
+  current = {
+    ...current,
+    reader: { ...current.reader, name: 'Edited name' },
+    readerArgs: '--new-arg',
+  };
+  picker.resolve('/chosen/reader');
+  current = await pendingUpdate;
+
+  assert.equal(current.reader.name, 'Edited name');
+  assert.equal(current.reader.executable, '/chosen/reader');
+  assert.equal(current.readerArgs, '--new-arg');
+});
+
+void test('a delayed picker does not change a reader selected while the dialog was open', async () => {
+  const initial = createInitialReaderDraft();
+  const selectedReaderId = initial.reader.id;
+  let current = initial;
+  const picker = createPickerResponse();
+  const pendingUpdate = picker.promise.then((executable) => applyExecutableSelection(current, selectedReaderId, executable));
+
+  current = {
+    ...current,
+    reader: { ...current.reader, id: 'another-reader', name: 'Other reader', executable: '/other/reader' },
+    readerArgs: '--other-arg',
+  };
+  const selectedReaderDraft = current;
+  picker.resolve('/chosen/reader');
+  current = await pendingUpdate;
+
+  assert.equal(current, selectedReaderDraft);
+  assert.equal(current.reader.id, 'another-reader');
+  assert.equal(current.reader.executable, '/other/reader');
 });

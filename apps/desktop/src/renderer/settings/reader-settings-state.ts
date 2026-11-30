@@ -15,6 +15,35 @@ export function createInitialReaderDraft(): ReaderDraft {
   };
 }
 
+export function applyExecutableSelection(
+  current: ReaderDraft,
+  selectedReaderId: string,
+  executable: string,
+): ReaderDraft {
+  if (current.reader.id !== selectedReaderId) { return current; }
+  return {
+    ...current,
+    reader: { ...current.reader, executable },
+  };
+}
+
+export function reconcileReaderDraftAfterSave(
+  current: ReaderDraft,
+  submitted: ReaderDraft,
+  previousReaders: Array<ReaderProfile>,
+  readers: Array<ReaderProfile>,
+  deletedReaderId?: string,
+): ReaderDraft {
+  const currentDraft = deletedReaderId
+    ? clearDeletedReaderDraft({ ...current, readerInitialized: true }, deletedReaderId, readers.length > 0)
+    : { ...current, readerInitialized: true };
+  const previousReader = previousReaders.find((reader) => reader.id === current.reader.id);
+  const defaultIsDirty = !previousReader
+    || current.reader.isDefault !== previousReader.isDefault
+    || (current.reader.id === submitted.reader.id && current.reader.isDefault !== submitted.reader.isDefault);
+  return defaultIsDirty ? currentDraft : reconcileReaderDraftDefault(currentDraft, readers);
+}
+
 export function readerValidationError(reader: ReaderProfile): string | undefined {
   if (!reader.name.trim()) { return 'Enter a reader name.'; }
   if (reader.mode === 'executable' && !reader.executable?.trim()) { return 'Choose an executable path.'; }
