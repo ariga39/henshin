@@ -3,7 +3,6 @@ import { useStore } from 'jotai';
 import { rootsQueryOptions, scansQueryOptions } from './queries.js';
 import type { Root } from './queries.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import { newRootDraftAtom, rootEditDraftAtom } from '../roots-scans/root-state.js';
 import type { NewRootDraft, RootEditDraft } from '../roots-scans/root-state.js';
 
 export { rootsQueryOptions, scansQueryOptions } from './queries.js';
@@ -35,20 +34,8 @@ export function useRootMutation(origin: string) {
     onSuccess: async (_result, variables) => {
       await client.invalidateQueries({ queryKey: rootsQueryOptions(origin).queryKey });
       if (variables.completion.kind === 'add') {
-        const current = store.get(newRootDraftAtom);
-        if (current.label === variables.completion.draft.label
-          && current.serverPath === variables.completion.draft.serverPath
-          && current.exclusions === variables.completion.draft.exclusions) {
-          store.set(newRootDraftAtom, { label: '', serverPath: '', exclusions: '' });
-        }
         store.set(noticeAtom, 'Root added.');
       } else if (variables.completion.kind === 'edit') {
-        const current = store.get(rootEditDraftAtom);
-        const submitted = variables.completion.draft;
-        if (current?.id === submitted.id && current.label === submitted.label && current.serverPath === submitted.serverPath
-          && current.originalServerPath === submitted.originalServerPath && current.exclusions === submitted.exclusions) {
-          store.set(rootEditDraftAtom, null);
-        }
         store.set(noticeAtom, 'Root updated.');
       }
     },
