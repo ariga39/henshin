@@ -32,13 +32,16 @@ const ENTRY_COLUMNS: &str = concat!(
 const REPRESENTATIVE_VERSION_QUERY: &str = "SELECT id FROM versions WHERE book_id=?1 ORDER BY (status='active') DESC,created_at,id LIMIT 1";
 
 fn tag_filter_clause(tag: usize, exclude: bool) -> String {
-    let match_sql = format!(
-        "(EXISTS(SELECT 1 FROM version_tags t INDEXED BY idx_version_tags_tag JOIN versions v ON v.id=t.version_id WHERE t.tag=?{tag} AND v.book_id=entries.id AND NOT EXISTS(SELECT 1 FROM book_tags h WHERE h.book_id=entries.id AND h.tag=t.tag AND h.origin='hidden')) OR EXISTS(SELECT 1 FROM book_tags t INDEXED BY idx_book_tags_tag WHERE t.tag=?{tag} AND t.origin='local' AND t.book_id=entries.id AND NOT EXISTS(SELECT 1 FROM book_tags h WHERE h.book_id=entries.id AND h.tag=t.tag AND h.origin='hidden')))"
+    let matching_books = format!(
+        "(SELECT v.book_id FROM version_tags t INDEXED BY idx_version_tags_tag JOIN versions v ON v.id=t.version_id WHERE t.tag=?{tag} UNION ALL SELECT t.book_id FROM book_tags t INDEXED BY idx_book_tags_tag WHERE t.tag=?{tag} AND t.origin='local')"
+    );
+    let hidden_books = format!(
+        "(SELECT h.book_id FROM book_tags h INDEXED BY idx_book_tags_tag WHERE h.tag=?{tag} AND h.origin='hidden')"
     );
     if exclude {
-        format!("NOT {match_sql}")
+        format!("(entries.id NOT IN {matching_books} OR entries.id IN {hidden_books})")
     } else {
-        match_sql
+        format!("(entries.id IN {matching_books} AND entries.id NOT IN {hidden_books})")
     }
 }
 
@@ -2629,13 +2632,13 @@ mod tests {
     }
 
     #[test]
-    fn full_tag_filter_plans_use_both_tag_indexes_on_100_books() {
+    fn full_tag_filter_plans_use_both_tag_indexes_on_2000_books() {
         let temp = tempfile::tempdir().unwrap();
         let state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
         let conn = state.db.lock().unwrap();
         conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
             .unwrap();
-        for index in 0..100 {
+        for index in 0..2000 {
             let id = index.to_string();
             conn.execute(
                 "INSERT INTO books(id,created_at,updated_at) VALUES(?1,0,0)",
@@ -2649,11 +2652,25 @@ mod tests {
             )
             .unwrap();
             conn.execute(
+                "INSERT INTO version_tags VALUES(?1,'artist:example')",
+                [&id],
+            )
+            .unwrap();
+            conn.execute(
                 "INSERT INTO book_tags VALUES(?1,'uploader:mixedcase','hidden')",
                 [&id],
             )
             .unwrap();
             if index == 50 {
+                conn.execute("INSERT INTO version_tags VALUES(?1,'artist:rare')", [&id])
+                    .unwrap();
+                conn.execute(
+                    "INSERT INTO book_tags VALUES(?1,'artist:example','hidden')",
+                    [&id],
+                )
+                .unwrap();
+            }
+            if index == 51 {
                 conn.execute(
                     "INSERT INTO book_tags VALUES(?1,'artist:example','local')",
                     [&id],
@@ -2662,34 +2679,36 @@ mod tests {
             }
         }
 
-        for exclude in [false, true] {
-            let predicate = tag_filter_clause(2, exclude);
-            let filter = format!("status=?1 AND {predicate}");
-            let count = format!("SELECT count(*) FROM entries WHERE {filter}");
-            let page = format!(
-                "SELECT {ENTRY_COLUMNS} FROM entries WHERE {filter} ORDER BY created_at DESC,id ASC LIMIT ?3 OFFSET ?4"
-            );
-            for sql in [count, page] {
-                let mut params = vec![
-                    SqlValue::Text("active".into()),
-                    SqlValue::Text("artist:example".into()),
-                ];
-                if sql.contains("OFFSET") {
-                    params.push(SqlValue::Integer(100));
-                    params.push(SqlValue::Integer(0));
+        for tag in ["artist:example", "artist:rare"] {
+            for exclude in [false, true] {
+                let predicate = tag_filter_clause(2, exclude);
+                let filter = format!("status=?1 AND {predicate}");
+                let count = format!("SELECT count(*) FROM entries WHERE {filter}");
+                let page = format!(
+                    "SELECT {ENTRY_COLUMNS} FROM entries WHERE {filter} ORDER BY created_at DESC,id ASC LIMIT ?3 OFFSET ?4"
+                );
+                for sql in [count, page] {
+                    let mut params =
+                        vec![SqlValue::Text("active".into()), SqlValue::Text(tag.into())];
+                    if sql.contains("OFFSET") {
+                        params.push(SqlValue::Integer(100));
+                        params.push(SqlValue::Integer(0));
+                    }
+                    let plan = conn
+                        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                        .unwrap()
+                        .query_map(params_from_iter(params.iter()), |row| {
+                            row.get::<_, String>(3)
+                        })
+                        .unwrap()
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .unwrap()
+                        .join("\n");
+                    let tag_plan = plan.split("CORRELATED SCALAR SUBQUERY").next().unwrap();
+                    assert!(tag_plan.contains("LIST SUBQUERY"), "{plan}");
+                    assert!(tag_plan.contains("idx_version_tags_tag"), "{plan}");
+                    assert!(tag_plan.contains("idx_book_tags_tag"), "{plan}");
                 }
-                let plan = conn
-                    .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
-                    .unwrap()
-                    .query_map(params_from_iter(params.iter()), |row| {
-                        row.get::<_, String>(3)
-                    })
-                    .unwrap()
-                    .collect::<rusqlite::Result<Vec<_>>>()
-                    .unwrap()
-                    .join("\n");
-                assert!(plan.contains("idx_version_tags_tag"), "{plan}");
-                assert!(plan.contains("idx_book_tags_tag"), "{plan}");
             }
         }
     }
