@@ -1,7 +1,9 @@
 use axum::{
     Router,
-    body::Body,
-    http::{Request, StatusCode, header},
+    body::{Body, to_bytes},
+    extract::State,
+    http::{Method, Request, Response, StatusCode, header},
+    routing::{get, post},
 };
 use henshin_server::{EhClient, api::router, app::AppState};
 use image::{ImageBuffer, Rgb};
@@ -9,9 +11,10 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use sha1::Digest;
 use std::{
+    collections::VecDeque,
     fs,
     io::{Read, Write},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
 use tokio::{
@@ -171,80 +174,189 @@ async fn entry_detail_reports_replacement_index_failure_and_clears_after_rescan(
     assert!(detail["coverKey"].as_str().is_some());
 }
 
-async fn mock_eh(responses: Vec<String>) -> String {
+struct EhResponseQueue {
+    responses: Mutex<VecDeque<String>>,
+    requests: Arc<Mutex<Vec<String>>>,
+}
+
+async fn queue_eh_response(
+    State(state): State<Arc<EhResponseQueue>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    state
+        .requests
+        .lock()
+        .unwrap()
+        .push(format!("{} {}", request.method(), request.uri()));
+    let Some(body) = state.responses.lock().unwrap().pop_front() else {
+        return unexpected_mock_request("response queue exhausted");
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn unexpected_mock_request(reason: &'static str) -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::INTERNAL_SERVER_ERROR)
+        .header(header::CONTENT_TYPE, "text/plain")
+        .body(Body::from(reason))
+        .unwrap()
+}
+
+async fn mock_eh(responses: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let state = Arc::new(EhResponseQueue {
+        responses: Mutex::new(responses.into()),
+        requests: requests.clone(),
+    });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let app = Router::new()
+        .route("/", post(queue_eh_response))
+        .with_state(state);
     tokio::spawn(async move {
-        for body in responses {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = [0; 8192];
-            let _ = stream.read(&mut request).await.unwrap();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
+        axum::serve(listener, app).await.unwrap();
     });
-    format!("http://{address}")
+    (format!("http://{address}"), requests)
+}
+
+struct RateLimitState {
+    requests: Arc<Mutex<Vec<String>>>,
+    content_type: &'static str,
+    body: &'static str,
+}
+
+async fn rate_limit_response(
+    State(state): State<Arc<RateLimitState>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    state
+        .requests
+        .lock()
+        .unwrap()
+        .push(format!("{} {}", request.method(), request.uri()));
+    Response::builder()
+        .status(StatusCode::TOO_MANY_REQUESTS)
+        .header(header::CONTENT_TYPE, state.content_type)
+        .body(Body::from(state.body))
+        .unwrap()
+}
+
+async fn mock_rate_limited_response(
+    content_type: &'static str,
+    body: &'static str,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let state = Arc::new(RateLimitState {
+        requests: requests.clone(),
+        content_type,
+        body,
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new()
+        .route("/", get(rate_limit_response).post(rate_limit_response))
+        .with_state(state);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{address}"), requests)
+}
+
+struct AutoLookupState {
+    gdata_body: String,
+    html_body: String,
+    requests: Arc<Mutex<Vec<String>>>,
+    expected_requests: usize,
+}
+
+async fn auto_lookup_response(
+    State(state): State<Arc<AutoLookupState>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let body = to_bytes(body, usize::MAX).await.unwrap();
+    let mut captured = format!("{} {}\n", parts.method, parts.uri);
+    for (name, value) in &parts.headers {
+        captured.push_str(name.as_str());
+        captured.push_str(": ");
+        captured.push_str(value.to_str().unwrap_or(""));
+        captured.push('\n');
+    }
+    captured.push('\n');
+    captured.push_str(&String::from_utf8_lossy(&body));
+    let exceeded = {
+        let mut requests = state.requests.lock().unwrap();
+        requests.push(captured);
+        requests.len() > state.expected_requests
+    };
+    if exceeded {
+        return unexpected_mock_request("request limit exceeded");
+    }
+
+    let (content_type, response_body) = if parts.method == Method::POST {
+        ("application/json", state.gdata_body.clone())
+    } else {
+        ("text/html", state.html_body.clone())
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from(response_body))
+        .unwrap()
 }
 
 async fn mock_auto_lookup(
     gdata_body: String,
-    request_count: usize,
-) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    expected_requests: usize,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    mock_auto_lookup_with_html(
+        gdata_body,
+        "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>".into(),
+        expected_requests,
+        true,
+    )
+    .await
+}
+
+async fn mock_lookup_response(
+    body: &str,
+    expected_requests: usize,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    mock_auto_lookup_with_html("{}".into(), body.to_owned(), expected_requests, false).await
+}
+
+async fn mock_auto_lookup_with_html(
+    gdata_body: String,
+    html_body: String,
+    expected_requests: usize,
+    allow_post: bool,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let state = Arc::new(AutoLookupState {
+        gdata_body,
+        html_body,
+        requests: requests.clone(),
+        expected_requests,
+    });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let server = tokio::spawn(async move {
-        let mut requests = Vec::new();
-        for _ in 0..request_count {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 2048];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                let Some(header_end) = request
-                    .windows(4)
-                    .position(|window| window == b"\r\n\r\n")
-                    .map(|pos| pos + 4)
-                else {
-                    continue;
-                };
-                let headers = String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
-                let content_length = headers
-                    .lines()
-                    .find_map(|line| {
-                        line.strip_prefix("content-length: ")
-                            .and_then(|length| length.trim().parse::<usize>().ok())
-                    })
-                    .unwrap_or(0);
-                if request.len() >= header_end + content_length {
-                    break;
-                }
-            }
-            let request = String::from_utf8_lossy(&request).into_owned();
-            let (content_type, body) = if request.starts_with("POST ") {
-                ("application/json", gdata_body.clone())
-            } else {
-                (
-                        "text/html",
-                        "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>".to_owned(),
-                    )
-            };
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            requests.push(request);
-        }
-        requests
+    let methods = if allow_post {
+        get(auto_lookup_response).post(auto_lookup_response)
+    } else {
+        get(auto_lookup_response)
+    };
+    let app = Router::new()
+        .route("/", methods.clone())
+        .route("/{*path}", methods)
+        .with_state(state);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
     });
-    (format!("http://{address}"), server)
+    (format!("http://{address}"), requests)
 }
 
 async fn read_mock_request(stream: &mut tokio::net::TcpStream) -> String {
@@ -539,7 +651,7 @@ async fn batch_waits_after_each_completed_book_even_when_metadata_fails() {
 #[tokio::test]
 async fn bind_refresh_and_failed_rebind_keep_personal_overrides_consistent() {
     let temp = tempfile::tempdir().unwrap();
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
             r#"{"gmetadata":[{"gid":1,"token":"aa","title":"First","title_jpn":"猫","category":"Non-H","tags":["artist:one"]}]}"#.into(),
             r#"{"gmetadata":[{"gid":1,"token":"aa","title":"Updated","title_jpn":"猫の本","category":"Non-H","tags":["artist:two"]}]}"#.into(),
             r#"{"error":"temporarily unavailable"}"#.into(),
@@ -631,6 +743,7 @@ async fn bind_refresh_and_failed_rebind_keep_personal_overrides_consistent() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["effectiveTitle"], "Personal title");
     assert_eq!(detail["versions"][0]["effectiveTitle"], "Personal title");
+    assert_eq!(mock.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]
@@ -737,12 +850,49 @@ async fn unbind_clears_only_one_version_and_auto_lookup_can_bind_it_again() {
         lookup["entry"]["ehTags"],
         json!(["artist:fixture", "category:manga"])
     );
-    assert_eq!(mock.await.unwrap().len(), 2);
+    assert_eq!(mock.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
 async fn automatic_lookup_falls_through_binds_first_result_and_manual_confirmation_changes_source()
 {
+    async fn respond(
+        State(requests): State<Arc<Mutex<Vec<String>>>>,
+        request: Request<Body>,
+    ) -> Response<Body> {
+        let (parts, body) = request.into_parts();
+        let body = to_bytes(body, usize::MAX).await.unwrap();
+        let captured = format!("{} {}", parts.method, parts.uri);
+        let (content_type, response_body) = if parts.method == Method::POST {
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            let item = &payload["gidlist"][0];
+            let gid = item[0].as_u64().unwrap();
+            let token = item[1].as_str().unwrap();
+            (
+                "application/json",
+                format!(
+                    r#"{{"gmetadata":[{{"gid":{gid},"token":"{token}","title":"English {gid}","title_jpn":"日本語 {gid}","category":"Manga","tags":["artist:Test"]}}]}}"#
+                ),
+            )
+        } else if parts.uri.to_string().contains("gid%3A123") {
+            (
+                "text/html",
+                "<a href='https://e-hentai.org/g/999/unrelated/'>unrelated</a><div class='itg'><a href='https://e-hentai.org/g/123/aa/'><div class='glink'>First actual result</div></a><a href='https://e-hentai.org/g/124/bb/'><div class='glink'>Second result</div></a></div>".into(),
+            )
+        } else {
+            (
+                "text/html",
+                "<div class='itg'><a href='https://e-hentai.org/g/456/cc/'><div class='glink'>Title result</div></a></div>".into(),
+            )
+        };
+        requests.lock().unwrap().push(captured);
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, content_type)
+            .body(Body::from(response_body))
+            .unwrap()
+    }
+
     use tokio::net::TcpListener;
     let temp = tempfile::tempdir().unwrap();
     let library = temp.path().join("library");
@@ -750,64 +900,12 @@ async fn automatic_lookup_falls_through_binds_first_result_and_manual_confirmati
     std::fs::create_dir_all(&library).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let observed_server = observed.clone();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route("/", get(respond).post(respond))
+        .with_state(observed.clone());
     tokio::spawn(async move {
-        for _ in 0..9 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut buf = [0; 2048];
-            loop {
-                let count = stream.read(&mut buf).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buf[..count]);
-                let Some(header_end) = request
-                    .windows(4)
-                    .position(|window| window == b"\r\n\r\n")
-                    .map(|pos| pos + 4)
-                else {
-                    continue;
-                };
-                let headers = String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
-                let content_length = headers
-                    .lines()
-                    .find_map(|line| {
-                        line.strip_prefix("content-length: ")
-                            .and_then(|n| n.trim().parse::<usize>().ok())
-                    })
-                    .unwrap_or(0);
-                if request.len() >= header_end + content_length {
-                    break;
-                }
-            }
-            let request_text = String::from_utf8_lossy(&request).into_owned();
-            observed_server.lock().unwrap().push(request_text.clone());
-            let is_post = request_text.starts_with("POST ");
-            let (content_type, body) = if is_post {
-                let body_at = request_text.find("\r\n\r\n").unwrap() + 4;
-                let payload: Value = serde_json::from_str(&request_text[body_at..]).unwrap();
-                let item = &payload["gidlist"][0];
-                let gid = item[0].as_u64().unwrap();
-                let token = item[1].as_str().unwrap();
-                (
-                    "application/json",
-                    format!(
-                        r#"{{"gmetadata":[{{"gid":{gid},"token":"{token}","title":"English {gid}","title_jpn":"日本語 {gid}","category":"Manga","tags":["artist:Test"]}}]}}"#
-                    ),
-                )
-            } else if request_text.contains("gid%3A123") {
-                ("text/html", "<a href='https://e-hentai.org/g/999/unrelated/'>unrelated</a><div class='itg'><a href='https://e-hentai.org/g/123/aa/'><div class='glink'>First actual result</div></a><a href='https://e-hentai.org/g/124/bb/'><div class='glink'>Second result</div></a></div>".into())
-            } else {
-                ("text/html", "<div class='itg'><a href='https://e-hentai.org/g/456/cc/'><div class='glink'>Title result</div></a></div>".into())
-            };
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
+        axum::serve(listener, app).await.unwrap();
     });
 
     let mut state = AppState::open(data, Some("secret".into())).unwrap();
@@ -895,6 +993,7 @@ async fn automatic_lookup_falls_through_binds_first_result_and_manual_confirmati
     assert_eq!(status, StatusCode::OK);
     assert_eq!(manuals["total"], 2);
     let requests = observed.lock().unwrap();
+    assert_eq!(requests.len(), 7);
     assert!(requests.iter().any(|request| request.contains("gid%3A123")));
     assert!(
         requests.iter().all(|request| !request.contains("f_shash")),
@@ -945,7 +1044,7 @@ async fn manual_and_automatic_title_queries_use_their_intended_search_expression
     assert_eq!(manual["entry"]["ehGid"], Value::Null);
     assert_eq!(auto["autoBound"], true);
     assert_eq!(auto["entry"]["ehBindSource"], "auto");
-    let requests = mock.await.unwrap();
+    let requests = mock.lock().unwrap().clone();
     assert_eq!(requests.len(), 3);
     assert!(requests[0].contains("f_search=Manual+search+expression"));
     assert!(!requests[0].contains("f_search=%22Manual"));
@@ -957,7 +1056,7 @@ async fn manual_and_automatic_title_queries_use_their_intended_search_expression
 
 #[tokio::test]
 async fn exhentai_without_cookies_fails_before_contacting_upstream() {
-    let (base, mut mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 1).await;
+    let (base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 1).await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -980,12 +1079,7 @@ async fn exhentai_without_cookies_fails_before_contacting_upstream() {
         error["error"],
         "ExHentai credentials are not configured. Configure login cookies before searching."
     );
-    assert!(
-        tokio::time::timeout(Duration::from_millis(50), &mut mock)
-            .await
-            .is_err()
-    );
-    mock.abort();
+    assert!(mock.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1020,7 +1114,7 @@ async fn exhentai_auto_refresh_of_an_existing_binding_does_not_require_site_cook
     assert_eq!(refreshed["refreshedBinding"], true);
     assert_eq!(refreshed["entry"]["ehTitle"], "Refreshed title");
     assert_eq!(refreshed["entry"]["ehBindSource"], "manual");
-    let requests = mock.await.unwrap();
+    let requests = mock.lock().unwrap().clone();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].starts_with("POST /api.php"));
     assert!(requests[0].contains(r#""gidlist":[[9,"deadbeef00"]]"#));
@@ -1051,7 +1145,7 @@ async fn automatic_bind_rolls_back_if_old_eh_tags_cannot_be_deleted() {
     )
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    let request = mock.await.unwrap();
+    let request = mock.lock().unwrap().clone();
     assert_eq!(request.len(), 1);
     assert!(request[0].starts_with("GET "));
     let conn = state.db.lock().unwrap();
@@ -1094,7 +1188,7 @@ async fn automatic_bound_refresh_reports_metadata_write_failure() {
     )
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    let requests = mock.await.unwrap();
+    let requests = mock.lock().unwrap().clone();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].starts_with("POST "));
     assert!(requests[0].contains(r#""gidlist":[[9,"deadbeef00"]]"#));
@@ -1145,7 +1239,7 @@ async fn automatic_bind_keeps_selected_gallery_when_gdata_fails() {
     assert_eq!(result["entry"]["ehGid"], "9");
     assert_eq!(result["entry"]["ehBindSource"], "auto");
     assert_eq!(result["entry"]["ehError"], "fixture metadata failure");
-    let requests = mock.await.unwrap();
+    let requests = mock.lock().unwrap().clone();
     assert_eq!(requests.len(), 2);
     assert!(requests[0].starts_with("GET "));
     assert!(requests[1].starts_with("POST "));
@@ -1614,37 +1708,8 @@ async fn stale_cached_cover_lookup_uses_transient_hash_until_rescan_commits_scan
     let source = root.join("book.zip");
     make_archive_with_pages(&source, 2, 1);
     let mut state = AppState::open(data, Some("secret".into())).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let observed = requests.clone();
-    tokio::spawn(async move {
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 2048];
-            loop {
-                let count = stream.read(&mut buffer).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buffer[..count]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            observed
-                .lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&request).into_owned());
-            let body = "<html><div class='nohits'>No hits found</div></html>";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
-    });
+    let (base, requests) =
+        mock_lookup_response("<html><div class='nohits'>No hits found</div></html>", 2).await;
     state.eh = EhClient::new(&base, &base).unwrap();
     state.eh_settings.lock().unwrap().use_thumbnails = true;
     state
@@ -1693,14 +1758,13 @@ async fn stale_cached_cover_lookup_uses_transient_hash_until_rescan_commits_scan
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(lookup["candidates"], json!([]));
-    let requests = requests.lock().unwrap();
+    let requests = requests.lock().unwrap().clone();
     assert!(
         requests[0].contains(&format!("f_shash={new_hash}")),
         "first lookup request did not use current raw hash {new_hash}: {:?}",
-        *requests
+        requests
     );
     assert!(requests[1].contains("f_search=%22book%22"));
-    drop(requests);
     let unchanged = state
             .db
             .lock()
@@ -1751,40 +1815,10 @@ async fn explicit_cover_preview_uses_cached_hash_only_when_archive_is_unavailabl
     let current_hash = first_page_sha1(&changed_archive);
     let cached_hash = "a".repeat(40);
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let observed = requests.clone();
-    tokio::spawn(async move {
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 1024];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            observed
-                .lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&request).into_owned());
-            let body = "<div class='itg'>No hits found</div>";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
-    });
+    let (base, requests) = mock_lookup_response("<div class='itg'>No hits found</div>", 2).await;
 
     let mut state = AppState::open(data, Some("secret".into())).unwrap();
-    state.eh = EhClient::new(&format!("http://{address}"), &format!("http://{address}")).unwrap();
+    state.eh = EhClient::new(&base, &base).unwrap();
     {
         let conn = state.db.lock().unwrap();
         conn.execute(
@@ -1819,7 +1853,7 @@ async fn explicit_cover_preview_uses_cached_hash_only_when_archive_is_unavailabl
     assert_eq!(changed_status, StatusCode::OK);
     assert_eq!(changed["candidates"], json!([]));
 
-    let requests = requests.lock().unwrap();
+    let requests = requests.lock().unwrap().clone();
     assert!(requests[0].contains(&format!("f_shash={cached_hash}")));
     assert!(requests[1].contains(&format!("f_shash={current_hash}")));
     assert!(!requests[1].contains(&format!("f_shash={cached_hash}")));
@@ -2124,7 +2158,7 @@ async fn versions_attach_keep_file_state_personal_edits_and_version_open_history
     fs::create_dir(&new_root).unwrap();
     let archive = new_root.join("replacement-edition.zip");
     make_archive_with_pages(&archive, 3, 3);
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
             r#"{"gmetadata":[{"gid":22,"token":"bb","title":"Edition EH","title_jpn":"版","category":"Manga","tags":["artist:edition"]}]}"#.into(),
             r#"{"gmetadata":[{"gid":23,"token":"cc","title":"Legacy bound","tags":["artist:legacy"]}]}"#.into(),
             r#"{"gmetadata":[{"gid":23,"token":"cc","title":"Legacy refreshed","tags":["artist:updated"]}]}"#.into(),
@@ -2471,12 +2505,13 @@ async fn versions_attach_keep_file_state_personal_edits_and_version_open_history
             .unwrap(),
         "edited-source"
     );
+    assert_eq!(mock.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]
 async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
     let temp = tempfile::tempdir().unwrap();
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
         r#"{"gmetadata":[{"gid":1,"token":"aa","title":"First refreshed","tags":[]}]}"#.into(),
         r#"{"gmetadata":[{"gid":2,"token":"bb","title":"Second refreshed","tags":[]}]}"#.into(),
     ])
@@ -2526,12 +2561,13 @@ async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
     assert_eq!(job["results"][1]["versionId"], "second");
     assert_eq!(job["results"][0]["title"], "Effective book title");
     assert_eq!(job["results"][1]["title"], "Effective book title");
+    assert_eq!(mock.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
 async fn refresh_job_continues_after_a_single_entry_write_is_rejected() {
     let temp = tempfile::tempdir().unwrap();
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
         r#"{"gmetadata":[{"gid":1,"token":"aa","title":"Rejected A","tags":[]}]}"#.into(),
         r#"{"gmetadata":[{"gid":2,"token":"bb","title":"Updated B","tags":[]}]}"#.into(),
     ])
@@ -2583,6 +2619,7 @@ async fn refresh_job_continues_after_a_single_entry_write_is_rejected() {
     assert_eq!(job["results"][1]["kind"], "refreshed");
     let (_, entry) = api(router(state), "GET", "/api/entries/b", None).await;
     assert_eq!(entry["ehTitle"], "Updated B");
+    assert_eq!(mock.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -2633,7 +2670,7 @@ async fn lookup_job_reuses_auto_binding_and_refreshes_existing_bindings() {
     assert_eq!(entry["ehGid"], "9");
     assert_eq!(entry["ehBindSource"], "auto");
     assert_eq!(entry["ehTitle"], "Found gallery");
-    assert!(mock.await.unwrap().len() == 3);
+    assert!(mock.lock().unwrap().len() == 3);
 }
 
 #[tokio::test]
@@ -2685,22 +2722,12 @@ async fn lookup_job_preserves_match_kinds_when_metadata_errors_are_recorded() {
     assert_eq!(job["results"][1]["kind"], "refreshed");
     assert_eq!(job["results"][1]["message"], "temporarily unavailable");
     assert_eq!(job["results"][0]["title"], "Unbound original title");
-    mock.await.unwrap();
+    assert_eq!(mock.lock().unwrap().len(), 3);
 }
 
 #[tokio::test]
 async fn lookup_job_stops_after_explicit_rate_block_and_keeps_original_title() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let mock = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = [0; 4096];
-        let _ = stream.read(&mut request).await.unwrap();
-        stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
-        tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept())
-            .await
-            .is_ok()
-    });
+    let (base, requests) = mock_rate_limited_response("text/html", "").await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -2743,7 +2770,9 @@ async fn lookup_job_stops_after_explicit_rate_block_and_keeps_original_title() {
     assert_eq!(job["results"][0]["kind"], "failed");
     assert_eq!(job["results"][0]["message"], "E-Hentai returned HTTP 429");
     assert_eq!(job["results"][0]["title"], "Original book title");
-    assert!(!mock.await.unwrap(), "the later book must not be requested");
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET "));
 }
 
 #[tokio::test]
@@ -3162,17 +3191,8 @@ async fn lookup_job_uses_revoked_credentials_for_each_fallback_search() {
 
 #[tokio::test]
 async fn refresh_job_records_an_explicit_block_and_stops_before_the_next_gallery() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let mock = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = [0; 4096];
-        let _ = stream.read(&mut request).await.unwrap();
-        stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"error\":\"ban\"}").await.unwrap();
-        tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept())
-            .await
-            .is_ok()
-    });
+    let (base, requests) =
+        mock_rate_limited_response("application/json", r#"{"error":"ban"}"#).await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -3209,16 +3229,15 @@ async fn refresh_job_records_an_explicit_block_and_stops_before_the_next_gallery
     assert_eq!(job["status"], "blocked");
     assert_eq!(job["processed"], 1);
     assert_eq!(job["results"][0]["kind"], "failed");
-    assert!(
-        !mock.await.unwrap(),
-        "the later gallery must not be requested"
-    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("POST "));
 }
 
 #[tokio::test]
 async fn cancelling_during_the_configured_interval_stops_promptly() {
     let temp = tempfile::tempdir().unwrap();
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
         r#"{"gmetadata":[{"gid":1,"token":"aa","title":"Updated","tags":[]}] }"#.into(),
     ])
     .await;
@@ -3280,6 +3299,7 @@ async fn cancelling_during_the_configured_interval_stops_promptly() {
     assert_eq!(job["status"], "cancelled");
     assert_eq!(job["processed"], 1);
     assert!(started_cancel.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(mock.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -3385,7 +3405,7 @@ async fn legacy_lookup_uses_active_book_representative_and_version_lookup_is_sco
     let (status, auto_filtered) = api(app, "GET", "/api/entries?ehBindSource=auto", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(auto_filtered["total"], 0);
-    assert_eq!(mock.await.unwrap().len(), 4);
+    assert_eq!(mock.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]
