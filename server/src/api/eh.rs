@@ -575,26 +575,22 @@ pub(super) fn selected_refresh_versions(
         .collect())
 }
 
-pub(super) fn is_explicit_block(message: &str, status: Option<u16>) -> bool {
+pub(super) fn is_explicit_block(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
-    matches!(status, Some(401 | 403 | 429))
-        || [
-            "temporarily banned",
-            "rate limit",
-            "rate limiting",
-            "too many requests",
-            "access denied",
-            "login",
-            "non-html",
-            "non-html response",
-            "unexpected page",
-            "credentials are not configured",
-            "returned http 401",
-            "returned http 403",
-            "returned http 429",
-        ]
-        .iter()
-        .any(|marker| message.contains(marker))
+    [
+        "temporarily banned",
+        "rate limiting",
+        "rate limit",
+        "access denied",
+        "login wall",
+        "non-html response",
+        "http 401",
+        "http 403",
+        "http 429",
+        "credentials are not configured",
+    ]
+    .iter()
+    .any(|marker| message.contains(marker))
 }
 
 enum CoverHashLookup {

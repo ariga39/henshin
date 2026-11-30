@@ -1,4 +1,8 @@
-use super::{eh, entries::REPRESENTATIVE_VERSION_QUERY, err, now};
+use super::{
+    eh,
+    entries::{self, REPRESENTATIVE_VERSION_QUERY},
+    err, now,
+};
 use crate::{
     app::{AppState, EhSettings},
     eh::GalleryRef,
@@ -183,8 +187,8 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                 set_current(&state, &id, entry_id, entry_id);
                 match representative_id(&state, entry_id) {
                     Ok(version_id) => {
-                        let title =
-                            version_title(&state, &version_id).unwrap_or_else(|| entry_id.clone());
+                        let title = displayed_title_for_version(&state, &version_id)
+                            .unwrap_or_else(|| entry_id.clone());
                         set_current(&state, &id, entry_id, &title);
                         let response =
                             eh::eh_lookup_job(state.clone(), version_id.clone(), settings.clone())
@@ -203,35 +207,26 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                             .pointer("/entry/effectiveTitle")
                             .and_then(Value::as_str)
                             .or_else(|| value.pointer("/entry/title").and_then(Value::as_str))
-                            .unwrap_or(entry_id)
+                            .unwrap_or(&title)
                             .to_owned();
                         let kind = if !matches!(status, 200..=299) {
                             "failed"
-                        } else if value
-                            .get("entry")
-                            .and_then(|entry| entry.get("ehError"))
-                            .and_then(Value::as_str)
-                            .is_some()
-                        {
-                            "failed"
+                        } else if value.get("autoBound").and_then(Value::as_bool) == Some(true) {
+                            "matched"
                         } else if value.get("refreshedBinding").and_then(Value::as_bool)
                             == Some(true)
                         {
                             "refreshed"
-                        } else if value.get("autoBound").and_then(Value::as_bool) == Some(true)
-                            || value
-                                .get("candidates")
-                                .and_then(Value::as_array)
-                                .is_some_and(|items| !items.is_empty())
+                        } else if value
+                            .get("candidates")
+                            .and_then(Value::as_array)
+                            .is_some_and(|items| !items.is_empty())
                         {
                             "matched"
                         } else {
                             "no-match"
                         };
-                        let block = message
-                            .as_deref()
-                            .is_some_and(|message| eh::is_explicit_block(message, Some(status)))
-                            || eh::is_explicit_block("", Some(status));
+                        let block = message.as_deref().is_some_and(eh::is_explicit_block);
                         (
                             entry_id.clone(),
                             Some(version_id),
@@ -268,7 +263,8 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                 version_id,
                 gallery,
             } => {
-                let title = version_title(&state, version_id).unwrap_or_else(|| entry_id.clone());
+                let title = displayed_title_for_version(&state, version_id)
+                    .unwrap_or_else(|| entry_id.clone());
                 set_current(&state, &id, entry_id, &title);
                 let result = eh::refresh_bound_version(
                     &state,
@@ -282,9 +278,7 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                     Ok(Err(message)) => ("failed", Some(message), false),
                     Err(message) => ("failed", Some(message), true),
                 };
-                let block = message
-                    .as_deref()
-                    .is_some_and(|message| eh::is_explicit_block(message, None));
+                let block = message.as_deref().is_some_and(eh::is_explicit_block);
                 (
                     entry_id.clone(),
                     Some(version_id.clone()),
@@ -340,17 +334,12 @@ fn representative_id(state: &AppState, book_id: &str) -> Result<String, String> 
         })
 }
 
-fn version_title(state: &AppState, version_id: &str) -> Option<String> {
-    state
-        .db
-        .lock()
+fn displayed_title_for_version(state: &AppState, version_id: &str) -> Option<String> {
+    entries::entry_value(state, version_id)
         .ok()?
-        .query_row(
-            "SELECT title FROM versions WHERE id=?1",
-            [version_id],
-            |row| row.get(0),
-        )
-        .ok()
+        .get("effectiveTitle")?
+        .as_str()
+        .map(str::to_owned)
 }
 
 fn cancel_requested(state: &AppState, id: &str) -> bool {

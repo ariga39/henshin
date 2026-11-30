@@ -2459,7 +2459,13 @@ async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
             .unwrap();
         seed_entry(&conn, "book", "root", "first.zip", "First");
         conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,eh_gid,eh_token,eh_domain,eh_bind_source,created_at,updated_at) VALUES('second','book','root','second.zip','active','Second','2','bb','e-hentai.org','manual',1,1)", []).unwrap();
+        conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,eh_gid,eh_token,eh_domain,eh_bind_source,created_at,updated_at) VALUES('missing','book','root','missing.zip','missing','Missing','3','cc','e-hentai.org','manual',2,2)", []).unwrap();
         conn.execute("UPDATE versions SET eh_gid='1',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='manual' WHERE id='book'", []).unwrap();
+        conn.execute(
+            "UPDATE books SET custom_title='Effective book title' WHERE id='book'",
+            [],
+        )
+        .unwrap();
     }
     let state = Arc::new(state);
     let app = router(state.clone());
@@ -2485,6 +2491,10 @@ async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
     assert_eq!(job["total"], 2);
     assert_eq!(job["processed"], 2);
     assert_eq!(job["status"], "completed");
+    assert_eq!(job["results"][0]["versionId"], "book");
+    assert_eq!(job["results"][1]["versionId"], "second");
+    assert_eq!(job["results"][0]["title"], "Effective book title");
+    assert_eq!(job["results"][1]["title"], "Effective book title");
 }
 
 #[tokio::test]
@@ -2536,6 +2546,116 @@ async fn lookup_job_reuses_auto_binding_and_refreshes_existing_bindings() {
     assert_eq!(entry["ehBindSource"], "auto");
     assert_eq!(entry["ehTitle"], "Found gallery");
     assert!(mock.await.unwrap().len() == 3);
+}
+
+#[tokio::test]
+async fn lookup_job_preserves_match_kinds_when_metadata_errors_are_recorded() {
+    let temp = tempfile::tempdir().unwrap();
+    let metadata_error =
+        r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","error":"temporarily unavailable"}]}"#;
+    let (base, mock) = mock_auto_lookup(metadata_error.into(), 3).await;
+    let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+    state.eh = EhClient::new(&base, &base).unwrap();
+    state.eh_settings.lock().unwrap().interval = 0;
+    {
+        let conn = state.db.lock().unwrap();
+        conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+            .unwrap();
+        seed_entry(
+            &conn,
+            "unbound",
+            "root",
+            "unbound.zip",
+            "Unbound original title",
+        );
+        seed_entry(&conn, "bound", "root", "bound.zip", "Bound original title");
+        conn.execute("UPDATE versions SET eh_gid='9',eh_token='deadbeef00',eh_domain='e-hentai.org',eh_bind_source='manual' WHERE book_id='bound'", []).unwrap();
+    }
+    let state = Arc::new(state);
+    let (status, _) = api(
+        router(state.clone()),
+        "POST",
+        "/api/eh/jobs",
+        Some(r#"{"kind":"lookup","entryIds":["unbound","bound"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let job = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
+            if body["job"]["status"] != "running" {
+                break body["job"].clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(job["status"], "completed");
+    assert_eq!(job["results"][0]["kind"], "matched");
+    assert_eq!(job["results"][0]["message"], "temporarily unavailable");
+    assert_eq!(job["results"][1]["kind"], "refreshed");
+    assert_eq!(job["results"][1]["message"], "temporarily unavailable");
+    assert_eq!(job["results"][0]["title"], "Unbound original title");
+    mock.await.unwrap();
+}
+
+#[tokio::test]
+async fn lookup_job_stops_after_explicit_rate_block_and_keeps_original_title() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let mock = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        let _ = stream.read(&mut request).await.unwrap();
+        stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept())
+            .await
+            .is_ok()
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+    state.eh = EhClient::new(&base, &base).unwrap();
+    state.eh_settings.lock().unwrap().interval = 0;
+    {
+        let conn = state.db.lock().unwrap();
+        conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+            .unwrap();
+        seed_entry(
+            &conn,
+            "blocked",
+            "root",
+            "blocked.zip",
+            "Original book title",
+        );
+        seed_entry(&conn, "later", "root", "later.zip", "Later book title");
+    }
+    let state = Arc::new(state);
+    let (status, _) = api(
+        router(state.clone()),
+        "POST",
+        "/api/eh/jobs",
+        Some(r#"{"kind":"lookup","entryIds":["blocked","later"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let job = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
+            if body["job"]["status"] != "running" {
+                break body["job"].clone();
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(job["status"], "blocked");
+    assert_eq!(job["processed"], 1);
+    assert_eq!(job["results"][0]["kind"], "failed");
+    assert_eq!(job["results"][0]["message"], "E-Hentai returned HTTP 429");
+    assert_eq!(job["results"][0]["title"], "Original book title");
+    assert!(!mock.await.unwrap(), "the later book must not be requested");
 }
 
 #[tokio::test]
