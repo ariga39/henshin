@@ -245,7 +245,7 @@ impl EhClient {
                     continue;
                 }
             };
-            let envelope = serde_json::from_value::<GdataEnvelope>(value).unwrap_or_default();
+            let envelope = deserialize_envelope(value);
             if let Some(error) = envelope.error {
                 output.extend((0..chunk.len()).map(|_| Err(error.to_owned())));
                 continue;
@@ -474,6 +474,13 @@ struct GdataRecord {
     posted: Option<String>,
 }
 
+fn deserialize_envelope(value: Value) -> GdataEnvelope {
+    if !value.is_object() {
+        return GdataEnvelope::default();
+    }
+    serde_json::from_value(value).unwrap_or_default()
+}
+
 fn deserialize_optional<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -512,12 +519,13 @@ fn deserialize_records<'de, D>(deserializer: D) -> Result<Vec<GdataRecord>, D::E
 where
     D: serde::Deserializer<'de>,
 {
-    let value = Value::deserialize(deserializer)?;
-    Ok(value
-        .as_array()
+    let Value::Array(records) = Value::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(records
         .into_iter()
-        .flatten()
-        .filter_map(|record| serde_json::from_value(record.clone()).ok())
+        .filter(|record| record.is_object())
+        .filter_map(|record| serde_json::from_value(record).ok())
         .collect())
 }
 
@@ -909,6 +917,28 @@ mod tests {
         assert_eq!(metadata.title_jpn.as_deref(), Some("猫'本"));
         assert!(metadata.tags.contains(&"category:non-h".into()));
         assert_eq!(results[1].as_ref().unwrap_err(), "gallery unavailable");
+    }
+
+    #[tokio::test]
+    async fn gdata_ignores_positional_record_and_envelope_arrays() {
+        for body in [
+            r#"{"gmetadata":[[1,"abc123"]]}"#,
+            r#"[null,[{"gid":1,"token":"abc123","title":"Wrong envelope"}]]"#,
+        ] {
+            let base = mock_response("200 OK", "application/json", body).await;
+            let client = EhClient::new(&base, &base).unwrap();
+            let result = client
+                .gdata(&[GalleryRef {
+                    gid: "1".into(),
+                    token: "abc123".into(),
+                    domain: "e-hentai.org".into(),
+                }])
+                .await;
+            assert_eq!(
+                result[0].as_ref().err().map(String::as_str),
+                Some("E-Hentai omitted this gallery")
+            );
+        }
     }
 
     #[tokio::test]
