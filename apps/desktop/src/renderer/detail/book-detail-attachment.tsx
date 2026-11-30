@@ -1,4 +1,3 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
@@ -6,20 +5,17 @@ import { Input } from '../../components/ui/input.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import { attachVersionBody, attachVersionPath } from '../../shared/versions.js';
-import { bookDetailGalleryMutationKeyAtom, entryDraftAtom } from './book-detail-state.js';
+import { detailBusyAtom, detailBusyScope, entryDraftAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTitle, entryDraft } from '../domain/library-state.js';
-import { attachTargetsQueryOptions, entriesQueryPrefix, entryDetailQueryKey, tagsQueryKey } from '../domain/query-options.js';
-import type { LibraryEntry } from '../domain/query-options.js';
+import { useAttachTargets, useAttachEntry } from '../api/books.js';
+import type { LibraryEntry } from '../api/queries.js';
 
-const call = <T,>(path: string, method: string, body?: unknown) => window.henshin.request<T>(path, method, body);
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 type Version = LibraryEntry & { versionId: string };
 type Candidate = Pick<LibraryEntry, 'id' | 'status' | 'relativePath'> & { title: string };
 
 export function BookDetailAttachment({ origin, book, version, allowed }: { origin: string; book: LibraryEntry; version: Version; allowed: boolean }) {
-  const client = useQueryClient();
   const store = useStore();
   const batchProgress = useAtomValue(ehBatchProgressAtom);
   const draft = useAtomValue(entryDraftAtom);
@@ -28,45 +24,34 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
   const [, setDraft] = useAtom(entryDraftAtom);
   const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);
-  const active = useQuery({ ...attachTargetsQueryOptions(origin, submitted, 'active'), enabled: Boolean(submitted && allowed) });
-  const missing = useQuery({ ...attachTargetsQueryOptions(origin, submitted, 'missing'), enabled: Boolean(submitted && allowed) });
+  const active = useAttachTargets(origin, submitted, 'active', allowed);
+  const missing = useAttachTargets(origin, submitted, 'missing', allowed);
   const candidates: Array<Candidate> = [...(active.data ?? []), ...(missing.data ?? [])]
     .flatMap((entry, index, all) => entry.id !== book.id && all.findIndex((candidate) => candidate.id === entry.id) === index
       ? [{ id: entry.id, title: entry.effectiveTitle || effectiveTitle(entry), status: entry.status, relativePath: entry.relativePath }]
       : []);
   const searching = active.isFetching || missing.isFetching;
-  const saving = useIsMutating({ mutationKey: ['book-detail-save', origin, book.id], exact: true }) > 0;
-  const attaching = useIsMutating({ mutationKey: ['book-detail-attach', origin, book.id], exact: true }) > 0;
-  const galleryMutationKey = useAtomValue(bookDetailGalleryMutationKeyAtom);
-  const galleryMutations = useIsMutating({ mutationKey: galleryMutationKey });
-  const galleryBusy = Boolean(batchProgress?.running) || galleryMutations > 0;
+  const busyStates = useAtomValue(detailBusyAtom);
+  const busyState = busyStates[detailBusyScope(origin, book.id)];
+  const saving = Boolean(busyState?.save);
+  const attaching = Boolean(busyState?.attach);
+  const galleryBusy = Boolean(batchProgress?.running) || Boolean(busyStates[detailBusyScope(origin, book.id, version.versionId)]?.gallery);
   const locked = saving || attaching || galleryBusy;
-  const mutation = useMutation({
-    mutationKey: ['book-detail-attach', origin, book.id],
-    mutationFn: ({ action, targetId }: { action: ReturnType<typeof captureBookDetailAction>; targetId: string }) => {
-      if (!isCurrentBookDetailAction(store, action) || !action.versionId) { throw new Error('The selected file version changed before attachment started.'); }
-      return call<LibraryEntry>(attachVersionPath(targetId), 'POST', attachVersionBody(action.versionId));
-    },
-    onSuccess: async (updated, variables) => {
-      const detailKey = entryDetailQueryKey(variables.action.origin, updated.id);
-      await client.cancelQueries({ queryKey: detailKey, exact: true });
-      if (variables.action.versionId && isCurrentBookDetailAction(store, variables.action)) { client.setQueryData(detailKey, updated); }
-      else { await client.invalidateQueries({ queryKey: detailKey, exact: true }); }
-      await Promise.all([
-        client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.action.origin) }),
-        client.invalidateQueries({ queryKey: tagsQueryKey(variables.action.origin) }),
-      ]);
-      if (!variables.action.versionId || !isCurrentBookDetailAction(store, variables.action)) { return; }
+  const mutation = useAttachEntry();
+  const attach = (targetId: string) => {
+    const action = captureBookDetailAction(store, origin, book.id, version.versionId);
+    mutation.mutate({ origin, action: { entryId: action.entryId, versionId: action.versionId, isCurrent: () => isCurrentBookDetailAction(store, action) }, targetId }, {
+      onSuccess: (updated) => {
+      if (!action.versionId || !isCurrentBookDetailAction(store, action)) { return; }
       activateBookSelection(store, origin, updated.id);
-      activateBookVersion(store, origin, updated.id, variables.action.versionId);
+      activateBookVersion(store, origin, updated.id, action.versionId);
       setDraft(entryDraft(updated));
       setError('');
       setNotice('Version attached. Its file and gallery details are now on the existing book.');
-    },
-    onError: (cause, variables) => {
-      if (isCurrentBookDetailAction(store, variables.action)) { setError(errorMessage(cause)); }
-    },
-  });
+      },
+      onError: (cause) => { if (isCurrentBookDetailAction(store, action)) { setError(errorMessage(cause)); } },
+    });
+  };
   const search = () => {
     const next = query.trim();
     if (!next) { return; }
@@ -101,7 +86,7 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
             <span className="text-xs text-muted-foreground">{candidate.status} · {candidate.relativePath}</span>
             <Button type="button" variant="outline" disabled={searching || locked} onClick={() => {
               if (!draft?.dirty || window.confirm('Discard unsaved personal changes?')) {
-                mutation.mutate({ action: captureBookDetailAction(store, origin, book.id, version.versionId), targetId: candidate.id });
+                attach(candidate.id);
               }
             }}>Attach this version</Button>
           </div>)}

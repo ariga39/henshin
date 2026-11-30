@@ -1,16 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom, useSetAtom } from 'jotai';
 import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
-import { rootsQueryOptions } from '../domain/query-options.js';
+import { useRefreshServer, useRoots } from '../api/roots.js';
 import { galleryBindingFilters } from '../domain/library-state.js';
 import type { GalleryBindingFilter } from '../domain/library-state.js';
 import { LibraryTagFilter } from './library-tag-filter.js';
 
 export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
-  const queryClient = useQueryClient();
   const [searchText, setSearchText] = useAtom(librarySearchTextAtom);
   const [query, setQuery] = useAtom(libraryQueryAtom);
   const [includeTags, setIncludeTags] = useAtom(libraryIncludeTagsAtom);
@@ -24,7 +22,8 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
   const [unbound, setUnbound] = useAtom(libraryUnboundAtom);
   const [hasIndexError, setHasIndexError] = useAtom(libraryHasIndexErrorAtom);
   const [composing, setComposing] = useState(false);
-  const rootsQuery = useQuery({ ...rootsQueryOptions(serverOrigin), enabled: connected && Boolean(serverOrigin) });
+  const rootsQuery = useRoots(serverOrigin, connected);
+  const refreshServer = useRefreshServer(serverOrigin);
 
   const applyGalleryBindingFilter = (selection: GalleryBindingFilter) => {
     const next = galleryBindingFilters(selection);
@@ -77,6 +76,6 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
     <select className="[font:inherit]" aria-label="Sort order" value={order} onChange={(event) => { const value = event.target.value; setOrder(value === 'asc' || value === 'desc' ? value : ''); setOffset(0); }}>
       <option value="">Default order</option><option value="asc">Ascending</option><option value="desc">Descending</option>
     </select>
-    <Button type="button" variant="outline" onClick={() => void queryClient.refetchQueries({ queryKey: ['server', serverOrigin], type: 'active' })}>Refresh</Button>
+    <Button type="button" variant="outline" onClick={() => void refreshServer()}>Refresh</Button>
   </div>;
 }

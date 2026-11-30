@@ -1,0 +1,137 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useStore } from 'jotai';
+import { versionPath } from '../../shared/versions.js';
+import { ehSettingsQueryOptions, entriesQueryPrefix, entryDetailsQueryPrefix, entryDetailQueryOptions, tagsQueryKey, entriesQueryOptions } from './queries.js';
+import type { LibraryFilters } from '../domain/library-state.js';
+import type { LibraryEntry } from './queries.js';
+import type { EhSettings } from './queries.js';
+import type { LookupCandidate } from '../detail/book-detail-state.js';
+import { clampLibraryOffset, ehLookupBody, libraryPageSize, reconcileUnbindPage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
+import { libraryCurrentFiltersAtom, libraryOffsetAtom } from '../library/library-browse-state.js';
+import { detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
+
+export { ehSettingsQueryOptions } from './queries.js';
+
+export function useEhSettings(origin: string, enabled = Boolean(origin)) {
+  return useQuery({ ...ehSettingsQueryOptions(origin), enabled: enabled && Boolean(origin) });
+}
+
+type GalleryAction = { origin: string; entryId: string; versionId?: string; isCurrent: () => boolean };
+type LookupResult = { entry?: LibraryEntry; candidates: Array<LookupCandidate>; autoBound?: boolean };
+type Binding = { url: string } | { gid: string; token: string; domain: string };
+type GalleryVersion = LibraryEntry & { versionId: string };
+type LookupVariables = { action: GalleryAction; mode: 'auto' | 'title' | 'cover'; query: string; requestedSite: '' | 'e-hentai.org' | 'exhentai.org'; hasBinding: boolean };
+type BindOutcome = { updated: LibraryEntry; outcome: { removedFromAutoFilter: boolean; offset?: number } };
+type UnbindOutcome = { outcome: { removedFromAutoFilter: boolean; offset?: number } };
+type BindVariables = { action: GalleryAction; binding: Binding; versions: Array<GalleryVersion> };
+type UnbindVariables = GalleryAction & { versions: Array<GalleryVersion> };
+
+export function useGalleryRequests() {
+  const client = useQueryClient();
+  const store = useStore();
+  const refreshDetail = async (action: GalleryAction) => {
+    const options = entryDetailQueryOptions(action.origin, action.entryId);
+    await client.cancelQueries({ queryKey: options.queryKey, exact: true });
+    if (!action.isCurrent()) { return false; }
+    await client.fetchQuery(options).catch(() => undefined);
+    return action.isCurrent();
+  };
+  const invalidateFacts = (origin: string) => Promise.all([
+    client.invalidateQueries({ queryKey: entriesQueryPrefix(origin) }),
+    client.invalidateQueries({ queryKey: tagsQueryKey(origin) }),
+  ]);
+  const currentPage = (origin: string, filters: LibraryFilters) => {
+    const options = entriesQueryOptions(origin, filters);
+    return client.getQueryData<Awaited<ReturnType<typeof options.queryFn>>>(options.queryKey);
+  };
+  const reconcileBind = async (action: GalleryAction, versions: Array<GalleryVersion>, nextBindSource: LibraryEntry['ehBindSource']) => {
+    const filters = store.get(libraryCurrentFiltersAtom);
+    const page = currentPage(action.origin, filters);
+    const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
+      filters.ehBindSource ?? '', page?.entries.map((entry) => entry.id) ?? [], action.entryId,
+      versions, action.versionId ?? '', nextBindSource,
+    );
+    await invalidateFacts(action.origin);
+    if (!action.isCurrent() || store.get(libraryCurrentFiltersAtom) !== filters || !removedFromAutoFilter) {
+      return { removedFromAutoFilter: false, offset: undefined };
+    }
+    const refreshedPage = currentPage(action.origin, filters);
+    return {
+      removedFromAutoFilter: true,
+      offset: refreshedPage ? clampLibraryOffset(store.get(libraryOffsetAtom), refreshedPage.total, libraryPageSize) : undefined,
+    };
+  };
+  const reconcileUnbind = async (action: GalleryAction, versions: Array<GalleryVersion>) => {
+    const filters = store.get(libraryCurrentFiltersAtom);
+    await invalidateFacts(action.origin);
+    if (!action.isCurrent() || store.get(libraryCurrentFiltersAtom) !== filters) {
+      return { removedFromAutoFilter: false, offset: undefined };
+    }
+    const page = currentPage(action.origin, filters);
+    const reconciliation = reconcileUnbindPage(
+      filters.ehBindSource ?? '', store.get(libraryOffsetAtom), page?.total ?? 0, versions, action.versionId ?? '',
+    );
+    return { ...reconciliation, offset: page ? reconciliation.offset : undefined };
+  };
+  const lookup = useMutation<LookupResult, Error, LookupVariables>({
+    onMutate: ({ action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', true),
+    mutationFn: async ({ action, mode, query, requestedSite, hasBinding }) => {
+      if (!action.isCurrent() || !action.versionId) { throw new Error('The selected file version changed before lookup started.'); }
+      const includeExpunged = mode === 'title' ? (await client.fetchQuery(ehSettingsQueryOptions(action.origin))).includeExpunged : undefined;
+      if (!action.isCurrent()) { throw new Error('The selected file version changed before lookup started.'); }
+      const result = await window.henshin.request<LookupResult>(`${versionPath(action.versionId)}/eh-lookup`, 'POST', ehLookupBody(
+        mode, query, mode === 'auto' ? '' : requestedSite, hasBinding, includeExpunged,
+      ));
+      if (result.entry && await refreshDetail(action) && action.isCurrent()) { await invalidateFacts(action.origin); }
+      return result;
+    },
+    onSettled: (_data, _error, { action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', false),
+  });
+  const bind = useMutation<BindOutcome, Error, BindVariables>({
+    onMutate: ({ action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', true),
+    mutationFn: async ({ action, binding, versions }) => {
+      if (!action.isCurrent() || !action.versionId) { throw new Error('The selected file version changed before it could be bound.'); }
+      const updated = await window.henshin.request<LibraryEntry>(`${versionPath(action.versionId)}/eh-bind`, 'POST', binding);
+      if (!await refreshDetail(action) || !action.isCurrent()) { return { updated, outcome: { removedFromAutoFilter: false, offset: undefined } }; }
+      return { updated, outcome: await reconcileBind(action, versions, updated.ehBindSource) };
+    },
+    onSettled: (_data, _error, { action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', false),
+  });
+  const unbind = useMutation<UnbindOutcome, Error, UnbindVariables>({
+    onMutate: (action) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', true),
+    mutationFn: async (action) => {
+      if (!action.isCurrent() || !action.versionId) { throw new Error('The selected file version changed before it could be unbound.'); }
+      await window.henshin.request<void>(`${versionPath(action.versionId)}/eh-bind`, 'DELETE');
+      if (!await refreshDetail(action) || !action.isCurrent()) { return { outcome: { removedFromAutoFilter: false, offset: undefined } }; }
+      return { outcome: await reconcileUnbind(action, action.versions) };
+    },
+    onSettled: (_data, _error, action) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', false),
+  });
+  const refresh = useMutation<LibraryEntry, Error, GalleryAction>({
+    onMutate: (action) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', true),
+    mutationFn: async (action: GalleryAction) => {
+      if (!action.isCurrent() || !action.versionId) { throw new Error('The selected file version changed before metadata refresh started.'); }
+      const updated = await window.henshin.request<LibraryEntry>(`${versionPath(action.versionId)}/eh-refresh`, 'POST', {});
+      if (await refreshDetail(action) && action.isCurrent()) { await invalidateFacts(action.origin); }
+      return updated;
+    },
+    onSettled: (_data, _error, action) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', false),
+  });
+  return { lookup, bind, unbind, refresh };
+}
+
+export function useSaveEhSettings() {
+  const client = useQueryClient();
+  return useMutation<EhSettings, Error, { origin: string; body: unknown }>({
+    mutationFn: (variables: { origin: string; body: unknown }) => window.henshin.request('/api/settings/eh', 'PUT', variables.body),
+    onSuccess: async (updated, { origin: requestOrigin, body }) => {
+      client.setQueryData(ehSettingsQueryOptions(requestOrigin).queryKey, updated);
+      if (body && typeof body === 'object' && 'preferOriginalTitle' in body) {
+        await Promise.all([
+          client.invalidateQueries({ queryKey: entriesQueryPrefix(requestOrigin) }),
+          client.invalidateQueries({ queryKey: entryDetailsQueryPrefix(requestOrigin) }),
+        ]);
+      }
+    },
+  });
+}

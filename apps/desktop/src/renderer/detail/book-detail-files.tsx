@@ -1,4 +1,3 @@
-import { useIsMutating } from '@tanstack/react-query';
 import { useAtomValue, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
@@ -6,9 +5,9 @@ import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Label } from '../../components/ui/label.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { desktopConfigAtom } from '../shell/local-config-state.js';
-import type { LibraryEntry } from '../domain/query-options.js';
+import type { LibraryEntry } from '../api/queries.js';
 import { activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
-import { bookDetailGalleryMutationKeyAtom, lookupSessionAtom } from './book-detail-state.js';
+import { detailBusyAtom, detailBusyScope, lookupSessionAtom } from './book-detail-state.js';
 import { useOpenBook } from './use-open-book.js';
 
 type Version = LibraryEntry & { versionId: string };
@@ -28,9 +27,8 @@ export function BookDetailFiles({
   const batchProgress = useAtomValue(ehBatchProgressAtom);
   const [readerId, setReaderId] = useState('');
   const lookup = useAtomValue(lookupSessionAtom);
-  const galleryMutationKey = useAtomValue(bookDetailGalleryMutationKeyAtom);
-  const galleryMutations = useIsMutating({ mutationKey: galleryMutationKey });
-  const galleryBusy = Boolean(batchProgress?.running) || galleryMutations > 0;
+  const detailBusy = useAtomValue(detailBusyAtom);
+  const galleryBusy = Boolean(batchProgress?.running) || Boolean(detailBusy[detailBusyScope(origin, book.id, version.versionId)]?.gallery);
   const config = useAtomValue(desktopConfigAtom);
   const opening = useOpenBook();
 

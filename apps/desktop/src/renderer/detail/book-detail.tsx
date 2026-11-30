@@ -1,4 +1,3 @@
-import { useQuery } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useCallback, useEffect, useRef } from 'react';
 import { Dialog } from 'radix-ui';
@@ -13,8 +12,8 @@ import {
 import { activateBookSelection, activateBookVersion, confirmBookDetailDraftDiscard } from './book-detail-actions.js';
 import { canAttachSingleVersionSource, entryDraft, effectiveTitle, refreshEntryDraft } from '../domain/library-state.js';
 import { defaultVersionId } from '../../shared/versions.js';
-import { entryDetailQueryOptions } from '../domain/query-options.js';
-import type { LibraryEntry } from '../domain/query-options.js';
+import { useEntryDetail } from '../api/books.js';
+import type { LibraryEntry } from '../api/queries.js';
 import { BookDetailGallery } from './book-detail-gallery.js';
 import { BookDetailPersonal } from './book-detail-personal.js';
 import { BookDetailAttachment } from './book-detail-attachment.js';
@@ -47,7 +46,7 @@ function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow, claimIniti
   const closeButton = useRef<HTMLButtonElement>(null);
   const setDraft = useSetAtom(entryDraftAtom);
   const versionId = useAtomValue(selectedVersionIdAtom);
-  const query = useQuery({ ...entryDetailQueryOptions(serverOrigin, entryId), enabled: Boolean(serverOrigin) });
+  const query = useEntryDetail(serverOrigin, entryId);
   const book = query.data;
   const versions = book ? normalizedVersions(book) : [];
   const selectedVersionId = book

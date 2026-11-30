@@ -6,7 +6,7 @@ import { BookDetailPersonal } from './book-detail-personal.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { entryDraftAtom } from './book-detail-state.js';
 import { entryDraft, updateEntryDraft } from '../domain/library-state.js';
-import type { LibraryEntry } from '../domain/query-options.js';
+import type { LibraryEntry } from '../api/queries.js';
 
 const book: LibraryEntry = {
   id: 'book-1',

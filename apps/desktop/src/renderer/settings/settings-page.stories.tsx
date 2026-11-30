@@ -7,9 +7,9 @@ import { ConnectionSettings } from './connection-settings.js';
 import { connectionDraftAtom } from './connection-settings-state.js';
 import { EhSettings } from './eh-settings.js';
 import { ehDraftAtom, ehDefaults } from './eh-settings-state.js';
-import { ehSettingsQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
+import { deferredStoryResponse, installStoryRequest } from '../api/story-bridge.js';
 import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
-import type { EhSettings as EhSettingsData, Root } from '../domain/query-options.js';
+import type { EhSettings as EhSettingsData, Root } from '../api/queries.js';
 import { ReaderSettings } from './reader-settings.js';
 import { createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
 import { RootMappings } from './root-mappings.js';
@@ -81,26 +81,19 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
 
     store.set(desktopConfigAtom, config);
     store.set(desktopConfigStatusAtom, 'ready');
-    const rootsKey = rootsQueryOptions(origin).queryKey;
-    const ehSettingsKey = ehSettingsQueryOptions(origin).queryKey;
-    queryClient.setQueryData(rootsKey, scenario === 'Mapping empty' ? [] : [sampleRoot]);
-    queryClient.setQueryData(ehSettingsKey, sampleEhSettings);
-    if (scenario === 'Mapping loading') {
-      const query = queryClient.getQueryCache().find({ queryKey: rootsKey });
-      query?.setState({ ...query.state, status: 'pending', fetchStatus: 'fetching', data: undefined, dataUpdatedAt: 0, error: null });
-    }
-    if (scenario === 'Mapping request failed') {
-      const query = queryClient.getQueryCache().find({ queryKey: rootsKey });
-      query?.setState({ ...query.state, status: 'error', fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, error: new Error('HTTP 401: Check the bearer token.') });
-    }
-    if (scenario === 'Gallery preferences loading') {
-      const query = queryClient.getQueryCache().find({ queryKey: ehSettingsKey });
-      query?.setState({ ...query.state, status: 'pending', fetchStatus: 'fetching', data: undefined, dataUpdatedAt: 0, error: null });
-    }
-    if (scenario === 'Gallery preferences request failed') {
-      const query = queryClient.getQueryCache().find({ queryKey: ehSettingsKey });
-      query?.setState({ ...query.state, status: 'error', fetchStatus: 'idle', data: undefined, dataUpdatedAt: 0, error: new Error('Could not reach the Henshin server.') });
-    }
+    installStoryRequest(async (path, method) => {
+      if (path === '/api/roots' && method === 'GET') {
+        if (scenario === 'Mapping loading') { return deferredStoryResponse(); }
+        if (scenario === 'Mapping request failed') { throw new Error('HTTP 401: Check the bearer token.'); }
+        return { roots: scenario === 'Mapping empty' ? [] : [sampleRoot] };
+      }
+      if (path === '/api/settings/eh' && method === 'GET') {
+        if (scenario === 'Gallery preferences loading') { return deferredStoryResponse(); }
+        if (scenario === 'Gallery preferences request failed') { throw new Error('Could not reach the Henshin server.'); }
+        return sampleEhSettings;
+      }
+      return {};
+    });
     store.set(connectionDraftAtom, {
       connectionUrl: scenario === 'Connection' ? origin : '',
       connectionInitialized: scenario === 'Connection',

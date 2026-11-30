@@ -1,4 +1,3 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAtom } from 'jotai';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
@@ -6,50 +5,39 @@ import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import { newRootDraftAtom, rootEditDraftAtom, rootEditPatch } from './root-state.js';
-import { rootsQueryOptions } from '../domain/query-options.js';
-import type { Root } from '../domain/query-options.js';
+import { useRootMutation, useRoots } from '../api/roots.js';
+import type { Root } from '../api/queries.js';
 
 const splitExclusions = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }) {
-  const queryClient = useQueryClient();
   const [newRoot, setNewRoot] = useAtom(newRootDraftAtom);
   const [rootEdit, setRootEdit] = useAtom(rootEditDraftAtom);
   const [, setError] = useAtom(errorAtom);
   const [, setNotice] = useAtom(noticeAtom);
-  const rootsQuery = useQuery(rootsQueryOptions(serverOrigin));
+  const rootsQuery = useRoots(serverOrigin);
   const roots = rootsQuery.data ?? [];
-  const refreshRoots = () => queryClient.invalidateQueries({ queryKey: rootsQueryOptions(serverOrigin).queryKey });
-
-  const addMutation = useMutation({
-    mutationFn: () => window.henshin.request('/api/roots', 'POST', {
+  const rootMutation = useRootMutation(serverOrigin);
+  const addRoot = () => rootMutation.mutate({
+    method: 'POST',
+    body: {
       label: newRoot.label,
       serverPath: newRoot.serverPath,
       exclusions: splitExclusions(newRoot.exclusions),
-    }),
-    onSuccess: async () => {
+    },
+  }, { onSuccess: () => {
       setNewRoot({ label: '', serverPath: '', exclusions: '' });
-      await refreshRoots();
       setNotice('Root added.');
-    },
-    onError: (error) => setError(errorMessage(error)),
-  });
-  const editMutation = useMutation({
-    mutationFn: () => {
-      if (!rootEdit) { throw new Error('No root selected for editing.'); }
-      return window.henshin.request(`/api/roots/${encodeURIComponent(rootEdit.id)}`, 'PATCH', rootEditPatch(rootEdit));
-    },
-    onSuccess: async () => {
-      setRootEdit(null);
-      await refreshRoots();
-      setNotice('Root updated.');
-    },
-    onError: (error) => setError(errorMessage(error)),
-  });
-  const removeMutation = useMutation({
-    mutationFn: (root: Root) => window.henshin.request(`/api/roots/${encodeURIComponent(root.id)}`, 'DELETE'),
-    onSuccess: refreshRoots,
+    }, onError: (error) => setError(errorMessage(error)) });
+  const editRoot = () => {
+    if (!rootEdit) { return; }
+    rootMutation.mutate({ id: rootEdit.id, method: 'PATCH', body: rootEditPatch(rootEdit) }, {
+      onSuccess: () => { setRootEdit(null); setNotice('Root updated.'); },
+      onError: (error) => setError(errorMessage(error)),
+    });
+  };
+  const removeRoot = (root: Root) => rootMutation.mutate({ id: root.id, method: 'DELETE' }, {
     onError: (error) => setError(errorMessage(error)),
   });
 
@@ -69,7 +57,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
             <Button type="button" variant="destructive" onClick={() => {
               if (confirm(`Remove root “${root.label}” from Henshin? Files are not changed.`)) {
                 setError('');
-                removeMutation.mutate(root);
+                removeRoot(root);
               }
             }}>Remove</Button>
           </div>
@@ -80,7 +68,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
             <Field label="Excluded folders (comma separated)" value={rootEdit.exclusions} set={(exclusions) => setRootEdit({ ...rootEdit, exclusions })} />
             <p className="w-full text-xs leading-[normal] text-muted-foreground">Change this only when the same collection moves to a new path. To use a different collection, add it as a new root.</p>
             <div className="flex flex-wrap items-center gap-[10px]">
-              <Button type="button" onClick={() => { setError(''); editMutation.mutate(); }}>Save changes</Button>
+              <Button type="button" onClick={() => { setError(''); editRoot(); }}>Save changes</Button>
               <Button type="button" variant="outline" onClick={() => setRootEdit(null)}>Cancel</Button>
             </div>
           </div>}
@@ -95,7 +83,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
           <Field label="Server path" value={newRoot.serverPath} set={(serverPath) => setNewRoot({ ...newRoot, serverPath })} />
           <Field label="Excluded folders (comma separated)" value={newRoot.exclusions} set={(exclusions) => setNewRoot({ ...newRoot, exclusions })} />
         </div>
-        <Button type="button" onClick={() => { setError(''); addMutation.mutate(); }}>Add root</Button>
+        <Button type="button" onClick={() => { setError(''); addRoot(); }}>Add root</Button>
       </CardContent>
     </Card>
   </>;

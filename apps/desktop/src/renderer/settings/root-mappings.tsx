@@ -1,9 +1,9 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom } from 'jotai';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import { rootsQueryOptions } from '../domain/query-options.js';
+import { useRoots } from '../api/roots.js';
 import { desktopConfigAtom } from '../shell/local-config-state.js';
 import { errorMessage } from './settings-common.js';
 
@@ -14,7 +14,7 @@ export function RootMappings() {
   const setConfig = useSetAtom(desktopConfigAtom);
   const origin = getServerOrigin(config.connection.url);
   const connected = Boolean(origin && config.connection.tokenConfigured);
-  const rootsQuery = useQuery({ ...rootsQueryOptions(origin), enabled: connected });
+  const rootsQuery = useRoots(origin, connected);
   const roots = rootsQuery.data ?? [];
 
   const saveMapping = useMutation({

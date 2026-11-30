@@ -1,0 +1,80 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useStore } from 'jotai';
+import { attachVersionBody, attachVersionPath } from '../../shared/versions.js';
+import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, attachTargetsQueryOptions, tagSuggestionsQueryOptions, tagsQueryKey } from './queries.js';
+import type { LibraryFilters } from '../domain/library-state.js';
+import type { LibraryEntry } from './queries.js';
+import { detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
+
+export { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey } from './queries.js';
+
+export function useEntries(origin: string, filters: LibraryFilters, enabled = Boolean(origin), keepPrevious = false) {
+  return useQuery({
+    ...entriesQueryOptions(origin, filters),
+    enabled: enabled && Boolean(origin),
+    placeholderData: keepPrevious ? keepPreviousData : undefined,
+  });
+}
+
+export function useEntryDetail(origin: string, entryId: string, enabled = Boolean(origin && entryId)) {
+  return useQuery({ ...entryDetailQueryOptions(origin, entryId), enabled: enabled && Boolean(origin && entryId) });
+}
+
+export function useAttachTargets(origin: string, query: string, status: 'active' | 'missing', enabled = true) {
+  return useQuery({ ...attachTargetsQueryOptions(origin, query, status), enabled: enabled && Boolean(origin && query.trim()) });
+}
+
+export function useSavePersonalEntry() {
+  const client = useQueryClient();
+  const store = useStore();
+  type Variables = { action: { origin: string; entryId: string; isCurrent: () => boolean }; patch: unknown };
+  return useMutation<LibraryEntry, Error, Variables>({
+    onMutate: ({ action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId), 'save', true),
+    mutationFn: ({ action, patch }: { action: { origin: string; entryId: string; isCurrent: () => boolean }; patch: unknown }) => {
+      if (!action.isCurrent()) { throw new Error('The selected book changed before its details were saved.'); }
+      return window.henshin.request<LibraryEntry>(`/api/entries/${encodeURIComponent(action.entryId)}`, 'PATCH', patch);
+    },
+    onSuccess: async (updated, { action }) => {
+      const detailKey = entryDetailQueryKey(action.origin, action.entryId);
+      await client.cancelQueries({ queryKey: detailKey, exact: true });
+      if (action.isCurrent()) {
+        client.setQueryData<LibraryEntry>(detailKey, (current) => current ? { ...updated, versions: current.versions } : updated);
+      } else {
+        await client.invalidateQueries({ queryKey: detailKey, exact: true });
+      }
+      await Promise.all([
+        client.invalidateQueries({ queryKey: entriesQueryPrefix(action.origin) }),
+        client.invalidateQueries({ queryKey: tagsQueryKey(action.origin) }),
+      ]);
+    },
+    onSettled: (_data, _error, { action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId), 'save', false),
+  });
+}
+
+export function useAttachEntry() {
+  const client = useQueryClient();
+  const store = useStore();
+  type Variables = { origin: string; action: { entryId: string; versionId?: string; isCurrent: () => boolean }; targetId: string };
+  return useMutation<LibraryEntry, Error, Variables>({
+    onMutate: ({ origin, action }) => setDetailBusy(store, detailBusyScope(origin, action.entryId), 'attach', true),
+    mutationFn: ({ action, targetId }: Variables) => {
+      if (!action.isCurrent() || !action.versionId) { throw new Error('The selected file version changed before attachment started.'); }
+      return window.henshin.request<LibraryEntry>(attachVersionPath(targetId), 'POST', attachVersionBody(action.versionId));
+    },
+    onSuccess: async (updated, variables) => {
+      const detailKey = entryDetailQueryKey(variables.origin, updated.id);
+      await client.cancelQueries({ queryKey: detailKey, exact: true });
+      if (variables.action.isCurrent()) { client.setQueryData(detailKey, updated); }
+      else { await client.invalidateQueries({ queryKey: detailKey, exact: true }); }
+      await Promise.all([
+        client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.origin) }),
+        client.invalidateQueries({ queryKey: tagsQueryKey(variables.origin) }),
+      ]);
+    },
+    onSettled: (_data, _error, variables) => setDetailBusy(store, detailBusyScope(variables.origin, variables.action.entryId), 'attach', false),
+  });
+}
+
+export function useTagSuggestions(origin: string, query: string, enabled = true) {
+  return useQuery({ ...tagSuggestionsQueryOptions(origin, query), enabled: enabled && Boolean(origin && query.trim()) });
+}

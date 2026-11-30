@@ -1,4 +1,5 @@
 import { atom } from 'jotai';
+import type { Store } from 'jotai/vanilla/store';
 import type { EntryDraft } from '../domain/library-state.js';
 
 // Owned by the persistent book detail feature, hosted by the app shell.
@@ -13,17 +14,6 @@ export const selectedEntryIdAtom = atom((get) => get(bookDetailSessionAtom).entr
 export const selectedVersionIdAtom = atom((get) => get(bookDetailSessionAtom).versionId);
 export const bookDetailLookupQueryAtom = atom('');
 export const entryDraftAtom = atom<EntryDraft | null>(null);
-export const bookDetailGalleryMutationKeyAtom = atom((get) => {
-  const session = get(bookDetailSessionAtom);
-  return [
-    'book-detail-gallery',
-    session.origin,
-    session.entryId,
-    session.versionId,
-    session.selectionGeneration,
-    session.versionGeneration,
-  ] as const;
-});
 export type LookupCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 export type LookupSession = {
   scope: { origin: string; entryId: string; versionId: string } | null;
@@ -32,6 +22,18 @@ export type LookupSession = {
   message: string;
 };
 export const lookupSessionAtom = atom<LookupSession>({ scope: null, pending: false, candidates: [], message: '' });
+export type DetailBusyKind = 'save' | 'attach' | 'gallery';
+export const detailBusyAtom = atom<Record<string, Partial<Record<DetailBusyKind, boolean>>>>({});
+export const detailBusyScope = (origin: string, entryId: string, versionId = '') => `${origin}\u0000${entryId}\u0000${versionId}`;
+export function setDetailBusy(store: Store, scope: string, kind: DetailBusyKind, busy: boolean) {
+  store.set(detailBusyAtom, (current) => {
+    const next = { ...current };
+    const state = { ...next[scope] };
+    if (busy) { state[kind] = true; } else { delete state[kind]; }
+    if (Object.keys(state).length) { next[scope] = state; } else { delete next[scope]; }
+    return next;
+  });
+}
 
 export function recordLookupFeedback(
   current: LookupSession,

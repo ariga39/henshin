@@ -1,11 +1,10 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
 import { useStore } from 'jotai';
 import { addLibraryTagFilter } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Popover, PopoverAnchor, PopoverContent } from '../../components/ui/popover.js';
-import { tagSuggestionsQueryOptions } from '../domain/query-options.js';
+import { useTagSuggestions } from '../api/books.js';
 import { isComposingEnter } from '../domain/library-state.js';
 import { displayedSuggestions, keepSuggestionVisible, nextSuggestionIndex } from './library-tag-filter-state.js';
 
@@ -25,10 +24,7 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
   const normalizedInput = tagInput.trim();
   const suggestionsReady = !composing && normalizedInput.length > 0 && normalizedInput === debouncedTagInput;
   const popupOpen = popoverOpen && !composing;
-  const suggestionsQuery = useQuery({
-    ...tagSuggestionsQueryOptions(serverOrigin, suggestionsReady ? debouncedTagInput : ''),
-    enabled: connected && Boolean(serverOrigin) && popupOpen && suggestionsReady,
-  });
+  const suggestionsQuery = useTagSuggestions(serverOrigin, suggestionsReady ? debouncedTagInput : '', connected && popupOpen && suggestionsReady);
   const suggestions = suggestionsQuery.data ?? noSuggestions;
   const visibleSuggestions = displayedSuggestions(
     popupOpen,
