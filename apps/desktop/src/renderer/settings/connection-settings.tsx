@@ -1,5 +1,6 @@
 import { useForm } from '@tanstack/react-form';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import type { createStore } from 'jotai';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -8,10 +9,7 @@ import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { canChangeServer, connectionDraftAtom, connectionSavePendingAtom, refreshOptionalEhSettings } from './connection-settings-state.js';
 import { sameServerOrigin } from '../domain/library-state.js';
 import { useServerCache } from '../api/connection.js';
-import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
-import { resetLibraryBatchState } from '../library/library-batch-state.js';
-import { resetLibraryBrowseState } from '../library/library-browse-state.js';
-import { resetRootState } from '../roots-scans/root-state.js';
+import { confirmBookDetailDraftDiscard } from '../detail/book-detail-actions.js';
 import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
 import { errorMessage, Field } from './settings-common.js';
 
@@ -23,10 +21,11 @@ function originOf(url: string): string {
   catch { return ''; }
 }
 
-export function ConnectionSettings() {
+export function ConnectionSettings({ serverStore }: { serverStore?: ReturnType<typeof createStore> }) {
   const connectionSavePending = useAtomValue(connectionSavePendingAtom);
   const serverCache = useServerCache();
   const store = useStore();
+  const activeServerStore = serverStore ?? store;
   const setNotice = useSetAtom(noticeAtom);
   const setError = useSetAtom(errorAtom);
   const [draft, setDraft] = useAtom(connectionDraftAtom);
@@ -50,7 +49,7 @@ export function ConnectionSettings() {
       setHealth('');
       const currentUrl = config.connection.url;
       const currentOrigin = originOf(currentUrl);
-      if (!canChangeServer(currentUrl, value.connectionUrl, () => confirmBookDetailDraftDiscard(store))) {
+      if (!canChangeServer(currentUrl, value.connectionUrl, () => confirmBookDetailDraftDiscard(activeServerStore))) {
         return;
       }
 
@@ -77,11 +76,7 @@ export function ConnectionSettings() {
         }
 
         if (!sameServerOrigin(activeOrigin.current, saved.connection.url)) {
-          resetLibraryBatchState(store);
           serverCache.reset();
-          resetBookDetailState(store);
-          resetLibraryBrowseState(store);
-          resetRootState(store);
         }
         setConfig(saved);
         const stillCurrent = isCurrent();

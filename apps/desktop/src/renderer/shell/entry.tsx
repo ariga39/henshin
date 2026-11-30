@@ -1,10 +1,12 @@
-import React, { createContext, useContext, useEffect } from 'react';
+import React, { useContext, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Provider as JotaiProvider, createStore, useAtomValue, useSetAtom } from 'jotai';
+import { Provider as JotaiProvider, useAtomValue, useSetAtom } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { errorAtom, noticeAtom } from './shell-state.js';
 import { ShellFeedback } from './shell-feedback.js';
+import { ServerOriginStateProvider, shellStore } from './server-origin-state.js';
+import { serverOriginFromUrl } from './server-origin-store.js';
 import { selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { desktopConfigAtom, desktopConfigStatusAtom, loadDesktopConfig } from './local-config-state.js';
 import { RootsScansPage } from '../roots-scans/roots-scans.js';
@@ -20,7 +22,7 @@ declare global {
 }
 
 type ServerConnection = { serverOrigin: string; connected: boolean; tokenConfigured: boolean };
-const ServerConnectionContext = createContext<ServerConnection>({ serverOrigin: '', connected: false, tokenConfigured: false });
+const ServerConnectionContext = React.createContext<ServerConnection>({ serverOrigin: '', connected: false, tokenConfigured: false });
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -28,7 +30,6 @@ const queryClient = new QueryClient({
     mutations: { retry: false },
   },
 });
-const shellStore = createStore();
 const views = [
   { label: 'Library', path: '/library', routePath: 'library' },
   { label: 'Roots & Scans', path: '/roots', routePath: 'roots' },
@@ -59,10 +60,7 @@ function App() {
     });
     return () => { active = false; };
   }, [setConfig, setConfigStatus, setError]);
-  const serverOrigin = (() => {
-    try { return new URL(config.connection.url).origin; }
-    catch { return ''; }
-  })();
+  const serverOrigin = serverOriginFromUrl(config.connection.url);
   const connection = {
     serverOrigin,
     connected: Boolean(serverOrigin && config.connection.tokenConfigured),
@@ -89,7 +87,9 @@ function App() {
 
         {(error || notice) && !(tab === 'Library' && selectedEntryId) && <ShellFeedback />}
 
-        <Outlet />
+        <ServerOriginStateProvider key={serverOrigin}>
+          <Outlet />
+        </ServerOriginStateProvider>
       </div>
     </ServerConnectionContext.Provider>
   );

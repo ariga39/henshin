@@ -2,7 +2,6 @@ import { atom } from 'jotai';
 import type { Store } from 'jotai/vanilla/store';
 import type { EntryPersonalFields } from '../domain/library-state.js';
 
-// Owned by the persistent book detail feature, hosted by the app shell.
 export const bookDetailSessionAtom = atom({
   origin: '',
   entryId: null as string | null,

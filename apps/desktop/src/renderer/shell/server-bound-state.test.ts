@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createStore } from 'jotai';
+import { activateBookSelection, captureBookDetailAction, continueBookDetailAction } from '../detail/book-detail-actions.js';
 import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, lookupSessionAtom } from '../detail/book-detail-state.js';
 import type { BookDetailPersonalDraft } from '../detail/book-detail-state.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
 import { batchSelectedIdsAtom, ehBatchSummaryDismissedAtom, resetLibraryBatchState } from '../library/library-batch-state.js';
 import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom, resetLibraryBrowseState } from '../library/library-browse-state.js';
 import { newRootDraftAtom, resetRootState, rootEditDraftAtom } from '../roots-scans/root-state.js';
+import { connectionDraftAtom } from '../settings/connection-settings-state.js';
+import { readerDraftAtom } from '../settings/reader-settings-state.js';
+import { createServerOriginStore, serverOriginFromUrl } from './server-origin-store.js';
 
 function withConfirm(answer: boolean, action: () => void): void {
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -85,4 +89,42 @@ void test('server-bound feature resets clear only their own state', () => {
   resetRootState(store);
   assert.deepEqual(store.get(newRootDraftAtom), { label: '', serverPath: '', exclusions: '' });
   assert.equal(store.get(rootEditDraftAtom), null);
+});
+
+void test('server-origin stores isolate late library updates while device drafts remain separate', async () => {
+  const deviceStore = createStore();
+  const oldServerStore = createServerOriginStore();
+  const readerDraft = {
+    values: { reader: { id: 'reader-1', name: 'Reader', mode: 'system' as const, executable: '', args: [], isDefault: true }, readerArgs: '' },
+    defaultFieldDirty: false,
+  };
+  deviceStore.set(connectionDraftAtom, { connectionUrl: 'http://new.test', connectionInitialized: true });
+  deviceStore.set(readerDraftAtom, readerDraft);
+  oldServerStore.set(libraryQueryAtom, 'old search');
+  activateBookSelection(oldServerStore, 'http://old.test', 'entry-1');
+  oldServerStore.set(bookDetailPersonalDraftAtom, {
+    origin: 'http://old.test', entryId: 'entry-1',
+    values: { customTitle: 'Old title', note: '', localTags: [], hiddenTags: [] },
+  });
+  const action = captureBookDetailAction(oldServerStore, 'http://old.test', 'entry-1');
+
+  const nextServerStore = createServerOriginStore();
+  assert.equal(nextServerStore.get(libraryQueryAtom), '');
+  assert.equal(nextServerStore.get(bookDetailSessionAtom).entryId, null);
+  assert.equal(nextServerStore.get(bookDetailPersonalDraftAtom), null);
+  assert.deepEqual(deviceStore.get(connectionDraftAtom), {
+    connectionUrl: 'http://new.test', connectionInitialized: true,
+  });
+  assert.equal(deviceStore.get(readerDraftAtom), readerDraft);
+  assert.equal(serverOriginFromUrl('http://old.test/one'), serverOriginFromUrl('http://old.test/two'));
+
+  let finishReply!: () => void;
+  const reply = new Promise<void>((resolve) => { finishReply = resolve; });
+  const lateUpdate = continueBookDetailAction(oldServerStore, action, reply, () => {
+    oldServerStore.set(libraryQueryAtom, 'late old-server search');
+  });
+  finishReply();
+  await lateUpdate;
+  assert.equal(oldServerStore.get(libraryQueryAtom), 'late old-server search');
+  assert.equal(nextServerStore.get(libraryQueryAtom), '');
 });
