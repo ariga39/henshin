@@ -20,43 +20,6 @@ export type BookDetailPersonalDraft = {
   values: EntryPersonalFields;
   dirtyFields: Array<BookDetailPersonalField>;
 };
-export function rebaseBookDetailPersonalDraft(
-  draft: BookDetailPersonalDraft | null,
-  origin: string,
-  entryId: string,
-  saved: EntryPersonalFields,
-  submitted: Partial<EntryPersonalFields>,
-): BookDetailPersonalDraft | null {
-  if (!draft || draft.origin !== origin || draft.entryId !== entryId) { return draft; }
-  const values = clonePersonalFields(saved);
-  for (const field of personalFields) {
-    const submittedValue = submitted[field];
-    const changedAfterSubmit = submittedValue === undefined
-      ? draft.dirtyFields.includes(field)
-      : !samePersonalField(field, draft.values[field], submittedValue);
-    if (changedAfterSubmit) {
-      setPersonalField(values, field, draft.values[field]);
-    }
-  }
-  const dirtyFields = personalFields.filter((field) => !samePersonalField(field, values[field], saved[field]));
-  return { ...draft, values, dirtyFields };
-}
-
-const personalFields: Array<BookDetailPersonalField> = ['customTitle', 'note', 'localTags', 'hiddenTags'];
-function clonePersonalFields(fields: EntryPersonalFields): EntryPersonalFields {
-  return { ...fields, localTags: [...fields.localTags], hiddenTags: [...fields.hiddenTags] };
-}
-function samePersonalField(field: BookDetailPersonalField, left: EntryPersonalFields[BookDetailPersonalField], right: EntryPersonalFields[BookDetailPersonalField]): boolean {
-  return field === 'localTags' || field === 'hiddenTags'
-    ? Array.isArray(left) && Array.isArray(right) && left.length === right.length && left.every((tag, index) => tag === right[index])
-    : left === right;
-}
-function setPersonalField(values: EntryPersonalFields, field: BookDetailPersonalField, value: EntryPersonalFields[BookDetailPersonalField]): void {
-  if (field === 'customTitle' && typeof value === 'string') { values.customTitle = value; }
-  else if (field === 'note' && typeof value === 'string') { values.note = value; }
-  else if (field === 'localTags' && Array.isArray(value)) { values.localTags = [...value]; }
-  else if (field === 'hiddenTags' && Array.isArray(value)) { values.hiddenTags = [...value]; }
-}
 export const bookDetailPersonalDraftAtom = atom<BookDetailPersonalDraft | null>(null);
 export const bookDetailDirtyAtom = atom<{ origin: string; entryId: string; dirty: boolean } | null>(null);
 export type LookupCandidate = { gid: string; token: string; domain: string; url: string; title: string };

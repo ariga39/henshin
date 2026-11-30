@@ -54,7 +54,7 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
   const busyState = useAtomValue(detailBusyAtom)[detailBusyScope(origin, book.id)];
   const saving = Boolean(busyState?.save);
   const attaching = Boolean(busyState?.attach);
-  const disabled = attaching;
+  const disabled = saving || attaching;
   const tags = effectiveTagOrigins({ ehTags: version.ehTags ?? [], localTags: values.localTags, hiddenTags: values.hiddenTags });
 
   useLayoutEffect(() => {

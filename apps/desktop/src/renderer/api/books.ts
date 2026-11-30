@@ -4,7 +4,7 @@ import { attachVersionPath } from '../../shared/versions.js';
 import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, attachTargetsQueryOptions, tagSuggestionsQueryOptions, tagsQueryKey } from './queries.js';
 import type { LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
-import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, detailBusyScope, rebaseBookDetailPersonalDraft, setDetailBusy } from '../detail/book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
 import type { EntryPersonalFields } from '../domain/library-state.js';
 import { activateBookSelection, activateBookVersion } from '../detail/book-detail-actions.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
@@ -37,7 +37,7 @@ export function useSavePersonalEntry() {
       if (!action.isCurrent()) { throw new Error('The selected book changed before its details were saved.'); }
       return window.henshin.request<LibraryEntry>(`/api/entries/${encodeURIComponent(action.entryId)}`, 'PATCH', patch);
     },
-    onSuccess: async (updated, { action, patch }) => {
+    onSuccess: async (updated, { action }) => {
       const detailKey = entryDetailQueryKey(action.origin, action.entryId);
       await client.cancelQueries({ queryKey: detailKey, exact: true });
       if (action.isCurrent()) {
@@ -46,20 +46,21 @@ export function useSavePersonalEntry() {
         await client.invalidateQueries({ queryKey: detailKey, exact: true });
       }
       if (action.isCurrent()) {
-        const currentDraft = store.get(bookDetailPersonalDraftAtom);
         const saved: EntryPersonalFields = {
           customTitle: updated.customTitle ?? '',
           note: updated.note ?? '',
           localTags: [...(updated.localTags ?? [])],
           hiddenTags: [...(updated.hiddenTags ?? [])],
         };
-        const rebased = rebaseBookDetailPersonalDraft(currentDraft, action.origin, action.entryId, saved, patch);
-        if (rebased && rebased !== currentDraft) {
-          store.set(bookDetailPersonalDraftAtom, rebased);
-          const dirty = store.get(bookDetailDirtyAtom);
-          if (dirty?.origin === action.origin && dirty.entryId === action.entryId) {
-            store.set(bookDetailDirtyAtom, { ...dirty, dirty: rebased.dirtyFields.length > 0 });
-          }
+        store.set(bookDetailPersonalDraftAtom, {
+          origin: action.origin,
+          entryId: action.entryId,
+          values: saved,
+          dirtyFields: [],
+        });
+        const dirty = store.get(bookDetailDirtyAtom);
+        if (dirty?.origin === action.origin && dirty.entryId === action.entryId) {
+          store.set(bookDetailDirtyAtom, { ...dirty, dirty: false });
         }
       }
       await Promise.all([

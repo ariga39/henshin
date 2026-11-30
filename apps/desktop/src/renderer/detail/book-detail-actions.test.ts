@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
-import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, detailBusyScope, rebaseBookDetailPersonalDraft, setDetailBusy } from './book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, detailBusyScope, setDetailBusy } from './book-detail-state.js';
 import type { BookDetailPersonalDraft } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, captureBookDetailOriginAction, confirmBookDetailDraftDiscard, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
@@ -70,7 +70,7 @@ void test('book selection owns draft clearing and preserves same-book edits', ()
   assert.equal(store.get(bookDetailDirtyAtom), null);
 });
 
-void test('a pending personal save prompts before discarding a reverted draft', () => {
+void test('a pending personal save prompts before discarding its draft', () => {
   const store = createStore();
   activateBookSelection(store, 'http://server-a', 'book-a');
   store.set(bookDetailDirtyAtom, { origin: 'http://server-a', entryId: 'book-a', dirty: false });
@@ -88,39 +88,6 @@ void test('a pending personal save prompts before discarding a reverted draft', 
     if (originalWindow) { Object.defineProperty(globalThis, 'window', originalWindow); }
     else { Reflect.deleteProperty(globalThis, 'window'); }
   }
-});
-
-void test('a delayed save advances the matching cross-route baseline and preserves newer field edits', () => {
-  const draft: BookDetailPersonalDraft = {
-    origin: 'http://server-a', entryId: 'book-a',
-    values: { customTitle: 'Submitted title', note: 'Later note', localTags: [], hiddenTags: [] },
-    dirtyFields: ['customTitle', 'note'],
-  };
-  const saved = { customTitle: 'Submitted title', note: 'Original note', localTags: [], hiddenTags: [] };
-
-  assert.deepEqual(rebaseBookDetailPersonalDraft(draft, 'http://server-a', 'book-a', saved, { customTitle: 'Submitted title' }), {
-    ...draft,
-    values: { ...saved, note: 'Later note' },
-    dirtyFields: ['note'],
-  });
-  assert.equal(rebaseBookDetailPersonalDraft(draft, 'http://server-b', 'book-a', saved, { customTitle: 'Submitted title' }), draft);
-  assert.equal(rebaseBookDetailPersonalDraft(draft, 'http://server-a', 'book-b', saved, { customTitle: 'Submitted title' }), draft);
-});
-
-void test('a reverted field does not override another client update when a save reply rebases', () => {
-  const baseline = { customTitle: 'Title', note: 'Original note', localTags: ['local:one'], hiddenTags: [] };
-  const staleDraft: BookDetailPersonalDraft = {
-    origin: 'http://server-a', entryId: 'book-a',
-    values: { ...baseline, note: 'Later note' },
-    dirtyFields: ['note'],
-  };
-  assert.equal(rebaseBookDetailPersonalDraft(
-    staleDraft,
-    'http://server-a',
-    'book-a',
-    { ...baseline, customTitle: 'Concurrent title' },
-    { note: 'Later note' },
-  )?.values.customTitle, 'Concurrent title');
 });
 
 void test('gallery feedback scopes a fresh refresh and preserves same-scope preview candidates', () => {
