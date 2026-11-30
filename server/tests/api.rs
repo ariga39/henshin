@@ -3,7 +3,7 @@ use axum::{
     body::{Body, to_bytes},
     extract::State,
     http::{Method, Request, Response, StatusCode, header},
-    routing::any,
+    routing::{get, post},
 };
 use henshin_server::{EhClient, api::router, app::AppState};
 use image::{ImageBuffer, Rgb};
@@ -20,7 +20,6 @@ use std::{
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
-    sync::mpsc,
 };
 use tower::ServiceExt;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -177,20 +176,21 @@ async fn entry_detail_reports_replacement_index_failure_and_clears_after_rescan(
 
 struct EhResponseQueue {
     responses: Mutex<VecDeque<String>>,
-    requests: mpsc::UnboundedSender<()>,
+    requests: Arc<Mutex<Vec<String>>>,
 }
 
 async fn queue_eh_response(
     State(state): State<Arc<EhResponseQueue>>,
     request: Request<Body>,
 ) -> Response<Body> {
-    if request.method() != Method::POST {
-        return unexpected_mock_request("expected POST");
-    }
+    state
+        .requests
+        .lock()
+        .unwrap()
+        .push(format!("{} {}", request.method(), request.uri()));
     let Some(body) = state.responses.lock().unwrap().pop_front() else {
         return unexpected_mock_request("response queue exhausted");
     };
-    state.requests.send(()).unwrap();
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "application/json")
@@ -206,31 +206,19 @@ fn unexpected_mock_request(reason: &'static str) -> Response<Body> {
         .unwrap()
 }
 
-async fn mock_eh(responses: Vec<String>) -> (String, tokio::task::JoinHandle<usize>) {
-    let request_count = responses.len();
-    let (request_tx, mut request_rx) = mpsc::unbounded_channel();
+async fn mock_eh(responses: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
     let state = Arc::new(EhResponseQueue {
         responses: Mutex::new(responses.into()),
-        requests: request_tx,
+        requests: requests.clone(),
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = Router::new()
-        .fallback(any(queue_eh_response))
+        .route("/", post(queue_eh_response))
         .with_state(state);
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
-    });
-    let requests = tokio::spawn(async move {
-        let mut count = 0;
-        while count < request_count {
-            tokio::time::timeout(Duration::from_secs(1), request_rx.recv())
-                .await
-                .expect("mock server did not receive its expected requests")
-                .expect("mock server dropped the request collector");
-            count += 1;
-        }
-        count
     });
     (format!("http://{address}"), requests)
 }
@@ -238,10 +226,8 @@ async fn mock_eh(responses: Vec<String>) -> (String, tokio::task::JoinHandle<usi
 struct AutoLookupState {
     gdata_body: String,
     html_body: String,
-    requests: mpsc::UnboundedSender<String>,
-    request_count: usize,
-    received: std::sync::atomic::AtomicUsize,
-    allow_post: bool,
+    requests: Arc<Mutex<Vec<String>>>,
+    expected_requests: usize,
 }
 
 async fn auto_lookup_response(
@@ -259,17 +245,14 @@ async fn auto_lookup_response(
     }
     captured.push('\n');
     captured.push_str(&String::from_utf8_lossy(&body));
-    let received = state
-        .received
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        + 1;
-    let expected_method =
-        parts.method == Method::GET || (parts.method == Method::POST && state.allow_post);
-    if received > state.request_count || !expected_method {
-        let _ = state.requests.send(captured);
-        return unexpected_mock_request("unexpected request shape or count");
+    let exceeded = {
+        let mut requests = state.requests.lock().unwrap();
+        requests.push(captured);
+        requests.len() > state.expected_requests
+    };
+    if exceeded {
+        return unexpected_mock_request("request limit exceeded");
     }
-    state.requests.send(captured).unwrap();
 
     let (content_type, response_body) = if parts.method == Method::POST {
         ("application/json", state.gdata_body.clone())
@@ -285,12 +268,12 @@ async fn auto_lookup_response(
 
 async fn mock_auto_lookup(
     gdata_body: String,
-    request_count: usize,
-) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    expected_requests: usize,
+) -> (String, Arc<Mutex<Vec<String>>>) {
     mock_auto_lookup_with_html(
         gdata_body,
         "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>".into(),
-        request_count,
+        expected_requests,
         true,
     )
     .await
@@ -298,47 +281,39 @@ async fn mock_auto_lookup(
 
 async fn mock_lookup_response(
     body: &str,
-    request_count: usize,
-) -> (String, tokio::task::JoinHandle<Vec<String>>) {
-    mock_auto_lookup_with_html("{}".into(), body.to_owned(), request_count, false).await
+    expected_requests: usize,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    mock_auto_lookup_with_html("{}".into(), body.to_owned(), expected_requests, false).await
 }
 
 async fn mock_auto_lookup_with_html(
     gdata_body: String,
     html_body: String,
-    request_count: usize,
+    expected_requests: usize,
     allow_post: bool,
-) -> (String, tokio::task::JoinHandle<Vec<String>>) {
-    let (request_tx, mut request_rx) = mpsc::unbounded_channel();
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
     let state = Arc::new(AutoLookupState {
         gdata_body,
         html_body,
-        requests: request_tx,
-        request_count,
-        received: std::sync::atomic::AtomicUsize::new(0),
-        allow_post,
+        requests: requests.clone(),
+        expected_requests,
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let methods = if allow_post {
+        get(auto_lookup_response).post(auto_lookup_response)
+    } else {
+        get(auto_lookup_response)
+    };
     let app = Router::new()
-        .fallback(any(auto_lookup_response))
-        .with_state(state.clone());
+        .route("/", methods.clone())
+        .route("/{*path}", methods)
+        .with_state(state);
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    let server = tokio::spawn(async move {
-        let mut requests = Vec::with_capacity(request_count);
-        while requests.len() < request_count {
-            requests.push(
-                tokio::time::timeout(Duration::from_secs(1), request_rx.recv())
-                    .await
-                    .expect("mock lookup did not receive its expected requests")
-                    .expect("mock lookup dropped the request collector"),
-            );
-        }
-        requests
-    });
-    (format!("http://{address}"), server)
+    (format!("http://{address}"), requests)
 }
 
 #[tokio::test]
@@ -347,7 +322,7 @@ async fn lookup_fixtures_reject_wrong_methods_and_excess_requests() {
     let (base, requests) = mock_eh(vec!["{}".into()]).await;
     assert_eq!(
         client.get(&base).send().await.unwrap().status(),
-        StatusCode::INTERNAL_SERVER_ERROR
+        StatusCode::METHOD_NOT_ALLOWED
     );
     assert_eq!(
         client.post(&base).send().await.unwrap().status(),
@@ -357,12 +332,19 @@ async fn lookup_fixtures_reject_wrong_methods_and_excess_requests() {
         client.post(&base).send().await.unwrap().status(),
         StatusCode::INTERNAL_SERVER_ERROR
     );
-    assert_eq!(requests.await.unwrap(), 1);
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| request.starts_with("POST ")));
+    drop(requests);
 
     let (base, requests) = mock_lookup_response("<html>No hits</html>", 2).await;
     assert_eq!(
         client.post(&base).send().await.unwrap().status(),
-        StatusCode::INTERNAL_SERVER_ERROR
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(
+        client.get(&base).send().await.unwrap().status(),
+        StatusCode::OK
     );
     assert_eq!(
         client.get(&base).send().await.unwrap().status(),
@@ -372,19 +354,9 @@ async fn lookup_fixtures_reject_wrong_methods_and_excess_requests() {
         client.get(&base).send().await.unwrap().status(),
         StatusCode::INTERNAL_SERVER_ERROR
     );
-    let requests = requests.await.unwrap();
-    assert_eq!(requests.len(), 2);
-    assert!(requests[0].starts_with("POST "));
-    assert!(requests[1].starts_with("GET "));
-}
-
-#[tokio::test]
-async fn lookup_fixture_fails_promptly_when_an_expected_request_is_missing() {
-    let (_, mut requests) = mock_lookup_response("<html>No hits</html>", 1).await;
-    let result = tokio::time::timeout(Duration::from_secs(2), &mut requests)
-        .await
-        .expect("request collector should be bounded");
-    assert!(result.unwrap_err().is_panic());
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert!(requests.iter().all(|request| request.starts_with("GET ")));
 }
 
 async fn read_mock_request(stream: &mut tokio::net::TcpStream) -> String {
@@ -771,7 +743,7 @@ async fn bind_refresh_and_failed_rebind_keep_personal_overrides_consistent() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["effectiveTitle"], "Personal title");
     assert_eq!(detail["versions"][0]["effectiveTitle"], "Personal title");
-    assert_eq!(mock.await.unwrap(), 4);
+    assert_eq!(mock.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]
@@ -878,7 +850,7 @@ async fn unbind_clears_only_one_version_and_auto_lookup_can_bind_it_again() {
         lookup["entry"]["ehTags"],
         json!(["artist:fixture", "category:manga"])
     );
-    assert_eq!(mock.await.unwrap().len(), 2);
+    assert_eq!(mock.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -1086,7 +1058,7 @@ async fn manual_and_automatic_title_queries_use_their_intended_search_expression
     assert_eq!(manual["entry"]["ehGid"], Value::Null);
     assert_eq!(auto["autoBound"], true);
     assert_eq!(auto["entry"]["ehBindSource"], "auto");
-    let requests = mock.await.unwrap();
+    let requests = mock.lock().unwrap().clone();
     assert_eq!(requests.len(), 3);
     assert!(requests[0].contains("f_search=Manual+search+expression"));
     assert!(!requests[0].contains("f_search=%22Manual"));
@@ -1098,7 +1070,7 @@ async fn manual_and_automatic_title_queries_use_their_intended_search_expression
 
 #[tokio::test]
 async fn exhentai_without_cookies_fails_before_contacting_upstream() {
-    let (base, mut mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 1).await;
+    let (base, mock) = mock_auto_lookup(r#"{"gmetadata":[]}"#.into(), 1).await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -1121,12 +1093,7 @@ async fn exhentai_without_cookies_fails_before_contacting_upstream() {
         error["error"],
         "ExHentai credentials are not configured. Configure login cookies before searching."
     );
-    assert!(
-        tokio::time::timeout(Duration::from_millis(50), &mut mock)
-            .await
-            .is_err()
-    );
-    mock.abort();
+    assert!(mock.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -1161,7 +1128,7 @@ async fn exhentai_auto_refresh_of_an_existing_binding_does_not_require_site_cook
     assert_eq!(refreshed["refreshedBinding"], true);
     assert_eq!(refreshed["entry"]["ehTitle"], "Refreshed title");
     assert_eq!(refreshed["entry"]["ehBindSource"], "manual");
-    let requests = mock.await.unwrap();
+    let requests = mock.lock().unwrap().clone();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].starts_with("POST /api.php"));
     assert!(requests[0].contains(r#""gidlist":[[9,"deadbeef00"]]"#));
@@ -1192,7 +1159,7 @@ async fn automatic_bind_rolls_back_if_old_eh_tags_cannot_be_deleted() {
     )
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    let request = mock.await.unwrap();
+    let request = mock.lock().unwrap().clone();
     assert_eq!(request.len(), 1);
     assert!(request[0].starts_with("GET "));
     let conn = state.db.lock().unwrap();
@@ -1235,7 +1202,7 @@ async fn automatic_bound_refresh_reports_metadata_write_failure() {
     )
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
-    let requests = mock.await.unwrap();
+    let requests = mock.lock().unwrap().clone();
     assert_eq!(requests.len(), 1);
     assert!(requests[0].starts_with("POST "));
     assert!(requests[0].contains(r#""gidlist":[[9,"deadbeef00"]]"#));
@@ -1286,7 +1253,7 @@ async fn automatic_bind_keeps_selected_gallery_when_gdata_fails() {
     assert_eq!(result["entry"]["ehGid"], "9");
     assert_eq!(result["entry"]["ehBindSource"], "auto");
     assert_eq!(result["entry"]["ehError"], "fixture metadata failure");
-    let requests = mock.await.unwrap();
+    let requests = mock.lock().unwrap().clone();
     assert_eq!(requests.len(), 2);
     assert!(requests[0].starts_with("GET "));
     assert!(requests[1].starts_with("POST "));
@@ -1805,7 +1772,7 @@ async fn stale_cached_cover_lookup_uses_transient_hash_until_rescan_commits_scan
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(lookup["candidates"], json!([]));
-    let requests = requests.await.unwrap();
+    let requests = requests.lock().unwrap().clone();
     assert!(
         requests[0].contains(&format!("f_shash={new_hash}")),
         "first lookup request did not use current raw hash {new_hash}: {:?}",
@@ -1900,7 +1867,7 @@ async fn explicit_cover_preview_uses_cached_hash_only_when_archive_is_unavailabl
     assert_eq!(changed_status, StatusCode::OK);
     assert_eq!(changed["candidates"], json!([]));
 
-    let requests = requests.await.unwrap();
+    let requests = requests.lock().unwrap().clone();
     assert!(requests[0].contains(&format!("f_shash={cached_hash}")));
     assert!(requests[1].contains(&format!("f_shash={current_hash}")));
     assert!(!requests[1].contains(&format!("f_shash={cached_hash}")));
@@ -2552,7 +2519,7 @@ async fn versions_attach_keep_file_state_personal_edits_and_version_open_history
             .unwrap(),
         "edited-source"
     );
-    assert_eq!(mock.await.unwrap(), 4);
+    assert_eq!(mock.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]
@@ -2608,7 +2575,7 @@ async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
     assert_eq!(job["results"][1]["versionId"], "second");
     assert_eq!(job["results"][0]["title"], "Effective book title");
     assert_eq!(job["results"][1]["title"], "Effective book title");
-    assert_eq!(mock.await.unwrap(), 2);
+    assert_eq!(mock.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -2666,7 +2633,7 @@ async fn refresh_job_continues_after_a_single_entry_write_is_rejected() {
     assert_eq!(job["results"][1]["kind"], "refreshed");
     let (_, entry) = api(router(state), "GET", "/api/entries/b", None).await;
     assert_eq!(entry["ehTitle"], "Updated B");
-    assert_eq!(mock.await.unwrap(), 2);
+    assert_eq!(mock.lock().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -2717,7 +2684,7 @@ async fn lookup_job_reuses_auto_binding_and_refreshes_existing_bindings() {
     assert_eq!(entry["ehGid"], "9");
     assert_eq!(entry["ehBindSource"], "auto");
     assert_eq!(entry["ehTitle"], "Found gallery");
-    assert!(mock.await.unwrap().len() == 3);
+    assert!(mock.lock().unwrap().len() == 3);
 }
 
 #[tokio::test]
@@ -2769,7 +2736,7 @@ async fn lookup_job_preserves_match_kinds_when_metadata_errors_are_recorded() {
     assert_eq!(job["results"][1]["kind"], "refreshed");
     assert_eq!(job["results"][1]["message"], "temporarily unavailable");
     assert_eq!(job["results"][0]["title"], "Unbound original title");
-    mock.await.unwrap();
+    assert_eq!(mock.lock().unwrap().len(), 3);
 }
 
 #[tokio::test]
@@ -3362,7 +3329,7 @@ async fn cancelling_during_the_configured_interval_stops_promptly() {
     assert_eq!(job["status"], "cancelled");
     assert_eq!(job["processed"], 1);
     assert!(started_cancel.elapsed() < std::time::Duration::from_secs(1));
-    assert_eq!(mock.await.unwrap(), 1);
+    assert_eq!(mock.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -3468,7 +3435,7 @@ async fn legacy_lookup_uses_active_book_representative_and_version_lookup_is_sco
     let (status, auto_filtered) = api(app, "GET", "/api/entries?ehBindSource=auto", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(auto_filtered["total"], 0);
-    assert_eq!(mock.await.unwrap().len(), 4);
+    assert_eq!(mock.lock().unwrap().len(), 4);
 }
 
 #[tokio::test]
