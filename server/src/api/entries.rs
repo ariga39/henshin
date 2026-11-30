@@ -685,7 +685,7 @@ pub(super) async fn patch_entry(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let patch = match EntryPatch::parse(&body) {
+    let patch = match EntryPatch::parse(body) {
         Ok(patch) => patch,
         Err(error) => return err(StatusCode::BAD_REQUEST, error),
     };
@@ -773,29 +773,36 @@ struct EntryPatch {
 }
 
 impl EntryPatch {
-    fn parse(value: &Value) -> Result<Self, String> {
-        if !value.is_object() {
+    fn parse(value: Value) -> Result<Self, String> {
+        let Value::Object(mut object) = value else {
             return Err("expected an object".into());
-        }
-        let raw: RawEntryPatch =
-            serde_json::from_value(value.clone()).map_err(|_| "expected an object".to_owned())?;
-        let custom_title = match raw.custom_title.selected(&raw.custom_title_snake) {
-            Some(Value::Null) => Some(None),
-            Some(Value::String(value)) => Some(if value.trim().is_empty() {
-                None
-            } else {
-                Some(value.trim().to_owned())
-            }),
-            Some(_) => return Err("customTitle must be a string or null".into()),
-            None => None,
         };
-        let note = match raw.note.selected(&SuppliedValue::Missing) {
-            Some(Value::String(value)) => Some(value.clone()),
-            Some(_) => return Err("note must be a string".into()),
-            None => None,
-        };
-        let local_tags = parse_patch_tags(&raw.local_tags, &raw.local_tags_snake, "localTags")?;
-        let hidden_tags = parse_patch_tags(&raw.hidden_tags, &raw.hidden_tags_snake, "hiddenTags")?;
+        let custom_title = select_patch_value(&mut object, "customTitle", "custom_title")
+            .map(|value| {
+                serde_json::from_value::<Option<String>>(value)
+                    .map(|title| {
+                        title
+                            .map(|title| title.trim().to_owned())
+                            .filter(|title| !title.is_empty())
+                    })
+                    .map_err(|_| "customTitle must be a string or null".to_owned())
+            })
+            .transpose()?;
+        let note = object
+            .remove("note")
+            .map(|value| {
+                serde_json::from_value::<String>(value)
+                    .map_err(|_| "note must be a string".to_owned())
+            })
+            .transpose()?;
+        let local_tags = parse_patch_tags(
+            select_patch_value(&mut object, "localTags", "local_tags"),
+            "localTags",
+        )?;
+        let hidden_tags = parse_patch_tags(
+            select_patch_value(&mut object, "hiddenTags", "hidden_tags"),
+            "hiddenTags",
+        )?;
         Ok(Self {
             custom_title,
             note,
@@ -812,70 +819,32 @@ impl EntryPatch {
     }
 }
 
-#[derive(Default)]
-enum SuppliedValue {
-    #[default]
-    Missing,
-    Present(Value),
-}
-
-impl SuppliedValue {
-    fn selected<'a>(&'a self, fallback: &'a Self) -> Option<&'a Value> {
-        self.value().or_else(|| fallback.value())
-    }
-
-    fn value(&self) -> Option<&Value> {
-        match self {
-            Self::Missing => None,
-            Self::Present(value) => Some(value),
+fn select_patch_value(
+    object: &mut serde_json::Map<String, Value>,
+    camel: &str,
+    snake: &str,
+) -> Option<Value> {
+    match object.remove(camel) {
+        Some(value) => {
+            object.remove(snake);
+            Some(value)
         }
+        None => object.remove(snake),
     }
 }
 
-impl<'de> Deserialize<'de> for SuppliedValue {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        Value::deserialize(deserializer).map(Self::Present)
-    }
-}
-
-#[derive(Default, Deserialize)]
-struct RawEntryPatch {
-    #[serde(rename = "customTitle", default)]
-    custom_title: SuppliedValue,
-    #[serde(rename = "custom_title", default)]
-    custom_title_snake: SuppliedValue,
-    #[serde(default)]
-    note: SuppliedValue,
-    #[serde(rename = "localTags", default)]
-    local_tags: SuppliedValue,
-    #[serde(rename = "local_tags", default)]
-    local_tags_snake: SuppliedValue,
-    #[serde(rename = "hiddenTags", default)]
-    hidden_tags: SuppliedValue,
-    #[serde(rename = "hidden_tags", default)]
-    hidden_tags_snake: SuppliedValue,
-}
-
-fn parse_patch_tags(
-    camel: &SuppliedValue,
-    snake: &SuppliedValue,
-    name: &str,
-) -> Result<Option<Vec<String>>, String> {
-    let Some(value) = camel.selected(snake) else {
+fn parse_patch_tags(value: Option<Value>, name: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(value) = value else {
         return Ok(None);
     };
-    let Some(values) = value.as_array() else {
+    if !value.is_array() {
         return Err(format!("{name} must be an array"));
-    };
+    }
+    let values = serde_json::from_value::<Vec<String>>(value)
+        .map_err(|_| format!("{name} values must be strings"))?;
     let mut tags = Vec::new();
     for value in values {
-        let Some(value) = value.as_str() else {
-            return Err(format!("{name} values must be strings"));
-        };
-        let tag = normalize_tag(value)?;
+        let tag = normalize_tag(&value)?;
         if !tags.contains(&tag) {
             tags.push(tag);
         }
@@ -1113,7 +1082,7 @@ mod tests {
 
     #[test]
     fn entry_patch_keeps_camel_case_precedence_and_normalizes_values() {
-        let patch = EntryPatch::parse(&json!({
+        let patch = EntryPatch::parse(json!({
             "customTitle": "  Personal  ",
             "custom_title": 7,
             "note": "memo",
@@ -1137,23 +1106,23 @@ mod tests {
     #[test]
     fn entry_patch_distinguishes_clear_from_omitted_and_rejects_invalid_fields() {
         for value in [json!({"customTitle": null}), json!({"customTitle": "  "})] {
-            assert_eq!(EntryPatch::parse(&value).unwrap().custom_title, Some(None));
+            assert_eq!(EntryPatch::parse(value).unwrap().custom_title, Some(None));
         }
-        assert_eq!(EntryPatch::parse(&json!({})).unwrap().custom_title, None);
+        assert_eq!(EntryPatch::parse(json!({})).unwrap().custom_title, None);
         assert_eq!(
-            EntryPatch::parse(&json!({"customTitle": 1})).unwrap_err(),
+            EntryPatch::parse(json!({"customTitle": 1})).unwrap_err(),
             "customTitle must be a string or null"
         );
         assert_eq!(
-            EntryPatch::parse(&json!({"note": null})).unwrap_err(),
+            EntryPatch::parse(json!({"note": null})).unwrap_err(),
             "note must be a string"
         );
         assert_eq!(
-            EntryPatch::parse(&json!({"localTags": [false]})).unwrap_err(),
+            EntryPatch::parse(json!({"localTags": [false]})).unwrap_err(),
             "localTags values must be strings"
         );
         assert!(
-            EntryPatch::parse(&json!({"unknown": true}))
+            EntryPatch::parse(json!({"unknown": true}))
                 .unwrap()
                 .is_empty()
         );
