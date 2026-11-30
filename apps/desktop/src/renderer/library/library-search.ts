@@ -15,6 +15,20 @@ export type LibrarySearch = {
   hasIndexError: boolean;
 };
 
+type LibrarySearchInput = {
+  q?: unknown;
+  includeTags?: unknown;
+  excludeTags?: unknown;
+  rootId?: unknown;
+  status?: unknown;
+  sort?: unknown;
+  order?: unknown;
+  offset?: unknown;
+  ehBindSource?: unknown;
+  unbound?: unknown;
+  hasIndexError?: unknown;
+};
+
 export const defaultLibrarySearch: LibrarySearch = {
   q: '', includeTags: [], excludeTags: [], rootId: '', status: 'active', sort: 'added',
   order: '', offset: 0, ehBindSource: '', unbound: false, hasIndexError: false,
@@ -25,7 +39,7 @@ function strings(value: unknown): Array<string> {
   return (Array.isArray(value) ? value : [value]).filter((item): item is string => typeof item === 'string');
 }
 
-export function validateLibrarySearch(search: Record<string, unknown>): LibrarySearch {
+export function validateLibrarySearch(search: LibrarySearchInput): LibrarySearch {
   const offsetValue = search.offset;
   const offset = typeof offsetValue === 'number' ? offsetValue
     : typeof offsetValue === 'string' && /^\d+$/.test(offsetValue) ? Number(offsetValue) : 0;
@@ -48,9 +62,14 @@ export function libraryFiltersFromSearch(search: LibrarySearch): LibraryFilters 
   return currentLibraryFilters({ ...search, query: search.q });
 }
 
-export function stringifyLibrarySearch(search: Record<string, unknown>): string {
+export function stringifyLibrarySearch(search: Partial<LibrarySearch>): string {
   const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(search)) {
+  const values: Array<[keyof LibrarySearch, string | number | boolean | Array<string> | undefined]> = [
+    ['q', search.q], ['includeTags', search.includeTags], ['excludeTags', search.excludeTags], ['rootId', search.rootId],
+    ['status', search.status], ['sort', search.sort], ['order', search.order], ['offset', search.offset],
+    ['ehBindSource', search.ehBindSource], ['unbound', search.unbound], ['hasIndexError', search.hasIndexError],
+  ];
+  for (const [key, value] of values) {
     if (value === undefined || value === null || value === '' || value === false) { continue; }
     if (key === 'offset' && value === 0) { continue; }
     if (key === 'status' && value === 'active' || key === 'sort' && value === 'added') { continue; }

@@ -10,12 +10,13 @@ import type { LibrarySearch } from './library-search.js';
 export function LibrarySearchFilters({ serverOrigin, connected, search, onChange }: {
   serverOrigin: string; connected: boolean; search: LibrarySearch; onChange: (next: Partial<LibrarySearch>, replace?: boolean) => void;
 }) {
-  const [searchText, setSearchText] = useState(search.q);
+  const [draftSearch, setDraftSearch] = useState({ appliedQuery: search.q, value: search.q });
+  const searchText = draftSearch.appliedQuery === search.q ? draftSearch.value : search.q;
+  const setSearchText = (value: string) => setDraftSearch({ appliedQuery: search.q, value });
   const [composing, setComposing] = useState(false);
   const rootsQuery = useRoots(serverOrigin, connected);
   const refreshServer = useRefreshServer(serverOrigin);
 
-  useEffect(() => { setSearchText(search.q); }, [search.q]);
   useEffect(() => {
     if (composing) { return; }
     const timer = setTimeout(() => {
@@ -50,7 +51,7 @@ export function LibrarySearchFilters({ serverOrigin, connected, search, onChange
     <select className="[font:inherit]" aria-label="Root" value={search.rootId} onChange={(event) => onChange({ rootId: event.target.value, offset: 0 })}>
       <option value="">All roots</option>{(rootsQuery.data ?? []).map((root) => <option key={root.id} value={root.id}>{root.label}</option>)}
     </select>
-    <select className="[font:inherit]" aria-label="Status" value={search.status} onChange={(event) => onChange({ status: event.target.value as LibrarySearch['status'], offset: 0 })}>
+    <select className="[font:inherit]" aria-label="Status" value={search.status} onChange={(event) => onChange({ status: event.target.value === 'missing' ? 'missing' : 'active', offset: 0 })}>
       <option value="active">Active</option><option value="missing">Missing</option>
     </select>
     <select className="[font:inherit]" aria-label="Gallery binding source" value={search.ehBindSource} onChange={(event) => applyGalleryBindingFilter(event.target.value === 'auto' ? 'auto' : 'all')}>
@@ -58,10 +59,17 @@ export function LibrarySearchFilters({ serverOrigin, connected, search, onChange
     </select>
     <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={search.unbound} onChange={(event) => { applyGalleryBindingFilter(event.target.checked ? 'unbound' : 'all'); }} /> Unbound gallery</label>
     <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={search.hasIndexError} onChange={(event) => onChange({ hasIndexError: event.target.checked, offset: 0 })} /> Indexing errors</label>
-    <select className="[font:inherit]" aria-label="Sort entries" value={search.sort} onChange={(event) => onChange({ sort: event.target.value as LibrarySearch['sort'], offset: 0 })}>
+    <select className="[font:inherit]" aria-label="Sort entries" value={search.sort} onChange={(event) => {
+      const value = event.target.value;
+      const sort = value === 'title' || value === 'openCount' || value === 'lastOpened' ? value : 'added';
+      onChange({ sort, offset: 0 });
+    }}>
       <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>
     </select>
-    <select className="[font:inherit]" aria-label="Sort order" value={search.order} onChange={(event) => onChange({ order: event.target.value as LibrarySearch['order'], offset: 0 })}>
+    <select className="[font:inherit]" aria-label="Sort order" value={search.order} onChange={(event) => {
+      const value = event.target.value;
+      onChange({ order: value === 'asc' || value === 'desc' ? value : '', offset: 0 });
+    }}>
       <option value="">Default order</option><option value="asc">Ascending</option><option value="desc">Descending</option>
     </select>
     <Button type="button" variant="outline" onClick={() => void refreshServer()}>Refresh</Button>
