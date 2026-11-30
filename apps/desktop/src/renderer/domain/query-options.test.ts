@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient } from '@tanstack/react-query';
-import { entriesQueryOptions, entriesQueryKey, entryDetailQueryKey, entryDetailsQueryPrefix, fetchFreshQuery, tagsQueryKey } from './query-options.js';
+import { entriesQueryOptions, entriesQueryKey, entryDetailQueryKey, entryDetailsQueryPrefix, fetchFreshQuery, tagSuggestionsQueryOptions, tagsQueryKey } from './query-options.js';
 import type { LibraryFilters } from './library-state.js';
 
 const filters: LibraryFilters = {
@@ -69,4 +69,24 @@ void test('final scan fetch supersedes an in-flight list request for the same fi
   assert.equal(result.entries[0]?.title, 'Committed after scan');
   assert.equal(client.getQueryData(options.queryKey), result);
   client.clear();
+});
+
+void test('tag suggestions use a query-specific key and a bounded search request', async () => {
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const requests: Array<string> = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { henshin: { request: async (path: string) => { requests.push(path); return { tags: ['artist:alice'] }; } } },
+  });
+  try {
+    const options = tagSuggestionsQueryOptions('http://server-a', ' artist: ', 50);
+    assert.deepEqual(options.queryKey, [...tagsQueryKey('http://server-a'), 'artist:', 50]);
+    assert.equal(options.enabled, true);
+    assert.deepEqual(await options.queryFn(), ['artist:alice']);
+    assert.deepEqual(requests, ['/api/tags?q=artist%3A&limit=50']);
+    assert.equal(tagSuggestionsQueryOptions('http://server-a', '  ').enabled, false);
+  } finally {
+    if (originalWindow) { Object.defineProperty(globalThis, 'window', originalWindow); }
+    else { Reflect.deleteProperty(globalThis, 'window'); }
+  }
 });

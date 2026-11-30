@@ -619,17 +619,18 @@ async fn list_entries(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -
 }
 
 async fn list_tags(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -> Response {
-    let q = query_params(raw.as_deref())
-        .into_iter()
-        .rev()
-        .find(|(k, _)| k == "q")
-        .map(|(_, v)| v.trim().nfkc().collect::<String>().to_lowercase())
+    let params = query_params(raw.as_deref());
+    let q = params.iter().rev().find(|(key, _)| key == "q")
+        .map(|(_, value)| value.trim().nfkc().collect::<String>().to_lowercase())
         .unwrap_or_default();
+    let limit = params.iter().rev().find(|(key, _)| key == "limit")
+        .and_then(|(_, value)| value.parse::<usize>().ok())
+        .map(|limit| limit.clamp(1, 200));
     let conn = match s.db.lock() {
         Ok(c) => c,
         Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
     };
-    match conn.prepare("SELECT DISTINCT t.tag FROM entry_tags t WHERE t.origin IN ('eh','local') AND NOT EXISTS(SELECT 1 FROM entry_tags h WHERE h.entry_id=t.entry_id AND h.tag=t.tag AND h.origin='hidden') AND instr(t.tag,?1)>0 ORDER BY t.tag ASC").and_then(|mut st|st.query_map([q],|r|r.get::<_,String>(0)).and_then(|r|r.collect::<rusqlite::Result<Vec<_>>>())) {
+    match conn.prepare("SELECT DISTINCT t.tag FROM entry_tags t WHERE t.origin IN ('eh','local') AND NOT EXISTS(SELECT 1 FROM entry_tags h WHERE h.entry_id=t.entry_id AND h.tag=t.tag AND h.origin='hidden') AND instr(t.tag,?1)>0 ORDER BY t.tag ASC LIMIT ?2").and_then(|mut st|st.query_map(rusqlite::params![q, limit.map(|limit| limit as i64).unwrap_or(-1)],|r|r.get::<_,String>(0)).and_then(|r|r.collect::<rusqlite::Result<Vec<_>>>())) {
         Ok(tags)=>Json(json!({"tags":tags})).into_response(),Err(e)=>err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string())
     }
 }
@@ -5260,6 +5261,27 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         assert_eq!(
             value["tags"],
+            json!(["artist:alice", "language:japanese", "uploader:mixedcase"])
+        );
+        let (status, limited_tags) = api(
+            app.clone(),
+            "GET",
+            "/api/tags?q=artist%3A&limit=1",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(limited_tags["tags"], json!(["artist:alice"]));
+        let (status, empty_query) = api(
+            app.clone(),
+            "GET",
+            "/api/tags?q=artist%3A&q=&limit=50",
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            empty_query["tags"],
             json!(["artist:alice", "language:japanese", "uploader:mixedcase"])
         );
         let (status, detail) = api(app.clone(), "GET", "/api/entries/b", None).await;
