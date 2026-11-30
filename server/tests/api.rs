@@ -175,34 +175,73 @@ async fn entry_detail_reports_replacement_index_failure_and_clears_after_rescan(
     assert!(detail["coverKey"].as_str().is_some());
 }
 
-async fn queue_eh_response(
-    State(responses): State<Arc<Mutex<VecDeque<String>>>>,
-) -> (StatusCode, [(header::HeaderName, &'static str); 1], String) {
-    let body = responses.lock().unwrap().pop_front().unwrap();
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "application/json")],
-        body,
-    )
+struct EhResponseQueue {
+    responses: Mutex<VecDeque<String>>,
+    requests: mpsc::UnboundedSender<()>,
 }
 
-async fn mock_eh(responses: Vec<String>) -> String {
-    let responses = Arc::new(Mutex::new(responses.into()));
+async fn queue_eh_response(
+    State(state): State<Arc<EhResponseQueue>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    if request.method() != Method::POST {
+        return unexpected_mock_request("expected POST");
+    }
+    let Some(body) = state.responses.lock().unwrap().pop_front() else {
+        return unexpected_mock_request("response queue exhausted");
+    };
+    state.requests.send(()).unwrap();
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body))
+        .unwrap()
+}
+
+fn unexpected_mock_request(reason: &'static str) -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::INTERNAL_SERVER_ERROR)
+        .header(header::CONTENT_TYPE, "text/plain")
+        .body(Body::from(reason))
+        .unwrap()
+}
+
+async fn mock_eh(responses: Vec<String>) -> (String, tokio::task::JoinHandle<usize>) {
+    let request_count = responses.len();
+    let (request_tx, mut request_rx) = mpsc::unbounded_channel();
+    let state = Arc::new(EhResponseQueue {
+        responses: Mutex::new(responses.into()),
+        requests: request_tx,
+    });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = Router::new()
         .fallback(any(queue_eh_response))
-        .with_state(responses);
+        .with_state(state);
     tokio::spawn(async move {
         axum::serve(listener, app).await.unwrap();
     });
-    format!("http://{address}")
+    let requests = tokio::spawn(async move {
+        let mut count = 0;
+        while count < request_count {
+            tokio::time::timeout(Duration::from_secs(1), request_rx.recv())
+                .await
+                .expect("mock server did not receive its expected requests")
+                .expect("mock server dropped the request collector");
+            count += 1;
+        }
+        count
+    });
+    (format!("http://{address}"), requests)
 }
 
 struct AutoLookupState {
     gdata_body: String,
     html_body: String,
     requests: mpsc::UnboundedSender<String>,
+    request_count: usize,
+    received: std::sync::atomic::AtomicUsize,
+    allow_post: bool,
 }
 
 async fn auto_lookup_response(
@@ -220,6 +259,16 @@ async fn auto_lookup_response(
     }
     captured.push('\n');
     captured.push_str(&String::from_utf8_lossy(&body));
+    let received = state
+        .received
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        + 1;
+    let expected_method =
+        parts.method == Method::GET || (parts.method == Method::POST && state.allow_post);
+    if received > state.request_count || !expected_method {
+        let _ = state.requests.send(captured);
+        return unexpected_mock_request("unexpected request shape or count");
+    }
     state.requests.send(captured).unwrap();
 
     let (content_type, response_body) = if parts.method == Method::POST {
@@ -242,6 +291,7 @@ async fn mock_auto_lookup(
         gdata_body,
         "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>".into(),
         request_count,
+        true,
     )
     .await
 }
@@ -250,19 +300,23 @@ async fn mock_lookup_response(
     body: &str,
     request_count: usize,
 ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
-    mock_auto_lookup_with_html("{}".into(), body.to_owned(), request_count).await
+    mock_auto_lookup_with_html("{}".into(), body.to_owned(), request_count, false).await
 }
 
 async fn mock_auto_lookup_with_html(
     gdata_body: String,
     html_body: String,
     request_count: usize,
+    allow_post: bool,
 ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
     let (request_tx, mut request_rx) = mpsc::unbounded_channel();
     let state = Arc::new(AutoLookupState {
         gdata_body,
         html_body,
         requests: request_tx,
+        request_count,
+        received: std::sync::atomic::AtomicUsize::new(0),
+        allow_post,
     });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -275,11 +329,62 @@ async fn mock_auto_lookup_with_html(
     let server = tokio::spawn(async move {
         let mut requests = Vec::with_capacity(request_count);
         while requests.len() < request_count {
-            requests.push(request_rx.recv().await.unwrap());
+            requests.push(
+                tokio::time::timeout(Duration::from_secs(1), request_rx.recv())
+                    .await
+                    .expect("mock lookup did not receive its expected requests")
+                    .expect("mock lookup dropped the request collector"),
+            );
         }
         requests
     });
     (format!("http://{address}"), server)
+}
+
+#[tokio::test]
+async fn lookup_fixtures_reject_wrong_methods_and_excess_requests() {
+    let client = reqwest::Client::new();
+    let (base, requests) = mock_eh(vec!["{}".into()]).await;
+    assert_eq!(
+        client.get(&base).send().await.unwrap().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        client.post(&base).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        client.post(&base).send().await.unwrap().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(requests.await.unwrap(), 1);
+
+    let (base, requests) = mock_lookup_response("<html>No hits</html>", 2).await;
+    assert_eq!(
+        client.post(&base).send().await.unwrap().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(
+        client.get(&base).send().await.unwrap().status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        client.get(&base).send().await.unwrap().status(),
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[0].starts_with("POST "));
+    assert!(requests[1].starts_with("GET "));
+}
+
+#[tokio::test]
+async fn lookup_fixture_fails_promptly_when_an_expected_request_is_missing() {
+    let (_, mut requests) = mock_lookup_response("<html>No hits</html>", 1).await;
+    let result = tokio::time::timeout(Duration::from_secs(2), &mut requests)
+        .await
+        .expect("request collector should be bounded");
+    assert!(result.unwrap_err().is_panic());
 }
 
 async fn read_mock_request(stream: &mut tokio::net::TcpStream) -> String {
@@ -574,7 +679,7 @@ async fn batch_waits_after_each_completed_book_even_when_metadata_fails() {
 #[tokio::test]
 async fn bind_refresh_and_failed_rebind_keep_personal_overrides_consistent() {
     let temp = tempfile::tempdir().unwrap();
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
             r#"{"gmetadata":[{"gid":1,"token":"aa","title":"First","title_jpn":"猫","category":"Non-H","tags":["artist:one"]}]}"#.into(),
             r#"{"gmetadata":[{"gid":1,"token":"aa","title":"Updated","title_jpn":"猫の本","category":"Non-H","tags":["artist:two"]}]}"#.into(),
             r#"{"error":"temporarily unavailable"}"#.into(),
@@ -666,6 +771,7 @@ async fn bind_refresh_and_failed_rebind_keep_personal_overrides_consistent() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(detail["effectiveTitle"], "Personal title");
     assert_eq!(detail["versions"][0]["effectiveTitle"], "Personal title");
+    assert_eq!(mock.await.unwrap(), 4);
 }
 
 #[tokio::test]
@@ -2099,7 +2205,7 @@ async fn versions_attach_keep_file_state_personal_edits_and_version_open_history
     fs::create_dir(&new_root).unwrap();
     let archive = new_root.join("replacement-edition.zip");
     make_archive_with_pages(&archive, 3, 3);
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
             r#"{"gmetadata":[{"gid":22,"token":"bb","title":"Edition EH","title_jpn":"版","category":"Manga","tags":["artist:edition"]}]}"#.into(),
             r#"{"gmetadata":[{"gid":23,"token":"cc","title":"Legacy bound","tags":["artist:legacy"]}]}"#.into(),
             r#"{"gmetadata":[{"gid":23,"token":"cc","title":"Legacy refreshed","tags":["artist:updated"]}]}"#.into(),
@@ -2446,12 +2552,13 @@ async fn versions_attach_keep_file_state_personal_edits_and_version_open_history
             .unwrap(),
         "edited-source"
     );
+    assert_eq!(mock.await.unwrap(), 4);
 }
 
 #[tokio::test]
 async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
     let temp = tempfile::tempdir().unwrap();
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
         r#"{"gmetadata":[{"gid":1,"token":"aa","title":"First refreshed","tags":[]}]}"#.into(),
         r#"{"gmetadata":[{"gid":2,"token":"bb","title":"Second refreshed","tags":[]}]}"#.into(),
     ])
@@ -2501,12 +2608,13 @@ async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
     assert_eq!(job["results"][1]["versionId"], "second");
     assert_eq!(job["results"][0]["title"], "Effective book title");
     assert_eq!(job["results"][1]["title"], "Effective book title");
+    assert_eq!(mock.await.unwrap(), 2);
 }
 
 #[tokio::test]
 async fn refresh_job_continues_after_a_single_entry_write_is_rejected() {
     let temp = tempfile::tempdir().unwrap();
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
         r#"{"gmetadata":[{"gid":1,"token":"aa","title":"Rejected A","tags":[]}]}"#.into(),
         r#"{"gmetadata":[{"gid":2,"token":"bb","title":"Updated B","tags":[]}]}"#.into(),
     ])
@@ -2558,6 +2666,7 @@ async fn refresh_job_continues_after_a_single_entry_write_is_rejected() {
     assert_eq!(job["results"][1]["kind"], "refreshed");
     let (_, entry) = api(router(state), "GET", "/api/entries/b", None).await;
     assert_eq!(entry["ehTitle"], "Updated B");
+    assert_eq!(mock.await.unwrap(), 2);
 }
 
 #[tokio::test]
@@ -3193,7 +3302,7 @@ async fn refresh_job_records_an_explicit_block_and_stops_before_the_next_gallery
 #[tokio::test]
 async fn cancelling_during_the_configured_interval_stops_promptly() {
     let temp = tempfile::tempdir().unwrap();
-    let api_base = mock_eh(vec![
+    let (api_base, mock) = mock_eh(vec![
         r#"{"gmetadata":[{"gid":1,"token":"aa","title":"Updated","tags":[]}] }"#.into(),
     ])
     .await;
@@ -3253,6 +3362,7 @@ async fn cancelling_during_the_configured_interval_stops_promptly() {
     assert_eq!(job["status"], "cancelled");
     assert_eq!(job["processed"], 1);
     assert!(started_cancel.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(mock.await.unwrap(), 1);
 }
 
 #[tokio::test]

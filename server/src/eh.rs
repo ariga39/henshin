@@ -579,7 +579,13 @@ fn parse_metadata(record: &GdataRecord, additional_tags: bool) -> Result<Metadat
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{Router, extract::State, http::StatusCode, routing::any};
+    use axum::{
+        Router,
+        body::Body,
+        extract::State,
+        http::{HeaderMap, Method, Request, Response, StatusCode, Uri},
+        routing::any,
+    };
     use std::{
         collections::VecDeque,
         sync::{Arc, Mutex},
@@ -587,9 +593,11 @@ mod tests {
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
+        sync::mpsc,
     };
 
     struct MockResponse {
+        method: Method,
         status: StatusCode,
         content_type: &'static str,
         body: String,
@@ -597,12 +605,20 @@ mod tests {
 
     async fn serve_mock_response(
         State(responses): State<Arc<Mutex<VecDeque<MockResponse>>>>,
+        method: Method,
     ) -> (
         StatusCode,
         [(axum::http::header::HeaderName, &'static str); 1],
         String,
     ) {
-        let response = responses.lock().unwrap().pop_front().unwrap();
+        let mut responses = responses.lock().unwrap();
+        let Some(response) = responses.front() else {
+            return unexpected_mock_response("response queue exhausted");
+        };
+        if method != response.method {
+            return unexpected_mock_response("unexpected request method");
+        }
+        let response = responses.pop_front().unwrap();
         (
             response.status,
             [(axum::http::header::CONTENT_TYPE, response.content_type)],
@@ -610,7 +626,22 @@ mod tests {
         )
     }
 
+    fn unexpected_mock_response(
+        message: &'static str,
+    ) -> (
+        StatusCode,
+        [(axum::http::header::HeaderName, &'static str); 1],
+        String,
+    ) {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [(axum::http::header::CONTENT_TYPE, "text/plain")],
+            message.into(),
+        )
+    }
+
     async fn mock_responses(
+        method: Method,
         status: StatusCode,
         content_type: &'static str,
         body: &str,
@@ -619,6 +650,7 @@ mod tests {
         let responses = Arc::new(Mutex::new(
             (0..count)
                 .map(|_| MockResponse {
+                    method: method.clone(),
                     status,
                     content_type,
                     body: body.to_owned(),
@@ -636,62 +668,118 @@ mod tests {
         format!("http://{address}")
     }
 
-    async fn mock_response(status: StatusCode, content_type: &'static str, body: &str) -> String {
-        mock_responses(status, content_type, body, 1).await
+    async fn mock_response(
+        method: Method,
+        status: StatusCode,
+        content_type: &'static str,
+        body: &str,
+    ) -> String {
+        mock_responses(method, status, content_type, body, 1).await
     }
 
-    async fn mock_request() -> (String, tokio::task::JoinHandle<String>) {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 1024];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let body = "<div class='itg'>No hits found</div>";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            String::from_utf8_lossy(&request).into_owned()
-        });
-        (format!("http://{address}"), server)
+    #[derive(Debug)]
+    struct CapturedRequest {
+        method: Method,
+        uri: Uri,
+        headers: HeaderMap,
     }
 
-    async fn mock_redirect(location: String) -> (String, tokio::task::JoinHandle<String>) {
+    struct MockRequestState {
+        status: StatusCode,
+        body: String,
+        location: Option<String>,
+        requests: mpsc::UnboundedSender<CapturedRequest>,
+    }
+
+    async fn serve_mock_request(
+        State(state): State<Arc<MockRequestState>>,
+        request: Request<Body>,
+    ) -> Response<Body> {
+        if request.method() != Method::GET {
+            return unexpected_request_response("expected GET");
+        }
+        let (parts, _) = request.into_parts();
+        if state
+            .requests
+            .send(CapturedRequest {
+                method: parts.method,
+                uri: parts.uri,
+                headers: parts.headers,
+            })
+            .is_err()
+        {
+            return unexpected_request_response("request was not expected");
+        }
+        let mut response = Response::builder().status(state.status);
+        if let Some(location) = &state.location {
+            response = response.header(axum::http::header::LOCATION, location);
+        } else {
+            response = response.header(axum::http::header::CONTENT_TYPE, "text/html");
+        }
+        response.body(Body::from(state.body.clone())).unwrap()
+    }
+
+    fn unexpected_request_response(message: &'static str) -> Response<Body> {
+        Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .header(axum::http::header::CONTENT_TYPE, "text/plain")
+            .body(Body::from(message))
+            .unwrap()
+    }
+
+    async fn mock_request_response(
+        status: StatusCode,
+        body: &str,
+        location: Option<String>,
+    ) -> (String, tokio::task::JoinHandle<CapturedRequest>) {
+        let (request_tx, mut request_rx) = mpsc::unbounded_channel();
+        let state = Arc::new(MockRequestState {
+            status,
+            body: body.into(),
+            location,
+            requests: request_tx,
+        });
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 1024];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            let response = format!(
-                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            String::from_utf8_lossy(&request).into_owned()
+        let app = Router::new()
+            .fallback(any(serve_mock_request))
+            .with_state(state);
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
         });
-        (format!("http://{address}"), server)
+        let request = tokio::spawn(async move {
+            tokio::time::timeout(std::time::Duration::from_secs(1), request_rx.recv())
+                .await
+                .expect("mock request was not received")
+                .expect("mock request fixture closed before receiving a request")
+        });
+        (format!("http://{address}"), request)
+    }
+
+    async fn mock_request() -> (String, tokio::task::JoinHandle<CapturedRequest>) {
+        mock_request_response(StatusCode::OK, "<div class='itg'>No hits found</div>", None).await
+    }
+
+    async fn mock_redirect(location: String) -> (String, tokio::task::JoinHandle<CapturedRequest>) {
+        mock_request_response(StatusCode::FOUND, "", Some(location)).await
+    }
+
+    #[tokio::test]
+    async fn fixed_response_fixture_rejects_wrong_methods_and_excess_requests() {
+        let base = mock_responses(Method::GET, StatusCode::OK, "text/html", "fixture", 1).await;
+        let client = reqwest::Client::new();
+        assert_eq!(
+            client.post(&base).send().await.unwrap().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
+        assert_eq!(
+            client.get(&base).send().await.unwrap().status(),
+            StatusCode::OK
+        );
+        assert_eq!(
+            client.get(&base).send().await.unwrap().status(),
+            StatusCode::INTERNAL_SERVER_ERROR
+        );
     }
 
     #[test]
@@ -843,13 +931,7 @@ mod tests {
                 .await
                 .unwrap();
             let request = server.await.unwrap();
-            let request_target = request
-                .lines()
-                .next()
-                .unwrap()
-                .split_whitespace()
-                .nth(1)
-                .unwrap();
+            let request_target = request.uri.to_string();
             assert_eq!(
                 request_target,
                 format!("/prefix/?{expected_query}"),
@@ -860,7 +942,7 @@ mod tests {
 
     #[tokio::test]
     async fn lookup_returns_all_candidates_and_distinguishes_empty_and_upstream_errors() {
-        let base = mock_response(StatusCode::OK, "text/html", "<div class='itg'><a href='https://e-hentai.org/g/10/aa/'><div class='glink'>First</div></a><a href='https://e-hentai.org/g/11/bb/'><div class='glink'>Second</div></a></div>").await;
+        let base = mock_response(Method::GET, StatusCode::OK, "text/html", "<div class='itg'><a href='https://e-hentai.org/g/10/aa/'><div class='glink'>First</div></a><a href='https://e-hentai.org/g/11/bb/'><div class='glink'>Second</div></a></div>").await;
         let client = EhClient::new(&base, &base).unwrap();
         let candidates = client
             .lookup("e-hentai.org", None, "title", "sample", false, false)
@@ -875,6 +957,7 @@ mod tests {
         );
 
         let base = mock_response(
+            Method::GET,
             StatusCode::OK,
             "text/html",
             "<div class='itg'>No hits found</div>",
@@ -889,7 +972,7 @@ mod tests {
                 .is_empty()
         );
 
-        let base = mock_response(StatusCode::OK, "application/json", "{}").await;
+        let base = mock_response(Method::GET, StatusCode::OK, "application/json", "{}").await;
         let client = EhClient::new(&base, &base).unwrap();
         assert_eq!(
             client
@@ -900,7 +983,13 @@ mod tests {
             502
         );
 
-        let base = mock_response(StatusCode::TOO_MANY_REQUESTS, "text/html", "wait").await;
+        let base = mock_response(
+            Method::GET,
+            StatusCode::TOO_MANY_REQUESTS,
+            "text/html",
+            "wait",
+        )
+        .await;
         let client = EhClient::new(&base, &base).unwrap();
         assert_eq!(
             client
@@ -911,7 +1000,13 @@ mod tests {
             429
         );
 
-        let base = mock_response(StatusCode::OK, "text/html", "<p>Too many requests</p>").await;
+        let base = mock_response(
+            Method::GET,
+            StatusCode::OK,
+            "text/html",
+            "<p>Too many requests</p>",
+        )
+        .await;
         let client = EhClient::new(&base, &base).unwrap();
         let error = client
             .lookup("e-hentai.org", None, "title", "sample", false, false)
@@ -920,6 +1015,7 @@ mod tests {
         assert_eq!(error.0, 429);
 
         let base = mock_response(
+            Method::GET,
             StatusCode::OK,
             "text/html",
             "Your IP address has been temporarily banned",
@@ -937,7 +1033,7 @@ mod tests {
     #[tokio::test]
     async fn gdata_maps_success_and_per_gallery_errors_to_the_requested_id() {
         let body = r#"{"gmetadata":[{"gid":1,"token":"aa","title":"A &amp; B","title_jpn":"猫&#039;本","category":"Non-H","tags":["artist:Foo"]},{"gid":2,"error":"gallery unavailable"}]}"#;
-        let base = mock_responses(StatusCode::OK, "application/json", body, 2).await;
+        let base = mock_responses(Method::POST, StatusCode::OK, "application/json", body, 2).await;
         let client = EhClient::new(&base, &base).unwrap();
         let results = client
             .gdata(&[
@@ -966,7 +1062,7 @@ mod tests {
             r#"{"gmetadata":[[1,"abc123"]]}"#,
             r#"[null,[{"gid":1,"token":"abc123","title":"Wrong envelope"}]]"#,
         ] {
-            let base = mock_response(StatusCode::OK, "application/json", body).await;
+            let base = mock_response(Method::POST, StatusCode::OK, "application/json", body).await;
             let client = EhClient::new(&base, &base).unwrap();
             let result = client
                 .gdata(&[GalleryRef {
@@ -985,7 +1081,7 @@ mod tests {
     #[tokio::test]
     async fn gdata_matches_shared_gallery_ids_by_token_and_keeps_tokenless_errors() {
         let body = r#"{"gmetadata":[{"gid":618395,"token":"0439fa3666","title":"Correct gallery","title_jpn":"正しい","category":"Non-H","tags":[]},{"gid":618395,"error":"invalid gallery token"}]}"#;
-        let base = mock_responses(StatusCode::OK, "application/json", body, 2).await;
+        let base = mock_responses(Method::POST, StatusCode::OK, "application/json", body, 2).await;
         let client = EhClient::new(&base, &base).unwrap();
         let results = client
             .gdata(&[
@@ -1152,12 +1248,23 @@ mod tests {
             .await
             .unwrap();
 
-        let eh_request = eh_server.await.unwrap().to_ascii_lowercase();
-        let exhentai_request = exhentai_server.await.unwrap().to_ascii_lowercase();
-        assert!(eh_request.contains("cookie: ipb_member_id=fictional-id; nw=1"));
-        assert!(!eh_request.contains("arbitrary=never"));
-        assert!(exhentai_request.contains("cookie: session=fictional-cookie; nw=1"));
-        assert!(!eh_request.contains("fictional-cookie"));
+        let eh_request = eh_server.await.unwrap();
+        let exhentai_request = exhentai_server.await.unwrap();
+        assert_eq!(eh_request.method, Method::GET);
+        assert_eq!(
+            eh_request.headers[axum::http::header::COOKIE],
+            "ipb_member_id=fictional-id; nw=1"
+        );
+        assert!(
+            !eh_request.headers[axum::http::header::COOKIE]
+                .to_str()
+                .unwrap()
+                .contains("arbitrary=never")
+        );
+        assert_eq!(
+            exhentai_request.headers[axum::http::header::COOKIE],
+            "session=fictional-cookie; nw=1"
+        );
     }
 
     #[tokio::test]
@@ -1183,12 +1290,11 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.0, 503);
-        assert!(
-            redirect_server
-                .await
-                .unwrap()
-                .to_ascii_lowercase()
-                .contains("cookie: session=fictional-cookie; nw=1")
+        let redirect_request = redirect_server.await.unwrap();
+        assert_eq!(redirect_request.method, Method::GET);
+        assert_eq!(
+            redirect_request.headers[axum::http::header::COOKIE],
+            "session=fictional-cookie; nw=1"
         );
         assert!(
             tokio::time::timeout(Duration::from_millis(100), &mut target_server)
