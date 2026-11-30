@@ -44,7 +44,7 @@ export function useGalleryRequests() {
     const options = entryDetailQueryOptions(action.origin, action.entryId);
     await client.cancelQueries({ queryKey: options.queryKey, exact: true });
     if (!action.isCurrent()) { return false; }
-    await client.fetchQuery(options).catch(() => undefined);
+    await client.invalidateQueries({ queryKey: options.queryKey, exact: true, refetchType: 'active' });
     return action.isCurrent();
   };
   const invalidateFacts = (origin: string) => Promise.all([

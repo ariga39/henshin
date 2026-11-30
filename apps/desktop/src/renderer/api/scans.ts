@@ -11,13 +11,17 @@ export function useScanRefresh(origin: string) {
   return useMemo(() => ({
     refreshAfterScanSettle: (filters: LibraryFilters, selectedEntryId: string | null) => Promise.all([
       fetchFreshQuery(client, entriesQueryOptions(origin, filters)),
-      ...(selectedEntryId ? [fetchFreshQuery(client, entryDetailQueryOptions(origin, selectedEntryId))] : []),
+      ...(selectedEntryId ? [client.invalidateQueries({ queryKey: entryDetailQueryOptions(origin, selectedEntryId).queryKey, exact: true, refetchType: 'active' })] : []),
       client.invalidateQueries({ queryKey: tagsQueryKey(origin) }),
     ]),
     refreshWhileScanRuns: (selectedEntryId: string | null) => Promise.all([
       client.invalidateQueries({ queryKey: entriesQueryPrefix(origin) }),
       ...(selectedEntryId ? [client.invalidateQueries({ queryKey: entryDetailQueryOptions(origin, selectedEntryId).queryKey })] : []),
     ]),
-    refreshSelectedDetail: (entryId: string) => client.fetchQuery(entryDetailQueryOptions(origin, entryId)),
+    refreshSelectedDetail: (entryId: string) => client.invalidateQueries({
+      queryKey: entryDetailQueryOptions(origin, entryId).queryKey,
+      exact: true,
+      refetchType: 'active',
+    }),
   }), [client, origin]);
 }
