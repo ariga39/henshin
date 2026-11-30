@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useStore } from 'jotai';
-import { attachVersionBody, attachVersionPath } from '../../shared/versions.js';
+import { attachVersionPath } from '../../shared/versions.js';
 import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, attachTargetsQueryOptions, tagSuggestionsQueryOptions, tagsQueryKey } from './queries.js';
 import type { LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
@@ -70,7 +70,7 @@ export function useAttachEntry() {
     onMutate: ({ origin, action }) => setDetailBusy(store, detailBusyScope(origin, action.entryId), 'attach', true),
     mutationFn: ({ action, targetId }: Variables) => {
       if (!action.isCurrent() || !action.versionId) { throw new Error('The selected file version changed before attachment started.'); }
-      return window.henshin.request<LibraryEntry>(attachVersionPath(targetId), 'POST', attachVersionBody(action.versionId));
+      return window.henshin.request<LibraryEntry>(attachVersionPath(targetId), 'POST', { versionId: action.versionId });
     },
     onSuccess: async (updated, variables) => {
       const detailKey = entryDetailQueryKey(variables.origin, updated.id);
