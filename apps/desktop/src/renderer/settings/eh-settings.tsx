@@ -18,7 +18,8 @@ export function EhSettings() {
   const origin = getServerOrigin(config.connection.url);
   const connected = Boolean(origin && config.connection.tokenConfigured);
   const settingsQuery = useEhSettings(origin, connected);
-  const saveSettings = useSaveEhSettings(origin);
+  const pendingCookie = useRef<string | null>(null);
+  const saveSettings = useSaveEhSettings(origin, pendingCookie);
   const pendingSaves = useIsMutating({ mutationKey: ehSettingsSaveMutationKey(origin) });
   const savePending = saveSettings.isPending || pendingSaves > 0;
   const [draft, setDraft] = useAtom(ehDraftAtom);
@@ -100,16 +101,17 @@ export function EhSettings() {
     const requestGeneration = generation.current;
     const submittedCookie = cookie;
     const dirty = dirtyValuesFromForm();
-    const body: Partial<EhSettingsValues> & { clearCredentials?: true; cookieHeader?: string } = clearCredentials
+    const body: Partial<EhSettingsValues> & { clearCredentials?: true } = clearCredentials
       ? { clearCredentials: true }
       : { ...dirty };
-    if (!clearCredentials && cookie) { body.cookieHeader = cookie; }
+    const hasCookie = !clearCredentials && Boolean(cookie);
     setMessage('');
-    if (!clearCredentials && Object.keys(body).length === 0) {
+    if (!clearCredentials && Object.keys(body).length === 0 && !hasCookie) {
       setMessage('No settings changes to save.');
       return;
     }
 
+    pendingCookie.current = hasCookie ? cookie : null;
     try {
       const updated = await saveSettings.mutateAsync({ origin: requestOrigin, body });
       if (activeOrigin.current !== requestOrigin || generation.current !== requestGeneration) { return; }
@@ -123,6 +125,8 @@ export function EhSettings() {
       if (activeOrigin.current === requestOrigin && generation.current === requestGeneration) {
         setMessage(errorMessage(error));
       }
+    } finally {
+      pendingCookie.current = null;
     }
   }
 
@@ -132,7 +136,7 @@ export function EhSettings() {
     credentialsConfigured: settingsQuery.data?.credentialsConfigured ?? false,
   };
   const preferencesReady = connected && settingsQuery.data !== undefined && draft.ehOrigin === origin;
-  const saving = saveSettings.isPending;
+  const saving = savePending;
 
   return <Card>
     <CardHeader>

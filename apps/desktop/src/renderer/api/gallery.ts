@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useStore } from 'jotai';
 import { versionPath } from '../../shared/versions.js';
 import { ehSettingsQueryOptions, entriesQueryPrefix, entryDetailsQueryPrefix, entryDetailQueryOptions, tagsQueryKey, entriesQueryOptions } from './queries.js';
-import type { LibraryFilters } from '../domain/library-state.js';
+import type { EhSettingsValues, LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
 import type { EhSettings } from './queries.js';
 import type { LookupCandidate } from '../detail/book-detail-state.js';
@@ -184,11 +184,17 @@ export function useGalleryRequests() {
   return { lookup, bind, unbind, refresh };
 }
 
-export function useSaveEhSettings(origin: string) {
+type EhSettingsSaveBody = Partial<EhSettingsValues> & { clearCredentials?: true };
+
+export function useSaveEhSettings(origin: string, cookieRef: { current: string | null }) {
   const client = useQueryClient();
-  return useMutation<EhSettings, Error, { origin: string; body: unknown }>({
+  return useMutation<EhSettings, Error, { origin: string; body: EhSettingsSaveBody }>({
     mutationKey: ehSettingsSaveMutationKey(origin),
-    mutationFn: (variables: { origin: string; body: unknown }) => window.henshin.request('/api/settings/eh', 'PUT', variables.body),
+    mutationFn: ({ body }) => {
+      const cookieHeader = cookieRef.current;
+      cookieRef.current = null;
+      return window.henshin.request('/api/settings/eh', 'PUT', cookieHeader ? { ...body, cookieHeader } : body);
+    },
     onSettled: async (_updated, error, { origin: requestOrigin, body }) => {
       await refreshEhSettingsAfterSave(client, requestOrigin);
       if (!error && body && typeof body === 'object' && 'preferOriginalTitle' in body) {
