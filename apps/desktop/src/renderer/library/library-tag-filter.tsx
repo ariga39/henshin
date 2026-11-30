@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useStore } from 'jotai';
 import { addLibraryTagFilter } from './library-browse-state.js';
@@ -7,6 +7,7 @@ import { Input } from '../../components/ui/input.js';
 import { Popover, PopoverAnchor, PopoverContent } from '../../components/ui/popover.js';
 import { tagSuggestionsQueryOptions } from '../domain/query-options.js';
 import { isComposingEnter } from '../domain/library-state.js';
+import { keepSuggestionVisible, nextSuggestionIndex } from './library-tag-filter-state.js';
 
 const noSuggestions: Array<string> = [];
 
@@ -19,6 +20,8 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
   const suggestionListId = useId();
+  const suggestionListRef = useRef<HTMLDivElement>(null);
+  const activeOptionRef = useRef<HTMLButtonElement>(null);
   const normalizedInput = tagInput.trim();
   const suggestionsReady = !composing && normalizedInput.length > 0 && normalizedInput === debouncedTagInput;
   const suggestionsQuery = useQuery({
@@ -32,6 +35,12 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
     const timer = setTimeout(() => setDebouncedTagInput(normalizedInput), 200);
     return () => clearTimeout(timer);
   }, [normalizedInput, composing]);
+
+  useLayoutEffect(() => {
+    const list = suggestionListRef.current;
+    const option = activeOptionRef.current;
+    if (list && option) { keepSuggestionVisible(list, option); }
+  }, [activeSuggestion]);
 
   const addTag = (value = tagInput) => {
     const tag = value.trim();
@@ -48,11 +57,11 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
     if (event.key === 'ArrowDown' && suggestionsReady && suggestions.length) {
       event.preventDefault();
       setPopoverOpen(true);
-      setActiveSuggestion((index) => Math.min(index + 1, suggestions.length - 1));
+      setActiveSuggestion((index) => nextSuggestionIndex(index, 'ArrowDown', suggestions.length));
     } else if (event.key === 'ArrowUp' && suggestionsReady && suggestions.length) {
       event.preventDefault();
       setPopoverOpen(true);
-      setActiveSuggestion((index) => index < 0 ? suggestions.length - 1 : Math.max(index - 1, 0));
+      setActiveSuggestion((index) => nextSuggestionIndex(index, 'ArrowUp', suggestions.length));
     } else if (event.key === 'Escape') {
       setPopoverOpen(false);
       setActiveSuggestion(-1);
@@ -85,12 +94,13 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
           onKeyDown={handleKeyDown} />
       </PopoverAnchor>
       <PopoverContent role="listbox" id={suggestionListId} aria-label="Tag suggestions" className="w-[var(--radix-popover-trigger-width)] min-w-[240px] bg-card text-card-foreground"
-        onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
+        ref={suggestionListRef} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
         {!normalizedInput ? <div className="px-3 py-2 text-sm text-muted-foreground">Type to search tags</div>
           : !suggestionsReady || suggestionsQuery.isFetching ? <div className="px-3 py-2 text-sm text-muted-foreground">Searching tags…</div>
             : suggestionsQuery.isError ? <div className="px-3 py-2 text-sm text-destructive">Could not load suggestions. Your typed tag can still be added.</div>
               : suggestions.length ? suggestions.map((tag, index) => <button type="button" role="option" aria-selected={activeSuggestion === index}
                 id={`${suggestionListId}-option-${index}`} key={tag} className={`block w-full rounded-sm px-3 py-2 text-left text-sm hover:bg-accent ${activeSuggestion === index ? 'bg-accent' : ''}`}
+                ref={activeSuggestion === index ? activeOptionRef : undefined}
                 onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActiveSuggestion(index)} onClick={() => addTag(tag)}>{tag}</button>)
                 : <div className="px-3 py-2 text-sm text-muted-foreground">No matching tags</div>}
       </PopoverContent>
