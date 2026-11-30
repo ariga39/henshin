@@ -80,8 +80,7 @@ impl EhClient {
         } else {
             self.site_base.as_str()
         };
-        let mut url = format!("{}/?", site_base);
-        let pairs = if mode == "cover" {
+        let mut pairs = if mode == "cover" {
             vec![
                 ("f_shash", query.to_owned()),
                 ("fs_similar", "on".into()),
@@ -98,13 +97,8 @@ impl EhClient {
                 ("f_search", query.to_owned()),
             ]
         };
-        url.push_str(
-            &form_urlencoded::Serializer::new(String::new())
-                .extend_pairs(pairs)
-                .finish(),
-        );
         if include_expunged {
-            url.push_str("&f_sh=on");
+            pairs.push(("f_sh", "on".into()));
         }
         let client = if site == "exhentai.org" {
             &self.credentialed_http
@@ -117,7 +111,7 @@ impl EhClient {
         } else {
             client
         };
-        let mut request = client.get(url);
+        let mut request = client.get(format!("{site_base}/")).query(&pairs);
         if let Some(cookie) = cookie {
             request = request.header(reqwest::header::COOKIE, cookie);
         }
@@ -783,38 +777,51 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn explicit_title_query_is_unquoted_and_auto_title_is_used_as_supplied() {
-        let (manual_base, manual_server) = mock_request().await;
-        let manual = EhClient::new(&manual_base, &manual_base).unwrap();
-        manual
-            .lookup("e-hentai.org", None, "title", "manual search", false, false)
-            .await
-            .unwrap();
-        assert!(
-            manual_server
-                .await
-                .unwrap()
-                .contains("f_search=manual+search")
-        );
+    async fn lookup_query_encoding_and_pair_order_are_preserved() {
+        let cases = [
+            (
+                "title",
+                "漫画 あ+&:",
+                false,
+                "advsearch=1&f_sfu=on&f_sft=on&f_sfl=on&f_search=%E6%BC%AB%E7%94%BB+%E3%81%82%2B%26%3A",
+            ),
+            (
+                "auto-title",
+                "\"filename title\"",
+                true,
+                "advsearch=1&f_sfu=on&f_sft=on&f_sfl=on&f_search=%22filename+title%22&f_sh=on",
+            ),
+            ("gid", "123", false, "f_search=gid%3A123"),
+            (
+                "cover",
+                "abc 123+&:",
+                true,
+                "f_shash=abc+123%2B%26%3A&fs_similar=on&fs_covers=on&f_sh=on",
+            ),
+        ];
 
-        let (auto_base, auto_server) = mock_request().await;
-        let auto = EhClient::new(&auto_base, &auto_base).unwrap();
-        auto.lookup(
-            "e-hentai.org",
-            None,
-            "auto-title",
-            "\"filename title\"",
-            false,
-            false,
-        )
-        .await
-        .unwrap();
-        assert!(
-            auto_server
+        for (mode, query, include_expunged, expected_query) in cases {
+            let (base, server) = mock_request().await;
+            let prefixed_base = format!("{base}/prefix/");
+            let client = EhClient::new(&prefixed_base, &prefixed_base).unwrap();
+            client
+                .lookup("e-hentai.org", None, mode, query, include_expunged, false)
                 .await
+                .unwrap();
+            let request = server.await.unwrap();
+            let request_target = request
+                .lines()
+                .next()
                 .unwrap()
-                .contains("f_search=%22filename+title%22")
-        );
+                .split_whitespace()
+                .nth(1)
+                .unwrap();
+            assert_eq!(
+                request_target,
+                format!("/prefix/?{expected_query}"),
+                "mode {mode}"
+            );
+        }
     }
 
     #[tokio::test]
