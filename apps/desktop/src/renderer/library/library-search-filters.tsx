@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAtom, useSetAtom } from 'jotai';
-import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom } from './library-browse-state.js';
+import { useAtom, useSetAtom, useStore } from 'jotai';
+import { addLibraryTagFilter, libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { rootsQueryOptions, tagsQueryOptions } from '../domain/query-options.js';
@@ -10,6 +10,7 @@ import type { GalleryBindingFilter } from '../domain/library-state.js';
 
 export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
   const queryClient = useQueryClient();
+  const store = useStore();
   const [searchText, setSearchText] = useAtom(librarySearchTextAtom);
   const [query, setQuery] = useAtom(libraryQueryAtom);
   const [includeTags, setIncludeTags] = useAtom(libraryIncludeTagsAtom);
@@ -47,11 +48,8 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
   const addFilterTag = () => {
     const tag = tagInput.trim();
     if (!tag) { return; }
-    const target = tagMode === 'include' ? includeTags : excludeTags;
-    const setter = tagMode === 'include' ? setIncludeTags : setExcludeTags;
-    if (!target.includes(tag)) { setter([...target, tag]); }
+    addLibraryTagFilter(store, tag, tagMode);
     setTagInput('');
-    setOffset(0);
   };
 
   return <div className="mb-[18px]">

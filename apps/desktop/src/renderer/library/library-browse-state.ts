@@ -15,6 +15,33 @@ export const libraryEhBindSourceAtom = atom<'' | 'auto'>('');
 export const libraryUnboundAtom = atom(false);
 export const libraryHasIndexErrorAtom = atom(false);
 
+const tagIdentity = (tag: string) => {
+  const normalized = tag.normalize('NFKC').toLowerCase();
+  const colon = normalized.indexOf(':');
+  if (colon === -1) { return normalized.trim(); }
+  return `${normalized.slice(0, colon).trim()}:${normalized.slice(colon + 1).trim()}`;
+};
+
+export function addLibraryTagFilter(
+  store: ReturnType<typeof createStore>,
+  tag: string,
+  mode: 'include' | 'exclude' = 'include',
+): void {
+  const includeTags = store.get(libraryIncludeTagsAtom);
+  const excludeTags = store.get(libraryExcludeTagsAtom);
+  const targetTags = mode === 'include' ? includeTags : excludeTags;
+  const oppositeTags = mode === 'include' ? excludeTags : includeTags;
+  const targetAtom = mode === 'include' ? libraryIncludeTagsAtom : libraryExcludeTagsAtom;
+  const oppositeAtom = mode === 'include' ? libraryExcludeTagsAtom : libraryIncludeTagsAtom;
+  const identity = tagIdentity(tag);
+
+  if (!targetTags.some((item) => tagIdentity(item) === identity)) { store.set(targetAtom, [...targetTags, tag]); }
+  if (oppositeTags.some((item) => tagIdentity(item) === identity)) {
+    store.set(oppositeAtom, oppositeTags.filter((item) => tagIdentity(item) !== identity));
+  }
+  store.set(libraryOffsetAtom, 0);
+}
+
 export function resetLibraryBrowseState(store: ReturnType<typeof createStore>): void {
   store.set(librarySearchTextAtom, '');
   store.set(libraryQueryAtom, '');

@@ -23,6 +23,7 @@ const meta = {
     disabled: false,
     onToggle: () => undefined,
     onSelect: () => undefined,
+    onTagClick: () => undefined,
   },
 } satisfies Meta<typeof LibraryBookCard>;
 export default meta;

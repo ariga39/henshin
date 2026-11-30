@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
 import { entriesQueryKey } from '../domain/query-options.js';
 import { libraryQuery } from '../domain/library-state.js';
+import { batchSelectedIdsAtom } from './library-batch-state.js';
 import {
-  libraryCurrentFiltersAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom,
+  addLibraryTagFilter, libraryCurrentFiltersAtom, libraryEhBindSourceAtom, libraryExcludeTagsAtom,
   libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom,
   libraryQueryAtom, libraryRootIdAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom,
 } from './library-browse-state.js';
@@ -60,4 +61,35 @@ void test('filter and order changes produce distinct list query parameters', () 
   assert.equal(changed.has('unbound'), false);
   assert.equal(changed.get('hasIndexError'), 'true');
   assert.equal(changed.get('offset'), '0');
+});
+
+void test('tag filters use server NFKC, lowercase, and namespace/value trimming identity', () => {
+  const store = createStore();
+  store.set(libraryIncludeTagsAtom, ['artist:sample']);
+  store.set(libraryExcludeTagsAtom, ['Artist:Ｆoo', 'Artist : Foo', 'language:english']);
+  store.set(libraryOffsetAtom, 200);
+  store.set(batchSelectedIdsAtom, ['book-1']);
+
+  addLibraryTagFilter(store, 'artist:foo');
+  assert.deepEqual(store.get(libraryIncludeTagsAtom), ['artist:sample', 'artist:foo']);
+  assert.deepEqual(store.get(libraryExcludeTagsAtom), ['language:english']);
+  assert.equal(store.get(libraryOffsetAtom), 0);
+  assert.deepEqual(store.get(batchSelectedIdsAtom), ['book-1']);
+  assert.deepEqual(new URLSearchParams(libraryQuery(store.get(libraryCurrentFiltersAtom))).getAll('includeTags'), [
+    'artist:sample', 'artist:foo',
+  ]);
+
+  addLibraryTagFilter(store, 'Artist:Ｆoo');
+  assert.deepEqual(store.get(libraryIncludeTagsAtom), ['artist:sample', 'artist:foo']);
+});
+
+void test('tag filter bar can explicitly exclude a tag and moves it out of include', () => {
+  const store = createStore();
+  store.set(libraryIncludeTagsAtom, ['artist:sample']);
+  store.set(libraryOffsetAtom, 100);
+
+  addLibraryTagFilter(store, 'artist:sample', 'exclude');
+  assert.deepEqual(store.get(libraryIncludeTagsAtom), []);
+  assert.deepEqual(store.get(libraryExcludeTagsAtom), ['artist:sample']);
+  assert.equal(store.get(libraryOffsetAtom), 0);
 });
