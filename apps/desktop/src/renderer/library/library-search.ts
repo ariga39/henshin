@@ -100,6 +100,13 @@ export function sameLibrarySearch(left: LibrarySearch, right: LibrarySearch): bo
     && left.hasIndexError === right.hasIndexError;
 }
 
+export function sameBookDetailSelection(current: { pathname: string; book?: string }, next: { pathname: string; book?: string }): boolean {
+  // Leaving the library route keeps the origin-scoped draft and its URL, so only a book change
+  // within the library requires an unsaved-draft prompt.
+  if (current.pathname !== '/library' || next.pathname !== '/library') { return true; }
+  return current.book === next.book;
+}
+
 export function stringifyLibrarySearch(search: Partial<LibrarySearch>): string {
   const params = new URLSearchParams();
   const values: Array<[keyof LibrarySearch, string | number | boolean | Array<string> | undefined]> = [

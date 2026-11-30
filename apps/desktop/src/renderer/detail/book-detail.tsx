@@ -20,7 +20,7 @@ import { BookDetailFiles } from './book-detail-files.js';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import type { LibrarySearch } from '../library/library-search.js';
 
-export function BookDetail({ serverOrigin, connected, narrow, readers, selectedEntryId, onClose, onInvalidBook, onFilterTag, getSearch, setOffset }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile>; selectedEntryId: string | null; onClose: () => void; onInvalidBook: () => void; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void }) {
+export function BookDetail({ serverOrigin, connected, narrow, readers, selectedEntryId, onClose, onInvalidBook, onBookAttached, onFilterTag, getSearch, setOffset }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile>; selectedEntryId: string | null; onClose: () => void; onInvalidBook: () => void; onBookAttached: (sourceId: string, targetId: string) => void; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void }) {
   const panelHasBeenOpened = useRef(false);
   const previousEntryId = useRef(selectedEntryId);
   const claimInitialCloseFocus = useCallback(() => {
@@ -39,11 +39,11 @@ export function BookDetail({ serverOrigin, connected, narrow, readers, selectedE
 
   return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { onClose(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={onClose} onInvalidBook={onInvalidBook} narrow={narrow} readers={readers} onFilterTag={onFilterTag} getSearch={getSearch} setOffset={setOffset} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
+    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={onClose} onInvalidBook={onInvalidBook} onBookAttached={onBookAttached} narrow={narrow} readers={readers} onFilterTag={onFilterTag} getSearch={getSearch} setOffset={setOffset} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
   </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, onInvalidBook, narrow, readers, onFilterTag, getSearch, setOffset, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; onInvalidBook: () => void; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
+function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, onInvalidBook, onBookAttached, narrow, readers, onFilterTag, getSearch, setOffset, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; onInvalidBook: () => void; onBookAttached: (sourceId: string, targetId: string) => void; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
   const setNotice = useSetAtom(noticeAtom);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -102,7 +102,7 @@ function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, onInval
             <BookDetailFiles origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} readers={readers} />
             <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} getSearch={getSearch} setOffset={setOffset} />
             <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} onFilterTag={onFilterTag} />
-            {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} connected={connected} book={book} version={selectedVersion}
+            {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} connected={connected} book={book} version={selectedVersion} onAttached={onBookAttached}
               allowed={canAttachSingleVersionSource(book)} />}
           </div>
         </div>}

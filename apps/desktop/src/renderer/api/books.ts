@@ -81,7 +81,7 @@ export function useSavePersonalEntry() {
 export function useAttachEntry() {
   const client = useQueryClient();
   const store = useStore();
-  type Variables = { origin: string; action: { entryId: string; versionId?: string; isCurrent: () => boolean }; targetId: string };
+  type Variables = { origin: string; action: { entryId: string; versionId?: string; isCurrent: () => boolean }; targetId: string; onAttached?: (sourceId: string, targetId: string) => void };
   return useMutation<LibraryEntry, Error, Variables>({
     onMutate: ({ origin, action }) => setDetailBusy(store, detailBusyScope(origin, action.entryId), 'attach', true),
     mutationFn: ({ action, targetId }: Variables) => {
@@ -100,6 +100,7 @@ export function useAttachEntry() {
       if (!variables.action.isCurrent() || !variables.action.versionId) { return; }
       activateBookSelection(store, variables.origin, updated.id);
       activateBookVersion(store, variables.origin, updated.id, variables.action.versionId);
+      variables.onAttached?.(variables.action.entryId, updated.id);
       store.set(errorAtom, '');
       store.set(noticeAtom, 'Version attached. Its file and gallery details are now on the existing book.');
     },

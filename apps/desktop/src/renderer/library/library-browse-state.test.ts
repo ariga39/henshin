@@ -4,7 +4,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter } from 
 import { entriesQueryKey } from '../domain/query-options.js';
 import { libraryQuery } from '../domain/library-state.js';
 import { addLibraryTagFilter } from './library-browse-state.js';
-import { defaultLibrarySearch, libraryFiltersFromSearch, parseLibrarySearch, sameLibrarySearch, stringifyLibrarySearch, validateLibrarySearch } from './library-search.js';
+import { defaultLibrarySearch, libraryFiltersFromSearch, parseLibrarySearch, sameBookDetailSelection, sameLibrarySearch, stringifyLibrarySearch, validateLibrarySearch } from './library-search.js';
 
 void test('library search validates typed values and preserves repeated tag choices', () => {
   const search = validateLibrarySearch({
@@ -98,6 +98,27 @@ void test('same library search recognizes equivalent clones and rejects changed 
   assert.equal(sameLibrarySearch(current, { ...current, includeTags: [...current.includeTags] }), true);
   assert.equal(sameLibrarySearch(current, { ...current, q: 'another query' }), false);
   assert.equal(sameLibrarySearch(current, { ...current, includeTags: ['true'] }), false);
+});
+
+void test('dirty detail navigation prompts only for library book changes', () => {
+  const current = { pathname: '/library', search: { ...defaultLibrarySearch, q: 'one', sort: 'title' as const, offset: 100, book: 'book-1' } };
+  const filterAndPageChange = { pathname: '/library', search: { ...current.search, q: 'two', sort: 'openCount' as const, offset: 200 } };
+  assert.equal(sameBookDetailSelection(
+    { pathname: current.pathname, book: current.search.book },
+    { pathname: filterAndPageChange.pathname, book: current.search.book },
+  ), true);
+  assert.equal(sameBookDetailSelection(
+    { pathname: current.pathname, book: current.search.book },
+    { pathname: current.pathname, book: 'book-2' },
+  ), false);
+  assert.equal(sameBookDetailSelection(
+    { pathname: current.pathname, book: current.search.book },
+    { pathname: current.pathname, book: undefined },
+  ), false);
+  assert.equal(sameBookDetailSelection(
+    { pathname: current.pathname, book: current.search.book },
+    { pathname: '/settings', book: undefined },
+  ), true);
 });
 
 void test('URL filter changes retain existing list query contract', () => {
