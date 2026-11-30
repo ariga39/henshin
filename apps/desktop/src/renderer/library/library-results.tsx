@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useStore } from 'jotai';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
 import { bookDetailSessionAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
-import { activateBookSelection, confirmBookDetailDraftDiscard } from '../detail/book-detail-actions.js';
+import { activateBookSelection, captureBookDetailOriginAction, confirmBookDetailDraftDiscard, isCurrentBookDetailAction } from '../detail/book-detail-actions.js';
 import { addLibraryTagFilter, libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
@@ -11,6 +11,7 @@ import { entriesQueryOptions } from '../domain/query-options.js';
 import type { LibraryListEntry } from '../domain/query-options.js';
 import { effectiveTitle, libraryPageSize } from '../domain/library-state.js';
 import { coverUrl } from '../../shared/coverUrl.js';
+import { useOpenBook } from '../detail/use-open-book.js';
 
 export function LibraryEmptyState({ connected, offset }: { connected: boolean; offset: number }) {
   return <div className="p-[50px] text-center text-[#79746d]">
@@ -20,9 +21,9 @@ export function LibraryEmptyState({ connected, offset }: { connected: boolean; o
   </div>;
 }
 
-export function LibraryBookCard({ entry, selected, active, disabled, onToggle, onSelect, onTagClick, coverSrc }: {
+export function LibraryBookCard({ entry, selected, active, disabled, opening, onToggle, onSelect, onTagClick, onOpen, coverSrc }: {
   entry: LibraryListEntry; selected: boolean; active?: boolean; disabled: boolean;
-  onToggle: () => void; onSelect: () => void; onTagClick: (tag: string) => void;
+  opening?: boolean; onToggle: () => void; onSelect: () => void; onTagClick: (tag: string) => void; onOpen: () => void;
   coverSrc?: string;
 }) {
   return <article className={`overflow-hidden rounded-xl border bg-white ${active ? 'border-primary ring-2 ring-primary' : 'border-[#e8e4de]'}`}>
@@ -45,6 +46,13 @@ export function LibraryBookCard({ entry, selected, active, disabled, onToggle, o
         aria-label={`Filter by ${tag}`} onClick={(event) => { event.stopPropagation(); onTagClick(tag); }}>{tag}</Button>)}
       {entry.tags.length > 4 && <span className="text-xs text-muted-foreground">+{entry.tags.length - 4}</span>}
     </div>}
+    <div className="px-[11px] pb-[11px]">
+      <Button type="button" variant="outline" size="sm" className="w-full"
+        aria-label={`Open ${entry.effectiveTitle || effectiveTitle(entry)} in default reader`}
+        disabled={disabled || opening} onClick={(event) => { event.stopPropagation(); onOpen(); }}>
+        {opening ? 'Opening…' : 'Open'}
+      </Button>
+    </div>
   </article>;
 }
 
@@ -70,6 +78,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
     selectedIds.includes(entryId) ? selectedIds.filter((id) => id !== entryId) : [...selectedIds, entryId],
   );
   const batchBusy = Boolean(batchProgress?.running);
+  const opening = useOpenBook();
   const activeEntryId = useAtomValue(selectedEntryIdAtom);
   const selectEntry = (entry: LibraryListEntry) => {
     if (entry.id === store.get(bookDetailSessionAtom).entryId || !confirmBookDetailDraftDiscard(store)) { return; }
@@ -81,7 +90,10 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
       : entriesQuery.isPending && connected ? <div className="p-[50px] text-center text-muted-foreground" role="status">Loading library…</div>
       : !connected || entries.length === 0 ? <LibraryEmptyState connected={connected} offset={offset} />
       : <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-[17px]" aria-busy={entriesQuery.isFetching}>
-        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => addLibraryTagFilter(store, tag)} />)}
+        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} opening={opening.isPending && opening.variables?.bookId === entry.id} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => addLibraryTagFilter(store, tag)} onOpen={() => {
+          const scope = captureBookDetailOriginAction(serverOrigin);
+          opening.mutate({ origin: serverOrigin, bookId: entry.id, isCurrent: () => isCurrentBookDetailAction(store, scope) });
+        }} />)}
       </div>}
 
     {(total > 0 || offset > 0) && <div className="flex items-center justify-end gap-[10px] py-4">

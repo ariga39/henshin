@@ -10,6 +10,7 @@ export type BookDetailActionScope = {
   selectionGeneration: number;
   versionGeneration: number;
 };
+type BookDetailOriginScope = { origin: string };
 
 function resetLookup(store: DetailStore): void {
   store.set(bookDetailLookupQueryAtom, '');
@@ -76,10 +77,15 @@ export function captureBookDetailAction(
   };
 }
 
-export function isCurrentBookDetailAction(store: DetailStore, scope: BookDetailActionScope): boolean {
+export function captureBookDetailOriginAction(origin: string): BookDetailOriginScope {
+  return { origin };
+}
+
+export function isCurrentBookDetailAction(store: DetailStore, scope: BookDetailActionScope | BookDetailOriginScope): boolean {
   const current = store.get(bookDetailSessionAtom);
-  return scope.origin === current.origin
-    && scope.entryId === current.entryId
+  if (scope.origin !== current.origin) { return false; }
+  if (!('entryId' in scope)) { return true; }
+  return scope.entryId === current.entryId
     && scope.selectionGeneration === current.selectionGeneration
     && (scope.versionId === undefined || (
       scope.versionId === current.versionId && scope.versionGeneration === current.versionGeneration

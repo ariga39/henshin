@@ -1,18 +1,17 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useIsMutating, useQuery } from '@tanstack/react-query';
+import { useAtomValue, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Label } from '../../components/ui/label.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
-import { desktopConfigQueryOptions, entryDetailQueryOptions, entriesQueryPrefix } from '../domain/query-options.js';
+import { desktopConfigQueryOptions } from '../domain/query-options.js';
 import type { LibraryEntry } from '../domain/query-options.js';
 import { activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { bookDetailGalleryMutationKeyAtom, lookupSessionAtom } from './book-detail-state.js';
-import { errorAtom, noticeAtom } from '../shell/shell-state.js';
+import { useOpenBook } from './use-open-book.js';
 
 type Version = LibraryEntry & { versionId: string };
-const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
 export function BookDetailFiles({
   origin,
@@ -25,7 +24,6 @@ export function BookDetailFiles({
   version: Version;
   versions: Array<Version>;
 }) {
-  const client = useQueryClient();
   const store = useStore();
   const batchProgress = useAtomValue(ehBatchProgressAtom);
   const [readerId, setReaderId] = useState('');
@@ -33,47 +31,8 @@ export function BookDetailFiles({
   const galleryMutationKey = useAtomValue(bookDetailGalleryMutationKeyAtom);
   const galleryMutations = useIsMutating({ mutationKey: galleryMutationKey });
   const galleryBusy = Boolean(batchProgress?.running) || galleryMutations > 0;
-  const setError = useSetAtom(errorAtom);
-  const setNotice = useSetAtom(noticeAtom);
   const config = useQuery(desktopConfigQueryOptions());
-  const opening = useMutation({
-    mutationFn: ({ scope, file, reader }: {
-      scope: ReturnType<typeof captureBookDetailAction>;
-      file: Version;
-      reader: string;
-    }) => {
-      if (!isCurrentBookDetailAction(store, scope)) {
-        throw new Error('The selected book changed before it could be opened.');
-      }
-      return window.henshin.openEntry({
-        id: scope.entryId,
-        rootId: file.rootId,
-        relativePath: file.relativePath,
-        versionId: file.versionId,
-        readerId: reader,
-      });
-    },
-    onSuccess: async (result, variables) => {
-      if (result.warning) {
-        if (isCurrentBookDetailAction(store, variables.scope)) { setNotice(result.warning); }
-        return;
-      }
-      await Promise.all([
-        client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.scope.origin) }),
-        client.invalidateQueries({
-          queryKey: entryDetailQueryOptions(variables.scope.origin, variables.scope.entryId).queryKey,
-        }),
-      ]);
-      if (isCurrentBookDetailAction(store, variables.scope)) {
-        setNotice('Reader launched. Open count updated.');
-      }
-    },
-    onError: (cause, variables) => {
-      if (isCurrentBookDetailAction(store, variables.scope)) {
-        setError(errorMessage(cause));
-      }
-    },
-  });
+  const opening = useOpenBook();
 
   const selectVersion = (id: string) => {
     activateBookVersion(store, origin, book.id, id);
@@ -112,11 +71,16 @@ export function BookDetailFiles({
           {(config.data?.readers ?? []).map((reader) => <option key={reader.id} value={reader.id}>{reader.name}</option>)}
         </select>
         <Button type="button" disabled={version.status !== 'active' || opening.isPending}
-          onClick={() => opening.mutate({
-            scope: captureBookDetailAction(store, origin, book.id, version.versionId),
-            file: version,
-            reader: readerId,
-          })}>
+          onClick={() => {
+            const scope = captureBookDetailAction(store, origin, book.id, version.versionId);
+            opening.mutate({
+              origin,
+              bookId: book.id,
+              version,
+              readerId,
+              isCurrent: () => isCurrentBookDetailAction(store, scope),
+            });
+          }}>
           {opening.isPending ? 'Opening…' : 'Open'}
         </Button>
       </div>

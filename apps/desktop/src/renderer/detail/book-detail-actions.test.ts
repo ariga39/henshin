@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
 import { entryDraft, updateEntryDraft } from '../domain/library-state.js';
 import { entryDraftAtom } from './book-detail-state.js';
-import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, captureBookDetailOriginAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
 
 void test('late book and version replies are rejected after selection, version, or server changes', () => {
@@ -13,6 +13,8 @@ void test('late book and version replies are rejected after selection, version, 
   activateBookVersion(store, 'http://server-a', 'book-a', 'version-1');
   const oldVersion = captureBookDetailAction(store, 'http://server-a', 'book-a', 'version-1');
   const selectionOnly = captureBookDetailAction(store, 'http://server-a', 'book-a');
+  const cardAction = captureBookDetailOriginAction('http://server-a');
+  assert.equal(isCurrentBookDetailAction(store, cardAction), true);
 
   activateBookVersion(store, 'http://server-a', 'book-a', 'version-2');
   assert.equal(isCurrentBookDetailAction(store, oldVersion), false);
@@ -23,8 +25,12 @@ void test('late book and version replies are rejected after selection, version, 
   activateBookVersion(store, 'http://server-a', 'book-b', 'version-b');
   const otherBook = captureBookDetailAction(store, 'http://server-a', 'book-b', 'version-b');
   assert.equal(isCurrentBookDetailAction(store, otherBook), true);
+  assert.equal(isCurrentBookDetailAction(store, cardAction), true);
+  activateBookSelection(store, 'http://server-a', null);
+  assert.equal(isCurrentBookDetailAction(store, cardAction), true);
   activateDetailOrigin(store, 'http://server-b');
   assert.equal(isCurrentBookDetailAction(store, otherBook), false);
+  assert.equal(isCurrentBookDetailAction(store, cardAction), false);
 });
 
 void test('delayed book-detail work skips shared writes after selection changes', async () => {

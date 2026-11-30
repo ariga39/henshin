@@ -25,7 +25,7 @@ export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: 
   const scanStatus = scans.map((scan) => `${scan.id}:${scan.status}`).join(',');
   const wasRunning = useRef(false);
   const previousProgress = useRef('');
-  const watcherOrigin = useRef(serverOrigin);
+  const watcherOrigin = useRef('');
   const previousTab = useRef(tab);
 
   useEffect(() => {
