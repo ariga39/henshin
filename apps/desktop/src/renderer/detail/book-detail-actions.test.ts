@@ -87,6 +87,22 @@ void test('a delayed save advances the matching cross-route baseline and preserv
   assert.equal(rebaseBookDetailPersonalDraft(draft, 'http://server-a', 'book-b', saved, { customTitle: 'Submitted title' }), draft);
 });
 
+void test('a reverted field does not override another client update when a save reply rebases', () => {
+  const baseline = { customTitle: 'Title', note: 'Original note', localTags: ['local:one'], hiddenTags: [] };
+  const staleDraft: BookDetailPersonalDraft = {
+    origin: 'http://server-a', entryId: 'book-a',
+    values: { ...baseline, note: 'Later note' },
+    dirtyFields: ['note'],
+  };
+  assert.equal(rebaseBookDetailPersonalDraft(
+    staleDraft,
+    'http://server-a',
+    'book-a',
+    { ...baseline, customTitle: 'Concurrent title' },
+    { note: 'Later note' },
+  )?.values.customTitle, 'Concurrent title');
+});
+
 void test('gallery feedback scopes a fresh refresh and preserves same-scope preview candidates', () => {
   const scope = { origin: 'http://server-a', entryId: 'book-a', versionId: 'version-1' };
   const message = 'Metadata refreshed.';
