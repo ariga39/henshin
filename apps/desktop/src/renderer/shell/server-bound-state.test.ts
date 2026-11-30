@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createStore } from 'jotai';
-import { entryDraft, updateEntryDraft } from '../domain/library-state.js';
-import { bookDetailSessionAtom, entryDraftAtom, lookupSessionAtom } from '../detail/book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, lookupSessionAtom } from '../detail/book-detail-state.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
 import { batchSelectedIdsAtom, ehBatchSummaryDismissedAtom, resetLibraryBatchState } from '../library/library-batch-state.js';
 import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom, resetLibraryBrowseState } from '../library/library-browse-state.js';
@@ -35,12 +34,15 @@ void test('server-bound feature resets clear only their own state', () => {
 
   store.set(batchSelectedIdsAtom, ['entry']);
   store.set(ehBatchSummaryDismissedAtom, true);
-  const bookDraft = updateEntryDraft(entryDraft({ id: 'entry' }), { customTitle: 'draft' });
+  const bookDraft = { origin: 'http://previous.test', entryId: 'entry', values: {
+    customTitle: 'draft', note: '', localTags: [], hiddenTags: [],
+  } };
   store.set(bookDetailSessionAtom, {
     origin: 'http://previous.test', entryId: 'entry', versionId: 'version',
     selectionGeneration: 0, versionGeneration: 0,
   });
-  store.set(entryDraftAtom, bookDraft);
+  store.set(bookDetailPersonalDraftAtom, bookDraft);
+  store.set(bookDetailDirtyAtom, { origin: bookDraft.origin, entryId: bookDraft.entryId, dirty: true });
   store.set(lookupSessionAtom, { scope: null, pending: true, candidates: [], message: 'pending' });
   withConfirm(false, () => assert.equal(confirmBookDetailDraftDiscard(store), false));
 
@@ -60,20 +62,21 @@ void test('server-bound feature resets clear only their own state', () => {
     store.get(librarySortAtom), store.get(libraryOrderAtom), store.get(libraryOffsetAtom), store.get(libraryEhBindSourceAtom),
     store.get(libraryUnboundAtom), store.get(libraryHasIndexErrorAtom),
   ], ['', '', [], [], '', 'active', 'added', '', 0, '', false, false]);
-  assert.equal(store.get(entryDraftAtom), bookDraft);
+  assert.equal(store.get(bookDetailPersonalDraftAtom), bookDraft);
   assert.equal(store.get(newRootDraftAtom), rootDraft);
 
   resetLibraryBatchState(store);
   assert.deepEqual(store.get(batchSelectedIdsAtom), []);
   assert.equal(store.get(ehBatchSummaryDismissedAtom), false);
-  assert.equal(store.get(entryDraftAtom), bookDraft);
+  assert.equal(store.get(bookDetailPersonalDraftAtom), bookDraft);
   assert.equal(store.get(rootEditDraftAtom), rootEditDraft);
 
   resetBookDetailState(store);
   assert.deepEqual(store.get(bookDetailSessionAtom), {
     origin: '', entryId: null, versionId: '', selectionGeneration: 2, versionGeneration: 2,
   });
-  assert.equal(store.get(entryDraftAtom), null);
+  assert.equal(store.get(bookDetailPersonalDraftAtom), null);
+  assert.equal(store.get(bookDetailDirtyAtom), null);
   assert.deepEqual(store.get(lookupSessionAtom), { scope: null, pending: false, candidates: [], message: '' });
   assert.equal(store.get(newRootDraftAtom), rootDraft);
   assert.equal(store.get(rootEditDraftAtom), rootEditDraft);

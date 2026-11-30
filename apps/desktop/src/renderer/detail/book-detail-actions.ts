@@ -1,5 +1,5 @@
 import type { createStore } from 'jotai';
-import { bookDetailLookupQueryAtom, bookDetailSessionAtom, entryDraftAtom, lookupSessionAtom } from './book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailLookupQueryAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, lookupSessionAtom } from './book-detail-state.js';
 
 type DetailStore = ReturnType<typeof createStore>;
 
@@ -42,7 +42,8 @@ export function activateBookSelection(store: DetailStore, origin: string, entryI
     versionGeneration: current.versionGeneration + 1,
   });
   resetLookup(store);
-  store.set(entryDraftAtom, null);
+  store.set(bookDetailPersonalDraftAtom, null);
+  store.set(bookDetailDirtyAtom, null);
 }
 
 export function activateBookVersion(store: DetailStore, origin: string, entryId: string, versionId: string): void {
@@ -104,12 +105,16 @@ export async function continueBookDetailAction<T>(
 }
 
 export function confirmBookDetailDraftDiscard(store: DetailStore): boolean {
-  return !store.get(entryDraftAtom)?.dirty || window.confirm('Discard unsaved personal changes?');
+  const dirty = store.get(bookDetailDirtyAtom);
+  const session = store.get(bookDetailSessionAtom);
+  return !dirty?.dirty || dirty.origin !== session.origin || dirty.entryId !== session.entryId
+    || window.confirm('Discard unsaved personal changes?');
 }
 
 export function resetBookDetailState(store: DetailStore): void {
   activateBookSelection(store, '', null);
   store.set(bookDetailLookupQueryAtom, '');
-  store.set(entryDraftAtom, null);
+  store.set(bookDetailPersonalDraftAtom, null);
+  store.set(bookDetailDirtyAtom, null);
   store.set(lookupSessionAtom, { scope: null, pending: false, candidates: [], message: '' });
 }

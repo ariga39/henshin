@@ -6,8 +6,6 @@ import type { LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
 import { detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
 import { activateBookSelection, activateBookVersion } from '../detail/book-detail-actions.js';
-import { entryDraftAtom } from '../detail/book-detail-state.js';
-import { entryDraft } from '../domain/library-state.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 
 export { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey } from './queries.js';
@@ -51,7 +49,6 @@ export function useSavePersonalEntry() {
         client.invalidateQueries({ queryKey: tagsQueryKey(action.origin) }),
       ]);
       if (!action.isCurrent()) { return; }
-      store.set(entryDraftAtom, entryDraft(updated));
       store.set(errorAtom, '');
       store.set(noticeAtom, 'Personal details saved.');
     },
@@ -84,7 +81,6 @@ export function useAttachEntry() {
       if (!variables.action.isCurrent() || !variables.action.versionId) { return; }
       activateBookSelection(store, variables.origin, updated.id);
       activateBookVersion(store, variables.origin, updated.id, variables.action.versionId);
-      store.set(entryDraftAtom, entryDraft(updated));
       store.set(errorAtom, '');
       store.set(noticeAtom, 'Version attached. Its file and gallery details are now on the existing book.');
     },

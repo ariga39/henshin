@@ -1,16 +1,15 @@
-import { useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { useCallback, useEffect, useRef } from 'react';
 import { Dialog } from 'radix-ui';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { ShellFeedback } from '../shell/shell-feedback.js';
 import {
-  entryDraftAtom,
   selectedEntryIdAtom,
   selectedVersionIdAtom,
 } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, confirmBookDetailDraftDiscard } from './book-detail-actions.js';
-import { canAttachSingleVersionSource, entryDraft, effectiveTitle, refreshEntryDraft } from '../domain/library-state.js';
+import { canAttachSingleVersionSource, effectiveTitle } from '../domain/library-state.js';
 import { defaultVersionId } from '../../shared/versions.js';
 import { useEntryDetail } from '../api/books.js';
 import type { LibraryEntry } from '../api/queries.js';
@@ -37,14 +36,13 @@ export function BookDetail({ serverOrigin, connected, narrow }: { serverOrigin: 
 
   return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { close(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={close} narrow={narrow} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
+    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={close} narrow={narrow} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
   </Dialog.Root>;
 }
 
 function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; narrow: boolean; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
   const closeButton = useRef<HTMLButtonElement>(null);
-  const setDraft = useSetAtom(entryDraftAtom);
   const versionId = useAtomValue(selectedVersionIdAtom);
   const query = useEntryDetail(serverOrigin, entryId);
   const book = query.data;
@@ -54,10 +52,6 @@ function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow,
     : '';
   const selectedVersion = versions.find((item) => item.versionId === selectedVersionId);
 
-  useEffect(() => {
-    if (!book || book.id !== entryId) { return; }
-    setDraft((current) => current?.entryId === book.id ? refreshEntryDraft(current, book) : entryDraft(book));
-  }, [book, entryId, setDraft]);
   useEffect(() => {
     if (!book || !selectedVersion) { return; }
     if (versionId !== selectedVersion.versionId) {

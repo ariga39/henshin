@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
-import { entryDraft, updateEntryDraft } from '../domain/library-state.js';
-import { entryDraftAtom } from './book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, captureBookDetailOriginAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
 
@@ -54,14 +53,18 @@ void test('delayed book-detail work skips shared writes after selection changes'
 void test('book selection owns draft clearing and preserves same-book edits', () => {
   const store = createStore();
   activateBookSelection(store, 'http://server-a', 'book-a');
-  const draft = updateEntryDraft(entryDraft({ id: 'book-a' }), { note: 'Keep this edit.' });
-  store.set(entryDraftAtom, draft);
+  const draft = { origin: 'http://server-a', entryId: 'book-a', values: {
+    customTitle: '', note: 'Keep this edit.', localTags: [], hiddenTags: [],
+  } };
+  store.set(bookDetailPersonalDraftAtom, draft);
+  store.set(bookDetailDirtyAtom, { origin: draft.origin, entryId: draft.entryId, dirty: true });
 
   activateBookSelection(store, 'http://server-a', 'book-a');
-  assert.equal(store.get(entryDraftAtom), draft);
+  assert.equal(store.get(bookDetailPersonalDraftAtom), draft);
 
   activateBookSelection(store, 'http://server-a', 'book-b');
-  assert.equal(store.get(entryDraftAtom), null);
+  assert.equal(store.get(bookDetailPersonalDraftAtom), null);
+  assert.equal(store.get(bookDetailDirtyAtom), null);
 });
 
 void test('gallery feedback scopes a fresh refresh and preserves same-scope preview candidates', () => {

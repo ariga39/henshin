@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehLookupBody, ehLookupMessage, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, reconcileUnbindPage, refreshEntryDraft, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehLookupBody, ehLookupMessage, galleryBindingFilters, isComposingEnter, libraryQuery, reconcileUnbindPage, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter } from './library-state.js';
 import type { LibraryFilters } from './library-state.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -145,17 +145,6 @@ void test('attach guidance excludes saved source fields and tags but permits pre
   assert.equal(canAttachSingleVersionSource({ ...openedSource, versions: [{}, {}] }), false);
 });
 
-void test('entry draft starts isolated from subsequent server snapshots', () => {
-  const draft = updateEntryDraft(
-    entryDraft({ id: 'entry', customTitle: 'Personal', note: 'Note', localTags: ['local:x'] }),
-    { customTitle: 'Unsaved', note: 'Unsaved note' },
-  );
-  const refreshed = { id: 'entry', customTitle: 'Server value', note: '', openCount: 9 };
-  assert.equal(refreshed.openCount, 9);
-  assert.equal(draft.customTitle, 'Unsaved');
-  assert.equal(draft.note, 'Unsaved note');
-  assert.equal(draft.dirty, true);
-});
 
 void test('same-server connection checks preserve the selected library and IME Enter is ignored', () => {
   assert.equal(sameServerOrigin('http://library.local:4317', 'http://library.local:4317/'), true);
@@ -164,37 +153,6 @@ void test('same-server connection checks preserve the selected library and IME E
   assert.equal(isComposingEnter('Enter', false, 229), true);
   assert.equal(isComposingEnter('Enter', false, 13), false);
   assert.equal(isComposingEnter('a', true, 65), false);
-});
-
-void test('refresh updates selected entry facts without replacing its personal draft fields', () => {
-  const refreshed = {
-    id: 'B', title: 'Updated source title', customTitle: 'Older saved title', note: 'Older saved note',
-    localTags: ['local:old'], hiddenTags: [], openCount: 3,
-  };
-  const cleanDraft = entryDraft({ id: 'B', customTitle: 'Personal title', note: 'Old note' });
-  const dirtyDraft = updateEntryDraft(cleanDraft, { note: 'Unsaved note' });
-
-  assert.equal(refreshEntryDraft(cleanDraft, refreshed)?.customTitle, 'Older saved title');
-  assert.equal(refreshEntryDraft(cleanDraft, refreshed)?.note, 'Older saved note');
-  assert.equal(refreshEntryDraft(dirtyDraft, refreshed), dirtyDraft);
-  assert.equal(dirtyDraft.note, 'Unsaved note');
-});
-
-void test('two desktop edits to different personal fields produce non-overlapping patches', () => {
-  const initial = { id: 'B', customTitle: 'Old title', note: 'Old note', localTags: ['local:a'], hiddenTags: [] };
-  const firstPatch = entryPatch(updateEntryDraft(entryDraft(initial), { note: 'Note from desktop A' }));
-  assert.deepEqual(firstPatch, { note: 'Note from desktop A' });
-  assert.deepEqual(entryPatch(updateEntryDraft(
-    updateEntryDraft(entryDraft(initial), { note: 'Temporary edit' }),
-    { note: 'Old note' },
-  )), {});
-
-  const afterDesktopA = { ...initial, ...firstPatch };
-  const secondPatch = entryPatch(updateEntryDraft(entryDraft(afterDesktopA), { customTitle: 'Title from desktop B' }));
-  assert.deepEqual(secondPatch, { customTitle: 'Title from desktop B' });
-  assert.deepEqual({ ...afterDesktopA, ...secondPatch }, {
-    ...initial, note: 'Note from desktop A', customTitle: 'Title from desktop B',
-  });
 });
 
 void test('personal title precedence and effective tag origins are preserved', () => {
