@@ -15,7 +15,7 @@ import type { DesktopBridge, ReaderProfile } from '../../shared/ipc.js';
 import { SettingsPage } from '../settings/settings-page.js';
 import { ReaderSettingsProvider } from '../settings/reader-settings.js';
 import { LibraryPage } from '../library/library.js';
-import { defaultLibrarySearch, libraryFiltersFromSearch, stringifyLibrarySearch, validateLibrarySearch } from '../library/library-search.js';
+import { defaultLibrarySearch, libraryFiltersFromSearch, parseLibrarySearch, stringifyLibrarySearch, validateLibrarySearch } from '../library/library-search.js';
 declare global {
   interface Window {
     henshin: DesktopBridge;
@@ -129,7 +129,12 @@ const indexRoute = createRoute({
   beforeLoad: () => redirect({ to: '/library' }),
 });
 const routeTree = rootRoute.addChildren([libraryRoute, rootsRoute, settingsRoute, indexRoute]);
-const router = createRouter({ routeTree, history: createHashHistory(), stringifySearch: stringifyLibrarySearch });
+const router = createRouter({
+  routeTree,
+  history: createHashHistory(),
+  parseSearch: parseLibrarySearch,
+  stringifySearch: stringifyLibrarySearch,
+});
 
 declare module '@tanstack/react-router' {
   interface Register { router: typeof router }

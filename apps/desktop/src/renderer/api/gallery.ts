@@ -7,7 +7,7 @@ import type { LibraryEntry } from './queries.js';
 import type { EhSettings } from './queries.js';
 import type { LookupCandidate } from '../detail/book-detail-state.js';
 import { clampLibraryOffset, ehLookupBody, ehLookupMessage, libraryPageSize, reconcileUnbindPage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
-import { libraryFiltersFromSearch } from '../library/library-search.js';
+import { libraryFiltersFromSearch, sameLibrarySearch } from '../library/library-search.js';
 import type { LibrarySearch } from '../library/library-search.js';
 import { batchSelectedIdsAtom } from '../library/library-batch-state.js';
 import { detailBusyScope, lookupSessionAtom, recordLookupFeedback, setDetailBusy } from '../detail/book-detail-state.js';
@@ -109,7 +109,7 @@ export function useGalleryRequests(getSearch: () => LibrarySearch, setOffset: (o
       versions, action.versionId ?? '', nextBindSource,
     );
     await invalidateFacts(action.origin);
-    if (!action.isCurrent() || getSearch() !== current || !removedFromAutoFilter) {
+    if (!action.isCurrent() || !sameLibrarySearch(getSearch(), current) || !removedFromAutoFilter) {
       return { removedFromAutoFilter: false, offset: undefined };
     }
     const refreshedPage = currentPage(action.origin, filters);
@@ -122,7 +122,7 @@ export function useGalleryRequests(getSearch: () => LibrarySearch, setOffset: (o
     const current = getSearch();
     const filters = libraryFiltersFromSearch(current);
     await invalidateFacts(action.origin);
-    if (!action.isCurrent() || getSearch() !== current) {
+    if (!action.isCurrent() || !sameLibrarySearch(getSearch(), current)) {
       return { removedFromAutoFilter: false, offset: undefined };
     }
     const page = currentPage(action.origin, filters);

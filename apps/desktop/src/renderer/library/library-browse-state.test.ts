@@ -4,7 +4,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter } from 
 import { entriesQueryKey } from '../domain/query-options.js';
 import { libraryQuery } from '../domain/library-state.js';
 import { addLibraryTagFilter } from './library-browse-state.js';
-import { defaultLibrarySearch, libraryFiltersFromSearch, stringifyLibrarySearch, validateLibrarySearch } from './library-search.js';
+import { defaultLibrarySearch, libraryFiltersFromSearch, parseLibrarySearch, sameLibrarySearch, stringifyLibrarySearch, validateLibrarySearch } from './library-search.js';
 
 void test('library search validates typed values and preserves repeated tag choices', () => {
   const search = validateLibrarySearch({
@@ -32,20 +32,27 @@ void test('invalid library search values fall back to defaults', () => {
   assert.equal(validateLibrarySearch({ ehBindSource: 'auto', unbound: 'true' }).unbound, false);
 });
 
+void test('library search parsing preserves numeric text, boolean text, repeats, and encoded plus signs', () => {
+  assert.deepEqual(validateLibrarySearch(parseLibrarySearch('?q=12345&includeTags=true&includeTags=literal%2Bplus')), {
+    ...defaultLibrarySearch, q: '12345', includeTags: ['true', 'literal+plus'],
+  });
+});
+
 void test('library deep links load and browser history restores the selected page', async () => {
   const rootRoute = createRootRoute();
   const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: '/library', validateSearch: validateLibrarySearch });
   const router = createRouter({
     routeTree: rootRoute.addChildren([libraryRoute]),
-    history: createMemoryHistory({ initialEntries: ['/library?q=cat&includeTags=artist%3Aone&includeTags=artist%3Atwo&offset=100'] }),
+    history: createMemoryHistory({ initialEntries: ['/library?q=12345&includeTags=true&includeTags=artist%3Atwo&offset=100'] }),
+    parseSearch: parseLibrarySearch,
     stringifySearch: stringifyLibrarySearch,
   });
   await router.load();
   const librarySearch = () => router.state.matches.find((match) => match.routeId === '/library')?.search;
   assert.deepEqual(librarySearch(), {
-    ...defaultLibrarySearch, q: 'cat', includeTags: ['artist:one', 'artist:two'], offset: 100,
+    ...defaultLibrarySearch, q: '12345', includeTags: ['true', 'artist:two'], offset: 100,
   });
-  assert.deepEqual(new URLSearchParams(router.state.location.searchStr).getAll('includeTags'), ['artist:one', 'artist:two']);
+  assert.deepEqual(new URLSearchParams(router.state.location.searchStr).getAll('includeTags'), ['true', 'artist:two']);
 
   const pageTwo = router.buildLocation({ to: '/library', search: (previous) => ({ ...defaultLibrarySearch, ...previous, offset: 200 }) });
   router.history.push(pageTwo.href);
@@ -54,6 +61,13 @@ void test('library deep links load and browser history restores the selected pag
   router.history.back();
   await router.load();
   assert.equal(librarySearch()?.offset, 100);
+});
+
+void test('same library search recognizes equivalent clones and rejects changed filters', () => {
+  const current = { ...defaultLibrarySearch, q: '12345', includeTags: ['true', 'artist:two'] };
+  assert.equal(sameLibrarySearch(current, { ...current, includeTags: [...current.includeTags] }), true);
+  assert.equal(sameLibrarySearch(current, { ...current, q: 'another query' }), false);
+  assert.equal(sameLibrarySearch(current, { ...current, includeTags: ['true'] }), false);
 });
 
 void test('URL filter changes retain existing list query contract', () => {

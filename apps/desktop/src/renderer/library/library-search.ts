@@ -58,8 +58,41 @@ export function validateLibrarySearch(search: LibrarySearchInput): LibrarySearch
   };
 }
 
+export function parseLibrarySearch(searchString: string): LibrarySearchInput {
+  const params = new URLSearchParams(searchString.startsWith('?') ? searchString.slice(1) : searchString);
+  return {
+    q: params.get('q') ?? undefined,
+    includeTags: params.getAll('includeTags'),
+    excludeTags: params.getAll('excludeTags'),
+    rootId: params.get('rootId') ?? undefined,
+    status: params.get('status') ?? undefined,
+    sort: params.get('sort') ?? undefined,
+    order: params.get('order') ?? undefined,
+    offset: params.get('offset') ?? undefined,
+    ehBindSource: params.get('ehBindSource') ?? undefined,
+    unbound: params.get('unbound') ?? undefined,
+    hasIndexError: params.get('hasIndexError') ?? undefined,
+  };
+}
+
 export function libraryFiltersFromSearch(search: LibrarySearch): LibraryFilters {
   return currentLibraryFilters({ ...search, query: search.q });
+}
+
+export function sameLibrarySearch(left: LibrarySearch, right: LibrarySearch): boolean {
+  return left.q === right.q
+    && left.includeTags.length === right.includeTags.length
+    && left.includeTags.every((tag, index) => tag === right.includeTags[index])
+    && left.excludeTags.length === right.excludeTags.length
+    && left.excludeTags.every((tag, index) => tag === right.excludeTags[index])
+    && left.rootId === right.rootId
+    && left.status === right.status
+    && left.sort === right.sort
+    && left.order === right.order
+    && left.offset === right.offset
+    && left.ehBindSource === right.ehBindSource
+    && left.unbound === right.unbound
+    && left.hasIndexError === right.hasIndexError;
 }
 
 export function stringifyLibrarySearch(search: Partial<LibrarySearch>): string {
