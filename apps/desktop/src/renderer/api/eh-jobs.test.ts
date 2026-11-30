@@ -65,8 +65,9 @@ void test('recovers from a status-stripped 409 by fetching and attaching to the 
   try {
     const result = await startEhJob(client, 'http://server-a', ['book-1']);
     assert.deepEqual(result, { job, started: false, error: 'an E-Hentai job is already running' });
-    assert.equal(rejectedEhJobStartNotice(result, job), 'Your selected books did not start (an E-Hentai job is already running). The running batch is shown.');
-    assert.equal(rejectedEhJobStartNotice(result, { ...job, status: 'completed' }), '');
+    assert.equal(rejectedEhJobStartNotice(result, job), 'Your selected books did not start because another batch was already running (an E-Hentai job is already running).');
+    assert.equal(rejectedEhJobStartNotice(result, { ...job, status: 'completed' }), 'Your selected books did not start because another batch was already running (an E-Hentai job is already running).');
+    assert.equal(rejectedEhJobStartNotice(result, job, true), '');
     assert.equal(rejectedEhJobStartNotice(result, { ...job, id: 'next-job' }), '');
     assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
     assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });

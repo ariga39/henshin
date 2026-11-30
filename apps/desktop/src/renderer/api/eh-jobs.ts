@@ -27,9 +27,9 @@ export type EhJob = {
 
 export type EhJobStartResult = { job: EhJob; started: true } | { job: EhJob; started: false; error: string };
 
-export function rejectedEhJobStartNotice(result: EhJobStartResult | undefined, activeJob: EhJob | null): string {
-  if (result?.started !== false || result.job.id !== activeJob?.id || activeJob.status !== 'running') { return ''; }
-  return `Your selected books did not start (${result.error}). The running batch is shown.`;
+export function rejectedEhJobStartNotice(result: EhJobStartResult | undefined, activeJob: EhJob | null, dismissed = false): string {
+  if (dismissed || result?.started !== false || result.job.id !== activeJob?.id) { return ''; }
+  return `Your selected books did not start because another batch was already running (${result.error}).`;
 }
 
 export const ehJobQueryKey = (origin: string) => ['server', origin, 'eh-job'] as const;

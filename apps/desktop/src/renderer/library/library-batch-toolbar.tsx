@@ -22,7 +22,7 @@ export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }
   const entries = entriesQuery.data?.entries ?? [];
   const busy = Boolean(batchProgress?.running);
   const actionError = startJob.error ?? cancelJob.error;
-  const rejectedStart = rejectedEhJobStartNotice(startJob.data, job);
+  const rejectedStart = rejectedEhJobStartNotice(startJob.data, job, summaryDismissed);
   useEffect(() => {
     const jobId = job?.id ?? null;
     if (summaryJobId !== jobId) {
@@ -33,7 +33,10 @@ export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }
   const start = () => {
     const selected = new Set(selectedIds);
     const entryIds = entries.filter((entry) => selected.has(entry.id)).map((entry) => entry.id);
-    if (entryIds.length) { startJob.mutate(entryIds); }
+    if (entryIds.length) {
+      startJob.reset();
+      startJob.mutate(entryIds);
+    }
     setSummaryDismissed(false);
   };
 
