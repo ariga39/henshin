@@ -49,18 +49,17 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured, readers,
     changeSearch({ offset }, true);
   }, [changeSearch, router]);
   const closeBook = useCallback(() => changeSearch({ book: undefined }), [changeSearch]);
-  const closeInvalidBook = useCallback(() => changeSearch({ book: undefined }, true), [changeSearch]);
   const onBookAttached = useCallback((sourceId: string, targetId: string) => {
     const location = router.state.location;
     if (location.pathname !== '/library' || validateLibrarySearch(location.search).book !== sourceId) { return; }
-    void navigate({ search: (previous) => ({ ...previous, book: targetId }) });
+    void navigate({ search: (previous) => ({ ...previous, book: targetId }), replace: true });
   }, [navigate, router]);
   return <main className="pt-6">
     <LibraryBatchToolbar serverOrigin={serverOrigin} connected={connected} tokenConfigured={tokenConfigured} search={search} />
     <LibrarySearchFilters serverOrigin={serverOrigin} connected={connected} search={search} locationKey={locationKey} historyTraversalKey={historyTraversalKey} onChange={changeSearch} />
     <div className={selectedEntryId ? 'grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.72fr)]' : undefined}>
       <div className={selectedEntryId ? 'min-w-0 lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100vh-2rem)]' : undefined}>
-      <BookDetail serverOrigin={serverOrigin} connected={connected} narrow={narrow} readers={readers} selectedEntryId={selectedEntryId} onClose={closeBook} onInvalidBook={closeInvalidBook} onBookAttached={onBookAttached} onFilterTag={(tag) => changeSearch(addLibraryTagFilter(search, tag))} getSearch={() => validateLibrarySearch(router.state.location.search)} setOffset={setOffset} />
+      <BookDetail serverOrigin={serverOrigin} connected={connected} narrow={narrow} readers={readers} selectedEntryId={selectedEntryId} onClose={closeBook} onBookAttached={onBookAttached} onFilterTag={(tag) => changeSearch(addLibraryTagFilter(search, tag))} getSearch={() => validateLibrarySearch(router.state.location.search)} setOffset={setOffset} />
       </div>
       <div className="min-w-0 lg:col-start-1 lg:row-start-1"><LibraryResults serverOrigin={serverOrigin} connected={connected} search={search} onChange={changeSearch} /></div>
     </div>

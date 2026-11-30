@@ -1,11 +1,10 @@
-import { Provider as JotaiProvider, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { Provider as JotaiProvider, useAtomValue, useStore } from 'jotai';
 import { useCallback, useEffect, useRef } from 'react';
 import { Dialog } from 'radix-ui';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { ShellFeedback } from '../shell/shell-feedback.js';
 import { shellStore } from '../shell/server-origin-state.js';
-import { noticeAtom } from '../shell/shell-state.js';
 import { selectedVersionIdAtom } from './book-detail-state.js';
 import { activateBookVersion } from './book-detail-actions.js';
 import { canAttachSingleVersionSource, effectiveTitle } from '../domain/library-state.js';
@@ -20,7 +19,7 @@ import { BookDetailFiles } from './book-detail-files.js';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import type { LibrarySearch } from '../library/library-search.js';
 
-export function BookDetail({ serverOrigin, connected, narrow, readers, selectedEntryId, onClose, onInvalidBook, onBookAttached, onFilterTag, getSearch, setOffset }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile>; selectedEntryId: string | null; onClose: () => void; onInvalidBook: () => void; onBookAttached: (sourceId: string, targetId: string) => void; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void }) {
+export function BookDetail({ serverOrigin, connected, narrow, readers, selectedEntryId, onClose, onBookAttached, onFilterTag, getSearch, setOffset }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile>; selectedEntryId: string | null; onClose: () => void; onBookAttached: (sourceId: string, targetId: string) => void; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void }) {
   const panelHasBeenOpened = useRef(false);
   const previousEntryId = useRef(selectedEntryId);
   const claimInitialCloseFocus = useCallback(() => {
@@ -39,23 +38,16 @@ export function BookDetail({ serverOrigin, connected, narrow, readers, selectedE
 
   return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { onClose(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={onClose} onInvalidBook={onInvalidBook} onBookAttached={onBookAttached} narrow={narrow} readers={readers} onFilterTag={onFilterTag} getSearch={getSearch} setOffset={setOffset} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
+    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={onClose} onBookAttached={onBookAttached} narrow={narrow} readers={readers} onFilterTag={onFilterTag} getSearch={getSearch} setOffset={setOffset} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
   </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, onInvalidBook, onBookAttached, narrow, readers, onFilterTag, getSearch, setOffset, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; onInvalidBook: () => void; onBookAttached: (sourceId: string, targetId: string) => void; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
+function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, onBookAttached, narrow, readers, onFilterTag, getSearch, setOffset, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; onBookAttached: (sourceId: string, targetId: string) => void; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
-  const setNotice = useSetAtom(noticeAtom);
   const closeButton = useRef<HTMLButtonElement>(null);
   const versionId = useAtomValue(selectedVersionIdAtom);
   const query = useEntryDetail(serverOrigin, entryId);
   const book = query.data;
-  useEffect(() => {
-    if (query.isError && query.error && 'status' in query.error && query.error.status === 404) {
-      setNotice('That book is no longer available.');
-      onInvalidBook();
-    }
-  }, [onInvalidBook, query.error, query.isError, setNotice]);
   const versions = book ? normalizedVersions(book) : [];
   const selectedVersionId = book
     ? versions.some((item) => item.versionId === versionId) ? versionId : defaultVersionId(book.id, versions)
