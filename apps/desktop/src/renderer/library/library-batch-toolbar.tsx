@@ -1,20 +1,21 @@
 import React, { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom } from 'jotai';
 import { BatchSummary } from './batch-summary.js';
 import { batchSelectedIdsAtom, ehJobProgress, ehBatchSummaryDismissedAtom, ehBatchSummaryJobIdAtom } from './library-batch-state.js';
-import { libraryCurrentFiltersAtom } from './library-browse-state.js';
+import { libraryFiltersFromSearch } from './library-search.js';
+import type { LibrarySearch } from './library-search.js';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { useEntries } from '../api/books.js';
 import { clearEhJobStartFeedback, ehJobStartFeedbackNotice, useCancelEhJob, useEhJob, useEhJobStartFeedback, useStartEhJob } from '../api/eh-jobs.js';
 
-export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }: { serverOrigin: string; connected: boolean; tokenConfigured: boolean }) {
+export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured, search }: { serverOrigin: string; connected: boolean; tokenConfigured: boolean; search: LibrarySearch }) {
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
   const [summaryDismissed, setSummaryDismissed] = useAtom(ehBatchSummaryDismissedAtom);
   const [summaryJobId, setSummaryJobId] = useAtom(ehBatchSummaryJobIdAtom);
   const queryClient = useQueryClient();
-  const filters = useAtomValue(libraryCurrentFiltersAtom);
+  const filters = libraryFiltersFromSearch(search);
   const entriesQuery = useEntries(serverOrigin, filters, connected, true);
   const jobQuery = useEhJob(serverOrigin, connected);
   const startFeedbackQuery = useEhJobStartFeedback(serverOrigin);

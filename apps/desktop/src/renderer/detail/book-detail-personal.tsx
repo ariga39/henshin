@@ -12,12 +12,11 @@ import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detai
 import { effectiveTagOrigins, isComposingEnter } from '../domain/library-state.js';
 import type { EntryPersonalFields } from '../domain/library-state.js';
 import { useSavePersonalEntry } from '../api/books.js';
-import { addLibraryTagFilter } from '../library/library-browse-state.js';
 import type { LibraryEntry } from '../api/queries.js';
 
 const personalFields = ['customTitle', 'note', 'localTags', 'hiddenTags'] as const satisfies ReadonlyArray<BookDetailPersonalField>;
 
-export function BookDetailPersonal({ origin, book, version }: { origin: string; book: LibraryEntry; version: LibraryEntry }) {
+export function BookDetailPersonal({ origin, book, version, onFilterTag }: { origin: string; book: LibraryEntry; version: LibraryEntry; onFilterTag: (tag: string) => void }) {
   const store = useStore();
   const snapshot = useAtomValue(bookDetailPersonalDraftAtom);
   const { customTitle, hiddenTags, localTags, note } = book;
@@ -151,13 +150,13 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
       <div className="flex flex-wrap gap-2">
         {tags.eh.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs" key={`eh:${tag}`}>
           <Button type="button" variant="ghost" size="xs" className="h-auto whitespace-normal px-0 py-0 text-xs font-normal"
-            aria-label={`Filter by ${tag}`} onClick={() => addLibraryTagFilter(store, tag)}>{tag}</Button>
+            aria-label={`Filter by ${tag}`} onClick={() => onFilterTag(tag)}>{tag}</Button>
           <Button type="button" variant="outline" size="xs" disabled={disabled}
             onClick={() => form.setFieldValue('hiddenTags', [...values.hiddenTags, tag])}>Hide</Button>
         </span>)}
         {tags.local.map((tag) => <span className="inline-flex items-center gap-2 rounded-full border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs" key={`local:${tag}`}>
           <Button type="button" variant="ghost" size="xs" className="h-auto whitespace-normal px-0 py-0 text-xs font-normal"
-            aria-label={`Filter by ${tag}`} onClick={() => addLibraryTagFilter(store, tag)}>{tag}</Button>
+            aria-label={`Filter by ${tag}`} onClick={() => onFilterTag(tag)}>{tag}</Button>
           <Button type="button" variant="outline" size="xs" aria-label={`Remove ${tag}`} disabled={disabled}
             onClick={() => form.setFieldValue('localTags', values.localTags.filter((item) => item !== tag))}>×</Button>
         </span>)}

@@ -10,15 +10,18 @@ import { detailBusyAtom, detailBusyScope, bookDetailLookupQueryAtom, lookupSessi
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { useEhSettings, useGalleryRequests } from '../api/gallery.js';
 import type { LibraryEntry } from '../api/queries.js';
+import type { LibrarySearch } from '../library/library-search.js';
 
 type Binding = { url: string } | { gid: string; token: string; domain: string };
 type Version = LibraryEntry & { versionId: string };
-export function BookDetailGallery({ origin, connected, book, version, versions }: {
+export function BookDetailGallery({ origin, connected, book, version, versions, getSearch, setOffset }: {
   origin: string;
   connected: boolean;
   book: LibraryEntry;
   version: Version;
   versions: Array<Version>;
+  getSearch: () => LibrarySearch;
+  setOffset: (offset: number) => void;
 }) {
   const store = useStore();
   const jobQuery = useEhJob(origin, connected);
@@ -34,7 +37,7 @@ export function BookDetailGallery({ origin, connected, book, version, versions }
   const message = resultIsCurrent ? session.message : '';
   const settings = useEhSettings(origin);
 
-  const { lookup, bind, unbind, refresh } = useGalleryRequests();
+  const { lookup, bind, unbind, refresh } = useGalleryRequests(getSearch, setOffset);
   const busy = jobQuery.data?.job?.status === 'running' || (resultIsCurrent && session.pending) || galleryBusy;
   const captureAction = () => {
     const action = captureBookDetailAction(store, origin, book.id, version.versionId);

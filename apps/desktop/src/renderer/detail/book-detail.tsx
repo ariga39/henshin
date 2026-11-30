@@ -20,8 +20,9 @@ import { BookDetailAttachment } from './book-detail-attachment.js';
 import { coverUrl } from '../../shared/coverUrl.js';
 import { BookDetailFiles } from './book-detail-files.js';
 import type { ReaderProfile } from '../../shared/ipc.js';
+import type { LibrarySearch } from '../library/library-search.js';
 
-export function BookDetail({ serverOrigin, connected, narrow, readers }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile> }) {
+export function BookDetail({ serverOrigin, connected, narrow, readers, onFilterTag, getSearch, setOffset }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void }) {
   const store = useStore();
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   const panelHasBeenOpened = useRef(false);
@@ -38,11 +39,11 @@ export function BookDetail({ serverOrigin, connected, narrow, readers }: { serve
 
   return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { close(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={close} narrow={narrow} readers={readers} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
+    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={close} narrow={narrow} readers={readers} onFilterTag={onFilterTag} getSearch={getSearch} setOffset={setOffset} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
   </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow, readers, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; narrow: boolean; readers: Array<ReaderProfile>; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
+function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow, readers, onFilterTag, getSearch, setOffset, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
   const closeButton = useRef<HTMLButtonElement>(null);
   const versionId = useAtomValue(selectedVersionIdAtom);
@@ -95,8 +96,8 @@ function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow,
           <div>
             {query.isError && <InlineNotice role="alert">Could not refresh book details: {errorMessage(query.error)}</InlineNotice>}
             <BookDetailFiles origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} readers={readers} />
-            <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} />
-            <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} />
+            <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} getSearch={getSearch} setOffset={setOffset} />
+            <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} onFilterTag={onFilterTag} />
             {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} connected={connected} book={book} version={selectedVersion}
               allowed={canAttachSingleVersionSource(book)} />}
           </div>

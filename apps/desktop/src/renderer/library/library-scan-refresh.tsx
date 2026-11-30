@@ -2,7 +2,7 @@ import React, { useContext, useEffect, useRef } from 'react';
 import { useRouterState } from '@tanstack/react-router';
 import { bookDetailSessionAtom } from '../detail/book-detail-state.js';
 import { activateDetailOrigin } from '../detail/book-detail-actions.js';
-import { libraryCurrentFiltersAtom } from './library-browse-state.js';
+import type { LibraryFilters } from '../domain/library-state.js';
 import { scanObservation, shouldRefreshSelectedOnTabChange } from '../domain/library-state.js';
 import type { View } from '../domain/library-state.js';
 import { ServerOriginStoreContext } from '../shell/server-origin-state.js';
@@ -10,7 +10,7 @@ import { ServerOriginStoreContext } from '../shell/server-origin-state.js';
 const emptyScans: Array<{ id: string; status: string; indexed: number }> = [];
 import { useScanRefresh, useScans } from '../api/scans.js';
 
-export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
+export function LibraryScanRefresh({ serverOrigin, connected, filters }: { serverOrigin: string; connected: boolean; filters: LibraryFilters }) {
   const store = useContext(ServerOriginStoreContext);
   if (!store) { throw new Error('Library scan refresh must be rendered inside the server-origin provider.'); }
   const refresh = useScanRefresh(serverOrigin);
@@ -36,14 +36,13 @@ export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: 
     const observation = scanObservation(wasRunning.current, previousProgress.current, scans);
     const activeEntryId = store.get(bookDetailSessionAtom).entryId;
     if (observation.settled) {
-      const filters = store.get(libraryCurrentFiltersAtom);
       void refresh.refreshAfterScanSettle(filters, activeEntryId).catch(() => undefined);
     } else if (observation.tick) {
       void refresh.refreshWhileScanRuns(pathname === '/library' ? activeEntryId : null);
     }
     wasRunning.current = observation.running;
     previousProgress.current = observation.progress;
-  }, [scanStatus, scans, scansQuery.dataUpdatedAt, scansQuery.isSuccess, serverOrigin, pathname, refresh, store]);
+  }, [scanStatus, scans, scansQuery.dataUpdatedAt, scansQuery.isSuccess, serverOrigin, pathname, refresh, store, filters]);
 
   useEffect(() => {
     const nextTab = tab;

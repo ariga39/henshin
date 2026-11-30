@@ -6,6 +6,7 @@ import { BookDetailGallery } from './book-detail-gallery.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { lookupSessionAtom } from './book-detail-state.js';
 import type { LibraryEntry } from '../api/queries.js';
+import { defaultLibrarySearch } from '../library/library-search.js';
 
 const book: LibraryEntry = {
   id: 'book-1',
@@ -57,7 +58,7 @@ const meta = {
   title: 'Library/Book detail/Gallery',
   component: BookDetailGallery,
   parameters: { layout: 'padded' },
-  args: { origin, connected: false, book, version, versions: [version] },
+  args: { origin, connected: false, book, version, versions: [version], getSearch: () => defaultLibrarySearch, setOffset: () => undefined },
   decorators: [(Story: () => ReactNode) => (
     <QueryClientProvider client={new QueryClient()}>
       <Provider store={store}><Story /></Provider>
