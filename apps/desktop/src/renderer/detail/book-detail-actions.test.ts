@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
-import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom } from './book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, rebaseBookDetailPersonalDraft } from './book-detail-state.js';
 import type { BookDetailPersonalDraft } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, captureBookDetailOriginAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
@@ -66,6 +66,23 @@ void test('book selection owns draft clearing and preserves same-book edits', ()
   activateBookSelection(store, 'http://server-a', 'book-b');
   assert.equal(store.get(bookDetailPersonalDraftAtom), null);
   assert.equal(store.get(bookDetailDirtyAtom), null);
+});
+
+void test('a delayed save advances the matching cross-route baseline and preserves newer field edits', () => {
+  const draft: BookDetailPersonalDraft = {
+    origin: 'http://server-a', entryId: 'book-a',
+    values: { customTitle: 'Submitted title', note: 'Later note', localTags: [], hiddenTags: [] },
+    dirtyFields: ['customTitle', 'note'],
+  };
+  const saved = { customTitle: 'Submitted title', note: 'Original note', localTags: [], hiddenTags: [] };
+
+  assert.deepEqual(rebaseBookDetailPersonalDraft(draft, 'http://server-a', 'book-a', saved, { customTitle: 'Submitted title' }), {
+    ...draft,
+    values: { ...saved, note: 'Later note' },
+    dirtyFields: ['note'],
+  });
+  assert.equal(rebaseBookDetailPersonalDraft(draft, 'http://server-b', 'book-a', saved, { customTitle: 'Submitted title' }), draft);
+  assert.equal(rebaseBookDetailPersonalDraft(draft, 'http://server-a', 'book-b', saved, { customTitle: 'Submitted title' }), draft);
 });
 
 void test('gallery feedback scopes a fresh refresh and preserves same-scope preview candidates', () => {

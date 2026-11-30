@@ -4,7 +4,8 @@ import { attachVersionPath } from '../../shared/versions.js';
 import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, attachTargetsQueryOptions, tagSuggestionsQueryOptions, tagsQueryKey } from './queries.js';
 import type { LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
-import { detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, detailBusyScope, rebaseBookDetailPersonalDraft, setDetailBusy } from '../detail/book-detail-state.js';
+import type { EntryPersonalFields } from '../domain/library-state.js';
 import { activateBookSelection, activateBookVersion } from '../detail/book-detail-actions.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 
@@ -29,20 +30,38 @@ export function useAttachTargets(origin: string, query: string, status: 'active'
 export function useSavePersonalEntry() {
   const client = useQueryClient();
   const store = useStore();
-  type Variables = { action: { origin: string; entryId: string; isCurrent: () => boolean }; patch: unknown };
+  type Variables = { action: { origin: string; entryId: string; isCurrent: () => boolean }; patch: Partial<EntryPersonalFields> };
   return useMutation<LibraryEntry, Error, Variables>({
     onMutate: ({ action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId), 'save', true),
-    mutationFn: ({ action, patch }: { action: { origin: string; entryId: string; isCurrent: () => boolean }; patch: unknown }) => {
+    mutationFn: ({ action, patch }: Variables) => {
       if (!action.isCurrent()) { throw new Error('The selected book changed before its details were saved.'); }
       return window.henshin.request<LibraryEntry>(`/api/entries/${encodeURIComponent(action.entryId)}`, 'PATCH', patch);
     },
-    onSuccess: async (updated, { action }) => {
+    onSuccess: async (updated, { action, patch }) => {
       const detailKey = entryDetailQueryKey(action.origin, action.entryId);
       await client.cancelQueries({ queryKey: detailKey, exact: true });
       if (action.isCurrent()) {
         client.setQueryData<LibraryEntry>(detailKey, (current) => current ? { ...updated, versions: current.versions } : updated);
       } else {
         await client.invalidateQueries({ queryKey: detailKey, exact: true });
+      }
+      const session = store.get(bookDetailSessionAtom);
+      if (session.origin === action.origin && session.entryId === action.entryId) {
+        const currentDraft = store.get(bookDetailPersonalDraftAtom);
+        const saved: EntryPersonalFields = {
+          customTitle: updated.customTitle ?? '',
+          note: updated.note ?? '',
+          localTags: [...(updated.localTags ?? [])],
+          hiddenTags: [...(updated.hiddenTags ?? [])],
+        };
+        const rebased = rebaseBookDetailPersonalDraft(currentDraft, action.origin, action.entryId, saved, patch);
+        if (rebased && rebased !== currentDraft) {
+          store.set(bookDetailPersonalDraftAtom, rebased);
+          const dirty = store.get(bookDetailDirtyAtom);
+          if (dirty?.origin === action.origin && dirty.entryId === action.entryId) {
+            store.set(bookDetailDirtyAtom, { ...dirty, dirty: rebased.dirtyFields.length > 0 });
+          }
+        }
       }
       await Promise.all([
         client.invalidateQueries({ queryKey: entriesQueryPrefix(action.origin) }),
