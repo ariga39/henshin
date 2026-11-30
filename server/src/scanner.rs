@@ -1,4 +1,4 @@
-use crate::{app::AppState, cover};
+use crate::{app::AppState, cover, unix_now};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -7,7 +7,6 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
 };
 use walkdir::WalkDir;
 
@@ -373,12 +372,7 @@ fn process_archives(
 }
 
 fn file_mtime(metadata: &fs::Metadata) -> i64 {
-    metadata
-        .modified()
-        .unwrap_or(UNIX_EPOCH)
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
+    crate::metadata_mtime(metadata).unwrap_or(0)
 }
 
 fn record_index_failure(
@@ -679,13 +673,6 @@ fn insert_book_and_version(
         params![id, root_id, relative_path, status, title],
     )?;
     Ok(())
-}
-
-pub fn unix_now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
 }
 
 #[cfg(test)]
