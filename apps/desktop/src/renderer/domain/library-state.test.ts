@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
 import type { EhSettingsValues } from './library-state.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -24,6 +24,30 @@ void test('library query can restrict results to auto-matched galleries', () => 
     limit: 100, offset: 0, ehBindSource: 'auto',
   }));
   assert.equal(query.get('ehBindSource'), 'auto');
+});
+
+void test('gallery binding filter selections are mutually exclusive', () => {
+  assert.deepEqual(galleryBindingFilters('auto'), { ehBindSource: 'auto', unbound: false });
+  assert.deepEqual(galleryBindingFilters('unbound'), { ehBindSource: '', unbound: true });
+  assert.deepEqual(galleryBindingFilters('all'), { ehBindSource: '', unbound: false });
+
+  const baseFilters = {
+    q: '', includeTags: [], excludeTags: [], rootId: '', status: 'active', sort: 'added', limit: 100, offset: 0,
+  };
+  const autoSelection = galleryBindingFilters('auto');
+  const unboundSelection = galleryBindingFilters('unbound');
+  const autoQuery = new URLSearchParams(libraryQuery({
+    ...baseFilters,
+    ...(autoSelection.ehBindSource === 'auto' ? { ehBindSource: autoSelection.ehBindSource } : {}),
+    unbound: autoSelection.unbound,
+  }));
+  const unboundQuery = new URLSearchParams(libraryQuery({
+    ...baseFilters, unbound: unboundSelection.unbound,
+  }));
+  assert.equal(autoQuery.get('ehBindSource'), 'auto');
+  assert.equal(autoQuery.has('unbound'), false);
+  assert.equal(unboundQuery.has('ehBindSource'), false);
+  assert.equal(unboundQuery.get('unbound'), 'true');
 });
 
 void test('library offset stays on a populated page and clamps when the last page empties', () => {
@@ -111,8 +135,11 @@ void test('auto-only filter follows the projected active version when its bindin
     { versionId: 'active', status: 'active', ehBindSource: 'auto' as const },
   ];
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'manual'), true);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', null), true);
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'auto'), false);
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'older', 'manual'), false);
+  assert.equal(shouldRemoveVersionFromAutoFilter('', ['book'], 'book', versions, 'active', null), false);
+  assert.equal(shouldRemoveVersionFromAutoFilter('auto', [], 'book', versions, 'active', null), false);
 
   const allMissing = versions.map((version) => ({ ...version, status: 'missing' }));
   assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'older', 'manual'), true);

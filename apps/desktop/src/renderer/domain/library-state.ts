@@ -15,19 +15,34 @@ export type LibraryFilters = {
 
 export const libraryPageSize = 100;
 
+export type GalleryBindingFilter = 'all' | 'auto' | 'unbound';
+
+export function galleryBindingFilters(selection: GalleryBindingFilter): {
+  ehBindSource: '' | 'auto';
+  unbound: boolean;
+} {
+  return {
+    ehBindSource: selection === 'auto' ? 'auto' : '',
+    unbound: selection === 'unbound',
+  };
+}
+
 export function currentLibraryFilters(values: {
   query: string; includeTags: Array<string>; excludeTags: Array<string>; rootId: string;
   status: string; sort: string; order: '' | 'asc' | 'desc'; offset: number; ehBindSource: '' | 'auto';
   unbound: boolean; hasIndexError: boolean;
 }): LibraryFilters {
+  const galleryFilters = values.ehBindSource === 'auto'
+    ? galleryBindingFilters('auto')
+    : galleryBindingFilters(values.unbound ? 'unbound' : 'all');
   const filters: LibraryFilters = {
     q: values.query, includeTags: values.includeTags, excludeTags: values.excludeTags,
     rootId: values.rootId, status: values.status, sort: values.sort,
     limit: libraryPageSize, offset: values.offset,
   };
   if (values.order) { filters.order = values.order; }
-  if (values.ehBindSource) { filters.ehBindSource = values.ehBindSource; }
-  if (values.unbound) { filters.unbound = true; }
+  if (galleryFilters.ehBindSource) { filters.ehBindSource = galleryFilters.ehBindSource; }
+  if (galleryFilters.unbound) { filters.unbound = true; }
   if (values.hasIndexError) { filters.hasIndexError = true; }
   return filters;
 }
