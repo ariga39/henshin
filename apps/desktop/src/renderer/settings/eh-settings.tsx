@@ -7,7 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import type { EhSettingsValues } from '../domain/library-state.js';
 import type { EhSettings as EhSettingsData } from '../api/queries.js';
-import { ehDefaults, ehDraftAtom, ehSettingFields, resetEhDraftForOrigin } from './eh-settings-state.js';
+import { ehDefaults, ehDirtyValues, ehDraftAtom, ehSettingFields, resetEhDraftForOrigin, shouldResetEhSettingField } from './eh-settings-state.js';
 import type { EhDraft } from './eh-settings-state.js';
 import { desktopConfigAtom } from '../shell/local-config-state.js';
 import { errorMessage, Field, Check } from './settings-common.js';
@@ -37,15 +37,10 @@ export function EhSettings() {
   });
   const values = useStore(form.baseStore, (state) => state.values);
 
-  const dirtyValuesFromForm = useCallback(() => {
-    const dirty: Partial<EhSettingsValues> = {};
-    for (const field of ehSettingFields) {
-      if (form.getFieldMeta(field)?.isDirty) {
-        Object.assign(dirty, { [field]: form.state.values[field] });
-      }
-    }
-    return dirty;
-  }, [form]);
+  const dirtyValuesFromForm = useCallback(() => ehDirtyValues(
+    form.state.values,
+    (field) => form.getFieldMeta(field)?.isDirty === true,
+  ), [form]);
 
   const restoreServerSettings = useCallback((server: EhSettingsValues, dirty: Partial<EhSettingsValues>, resultOrigin: string) => {
     form.reset(server);
@@ -82,11 +77,17 @@ export function EhSettings() {
     restoreServerSettings(ehValues(loadedSettings), dirty, origin);
   }, [dirtyValuesFromForm, origin, restoreServerSettings, settingsQuery.data]);
 
-  const change = (updateForm: () => void) => {
+  const change = (field: keyof EhSettingsValues, value: EhSettingsValues[keyof EhSettingsValues], updateForm: () => void) => {
+    const baseline = draftRef.current.ehOrigin === origin
+      ? draftRef.current.ehBaseline
+      : (form.options.defaultValues ?? ehDefaults);
     updateForm();
+    if (shouldResetEhSettingField(field, value, baseline, saveSettings.isPending)) {
+      form.resetField(field);
+    }
     rememberDraft({
       ehOrigin: origin,
-      ehBaseline: draftRef.current.ehOrigin === origin ? draftRef.current.ehBaseline : (form.options.defaultValues ?? ehDefaults),
+      ehBaseline: baseline,
       ehDirty: dirtyValuesFromForm(),
     });
   };
@@ -146,7 +147,7 @@ export function EhSettings() {
           value={settings.site}
           onChange={(event) => {
             const site = event.target.value === 'exhentai.org' ? 'exhentai.org' : 'e-hentai.org';
-            change(() => form.setFieldValue('site', site));
+            change('site', site, () => form.setFieldValue('site', site));
           }}
         >
           <option value="e-hentai.org">e-hentai.org</option>
@@ -154,14 +155,14 @@ export function EhSettings() {
         </select>
       </Field>
       <Field label="Preferred language">
-        <Input disabled={!preferencesReady} value={settings.language} onChange={(event) => change(() => form.setFieldValue('language', event.target.value))} placeholder="Any language" />
+        <Input disabled={!preferencesReady} value={settings.language} onChange={(event) => change('language', event.target.value, () => form.setFieldValue('language', event.target.value))} placeholder="Any language" />
       </Field>
       <div className="grid gap-3">
-        <Check label="Try cover search first, then fall back to title" checked={settings.useThumbnails} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('useThumbnails', value))} />
-        <Check label="Use a bracketed filename number as gallery ID" checked={settings.searchGid} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('searchGid', value))} />
-        <Check label="Include expunged galleries" checked={settings.includeExpunged} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('includeExpunged', value))} />
-        <Check label="Prefer the original gallery title" checked={settings.preferOriginalTitle} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('preferOriginalTitle', value))} />
-        <Check label="Include uploader and upload time" checked={settings.additionalTags} disabled={!preferencesReady} onChange={(value) => change(() => form.setFieldValue('additionalTags', value))} />
+        <Check label="Try cover search first, then fall back to title" checked={settings.useThumbnails} disabled={!preferencesReady} onChange={(value) => change('useThumbnails', value, () => form.setFieldValue('useThumbnails', value))} />
+        <Check label="Use a bracketed filename number as gallery ID" checked={settings.searchGid} disabled={!preferencesReady} onChange={(value) => change('searchGid', value, () => form.setFieldValue('searchGid', value))} />
+        <Check label="Include expunged galleries" checked={settings.includeExpunged} disabled={!preferencesReady} onChange={(value) => change('includeExpunged', value, () => form.setFieldValue('includeExpunged', value))} />
+        <Check label="Prefer the original gallery title" checked={settings.preferOriginalTitle} disabled={!preferencesReady} onChange={(value) => change('preferOriginalTitle', value, () => form.setFieldValue('preferOriginalTitle', value))} />
+        <Check label="Include uploader and upload time" checked={settings.additionalTags} disabled={!preferencesReady} onChange={(value) => change('additionalTags', value, () => form.setFieldValue('additionalTags', value))} />
       </div>
       <Field label="Wait between books in a batch (seconds)">
         <Input
@@ -173,7 +174,7 @@ export function EhSettings() {
           value={settings.interval}
           onChange={(event) => {
             const interval = event.target.value === '' ? 0 : Number(event.target.value);
-            change(() => form.setFieldValue('interval', interval));
+            change('interval', interval, () => form.setFieldValue('interval', interval));
           }}
         />
       </Field>
@@ -193,7 +194,7 @@ export function EhSettings() {
         label="Send configured cookies to public e-hentai.org searches"
         checked={settings.sendCookiesToEHentai}
         disabled={!preferencesReady}
-        onChange={(value) => change(() => form.setFieldValue('sendCookiesToEHentai', value))}
+        onChange={(value) => change('sendCookiesToEHentai', value, () => form.setFieldValue('sendCookiesToEHentai', value))}
       />
       <p className="text-xs text-stone-500">
         This opt-in applies only to searches on e-hentai.org. Cookies are write-only and are never returned to the desktop.

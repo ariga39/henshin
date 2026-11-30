@@ -40,3 +40,25 @@ export const ehDraftAtom = atom<EhDraft>({
 export function resetEhDraftForOrigin(origin: string, baseline = ehDefaults): EhDraft {
   return { ehOrigin: origin, ehBaseline: baseline, ehDirty: {} };
 }
+
+export function shouldResetEhSettingField(
+  field: keyof EhSettingsValues,
+  value: EhSettingsValues[keyof EhSettingsValues],
+  baseline: EhSettingsValues,
+  savePending: boolean,
+): boolean {
+  return !savePending && value === baseline[field];
+}
+
+export function ehDirtyValues(
+  values: EhSettingsValues,
+  isDirty: (field: keyof EhSettingsValues) => boolean,
+): Partial<EhSettingsValues> {
+  const dirty: Partial<EhSettingsValues> = {};
+  for (const field of ehSettingFields) {
+    if (isDirty(field)) {
+      Object.assign(dirty, { [field]: values[field] });
+    }
+  }
+  return dirty;
+}
