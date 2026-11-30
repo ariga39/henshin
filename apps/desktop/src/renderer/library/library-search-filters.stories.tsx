@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider, createStore } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
+import { expect, userEvent, within } from 'storybook/test';
 import { useEffect, useState } from 'react';
 import { LibrarySearchFilters } from './library-search-filters.js';
 
@@ -49,3 +50,23 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const EmptyInputDoesNotFetchTags: Story = {};
+
+export const SuggestionPopoverUsesThemeTokens: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const input = canvas.getByRole('combobox', { name: 'Filter by tag' });
+    await userEvent.type(input, 'artist:ali');
+    const listbox = await within(document.body).findByRole('listbox', { name: 'Tag suggestions' });
+    await within(listbox).findByRole('option', { name: 'artist:alice' });
+
+    await expect(input).toHaveAttribute('aria-expanded', 'true');
+    await expect(listbox).toBeVisible();
+    await expect(getComputedStyle(listbox).backgroundColor).toBe('rgb(255, 255, 255)');
+    await expect(getComputedStyle(listbox).color).toBe('rgb(35, 33, 31)');
+    await expect(getComputedStyle(listbox).borderTopColor).toBe('rgb(216, 212, 205)');
+
+    await userEvent.keyboard('{ArrowDown}{Enter}');
+    await expect(input).toHaveValue('');
+    await expect(within(document.body).queryByRole('listbox', { name: 'Tag suggestions' })).not.toBeInTheDocument();
+  },
+};
