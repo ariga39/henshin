@@ -1,9 +1,10 @@
-import { useAtomValue, useStore } from 'jotai';
+import { Provider as JotaiProvider, useAtomValue, useStore } from 'jotai';
 import { useCallback, useEffect, useRef } from 'react';
 import { Dialog } from 'radix-ui';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { ShellFeedback } from '../shell/shell-feedback.js';
+import { shellStore } from '../shell/server-origin-state.js';
 import {
   selectedEntryIdAtom,
   selectedVersionIdAtom,
@@ -18,8 +19,9 @@ import { BookDetailPersonal } from './book-detail-personal.js';
 import { BookDetailAttachment } from './book-detail-attachment.js';
 import { coverUrl } from '../../shared/coverUrl.js';
 import { BookDetailFiles } from './book-detail-files.js';
+import type { ReaderProfile } from '../../shared/ipc.js';
 
-export function BookDetail({ serverOrigin, connected, narrow }: { serverOrigin: string; connected: boolean; narrow: boolean }) {
+export function BookDetail({ serverOrigin, connected, narrow, readers }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile> }) {
   const store = useStore();
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   const panelHasBeenOpened = useRef(false);
@@ -36,11 +38,11 @@ export function BookDetail({ serverOrigin, connected, narrow }: { serverOrigin: 
 
   return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { close(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={close} narrow={narrow} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
+    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={close} narrow={narrow} readers={readers} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
   </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; narrow: boolean; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
+function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow, readers, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; narrow: boolean; readers: Array<ReaderProfile>; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
   const closeButton = useRef<HTMLButtonElement>(null);
   const versionId = useAtomValue(selectedVersionIdAtom);
@@ -77,6 +79,7 @@ function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow,
           document.getElementById(`library-detail-trigger-${entryId}`)?.focus({ preventScroll: true });
         }
       }}>
+      <JotaiProvider store={shellStore}><ShellFeedback panel /></JotaiProvider>
       <ShellFeedback panel />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Dialog.Title className="m-0 text-xl font-semibold">{book ? effectiveTitle(book) : 'Book details'}</Dialog.Title>
@@ -91,7 +94,7 @@ function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow,
           </div>
           <div>
             {query.isError && <InlineNotice role="alert">Could not refresh book details: {errorMessage(query.error)}</InlineNotice>}
-            <BookDetailFiles origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} />
+            <BookDetailFiles origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} readers={readers} />
             <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} />
             <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} />
             {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} connected={connected} book={book} version={selectedVersion}

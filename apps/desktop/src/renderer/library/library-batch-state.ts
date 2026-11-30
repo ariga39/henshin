@@ -1,5 +1,4 @@
 import { atom } from 'jotai';
-import type { createStore } from 'jotai';
 import type { EhJob } from '../api/eh-jobs.js';
 
 export type EhBatchProgress = {
@@ -38,9 +37,3 @@ export function ehJobProgress(job: EhJob): EhBatchProgress {
 export const batchSelectedIdsAtom = atom<Array<string>>([]);
 export const ehBatchSummaryDismissedAtom = atom(false);
 export const ehBatchSummaryJobIdAtom = atom<string | null>(null);
-
-export function resetLibraryBatchState(store: ReturnType<typeof createStore>): void {
-  store.set(batchSelectedIdsAtom, []);
-  store.set(ehBatchSummaryDismissedAtom, false);
-  store.set(ehBatchSummaryJobIdAtom, null);
-}

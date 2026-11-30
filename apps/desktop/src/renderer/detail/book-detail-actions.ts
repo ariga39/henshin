@@ -112,11 +112,3 @@ export function confirmBookDetailDraftDiscard(store: DetailStore): boolean {
   const hasUnsavedDraft = dirty?.dirty && dirty.origin === session.origin && dirty.entryId === session.entryId;
   return !(hasUnsavedDraft || savePending) || window.confirm('Discard unsaved personal changes?');
 }
-
-export function resetBookDetailState(store: DetailStore): void {
-  activateBookSelection(store, '', null);
-  store.set(bookDetailLookupQueryAtom, '');
-  store.set(bookDetailPersonalDraftAtom, null);
-  store.set(bookDetailDirtyAtom, null);
-  store.set(lookupSessionAtom, { scope: null, pending: false, candidates: [], message: '' });
-}

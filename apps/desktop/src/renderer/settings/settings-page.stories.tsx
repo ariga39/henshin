@@ -122,23 +122,23 @@ export const Connection: Story = {
   render: () => <div className="pt-6"><ConnectionSettings /></div>,
 };
 export const GalleryPreferencesAndCredentials: Story = {
-  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin={origin} connected /></div>,
 };
 export const GalleryPreferencesLoading: Story = {
   name: 'Gallery preferences loading',
-  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin={origin} connected /></div>,
 };
 export const GalleryPreferencesRequestFailed: Story = {
   name: 'Gallery preferences request failed',
-  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin={origin} connected /></div>,
 };
 export const GalleryPreferencesDisconnected: Story = {
   name: 'Gallery preferences disconnected',
-  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin="" connected={false} /></div>,
 };
 export const GalleryPreferencesMalformedURL: Story = {
   name: 'Gallery preferences malformed URL',
-  render: () => <div className="max-w-2xl pt-6"><EhSettings /></div>,
+  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin="" connected={false} /></div>,
 };
 export const Reader: Story = {
   render: () => <div className="pt-6"><ReaderSettings /></div>,

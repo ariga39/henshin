@@ -1,5 +1,4 @@
 import { atom } from 'jotai';
-import type { createStore } from 'jotai';
 
 export type RootFormValues = { label: string; serverPath: string; exclusions: string };
 export type NewRootDraft = RootFormValues;
@@ -30,9 +29,4 @@ export function advanceRootEditDraft(current: RootEditDraft | null, submitted: R
   if (!current || current.id !== submitted.id || !sameRootFormValues(current.baseline, submitted.baseline)) { return current; }
   if (sameRootFormValues(current.values, submitted.values)) { return null; }
   return { ...current, baseline: submitted.values };
-}
-
-export function resetRootState(store: ReturnType<typeof createStore>): void {
-  store.set(newRootDraftAtom, { label: '', serverPath: '', exclusions: '' });
-  store.set(rootEditDraftAtom, null);
 }

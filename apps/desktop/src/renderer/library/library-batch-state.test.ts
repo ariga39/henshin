@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createStore } from 'jotai';
-import { batchSelectedIdsAtom, ehBatchSummaryDismissedAtom, ehBatchSummaryJobIdAtom, ehJobProgress, resetLibraryBatchState } from './library-batch-state.js';
+import { ehJobProgress } from './library-batch-state.js';
 import type { EhJob } from '../api/eh-jobs.js';
 
 void test('job progress preserves blocked state and per-book failures for the existing summary', () => {
@@ -21,17 +20,4 @@ void test('job progress preserves blocked state and per-book failures for the ex
       { id: 'book-2', title: 'Book two', kind: 'no-match', message: undefined },
     ],
   });
-});
-
-void test('dismissing a terminal summary keeps the current selection', () => {
-  const store = createStore();
-  store.set(batchSelectedIdsAtom, ['book-1']);
-  store.set(ehBatchSummaryJobIdAtom, 'job-1');
-  store.set(ehBatchSummaryDismissedAtom, true);
-  assert.deepEqual(store.get(batchSelectedIdsAtom), ['book-1']);
-  assert.equal(store.get(ehBatchSummaryDismissedAtom), true);
-  resetLibraryBatchState(store);
-  assert.deepEqual(store.get(batchSelectedIdsAtom), []);
-  assert.equal(store.get(ehBatchSummaryDismissedAtom), false);
-  assert.equal(store.get(ehBatchSummaryJobIdAtom), null);
 });
