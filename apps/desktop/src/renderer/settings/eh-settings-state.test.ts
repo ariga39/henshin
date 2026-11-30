@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adoptEhSaveResult, adoptEhSettingsQuery, ehDefaults, resetEhDraftForOrigin } from './eh-settings-state.js';
+import { adoptEhSaveResult, adoptEhSettingsQuery, ehDefaults, ehSettingsDraftIsDirty, resetEhDraftForOrigin } from './eh-settings-state.js';
 import { ehSettingsUpdateBody } from '../domain/library-state.js';
 import type { EhSettingsValues } from '../domain/library-state.js';
 
@@ -11,14 +11,14 @@ const remoteSettings: EhSettingsValues = {
 
 void test('clean forms adopt initial and background query values as the new baseline', () => {
   const initial = resetEhDraftForOrigin('', ehDefaults);
-  const loaded = adoptEhSettingsQuery(initial, 'http://alpha.test', remoteSettings, false);
+  const loaded = adoptEhSettingsQuery(initial, 'http://alpha.test', remoteSettings);
 
   assert.equal(loaded.ehOrigin, 'http://alpha.test');
   assert.deepEqual(loaded.ehSettings, remoteSettings);
   assert.deepEqual(loaded.ehBaseline, remoteSettings);
 
   const refreshedValues = { ...remoteSettings, site: 'exhentai.org' as const };
-  const refreshed = adoptEhSettingsQuery(loaded, 'http://alpha.test', refreshedValues, false);
+  const refreshed = adoptEhSettingsQuery(loaded, 'http://alpha.test', refreshedValues);
   assert.deepEqual(refreshed.ehSettings, refreshedValues);
   assert.deepEqual(refreshed.ehBaseline, refreshedValues);
 });
@@ -30,12 +30,23 @@ void test('dirty forms preserve the complete local draft on background query upd
     draft,
     'http://alpha.test',
     { ...remoteSettings, site: 'exhentai.org', interval: 9 },
-    true,
   );
 
+  assert.equal(ehSettingsDraftIsDirty(draft), true);
   assert.equal(updated, draft);
   assert.deepEqual(updated.ehSettings, localDraft);
   assert.deepEqual(updated.ehBaseline, remoteSettings);
+});
+
+void test('restored dirty snapshot remains protected before form fields register', () => {
+  const restored = {
+    ehOrigin: 'http://alpha.test',
+    ehSettings: { ...remoteSettings, language: 'Japanese' },
+    ehBaseline: remoteSettings,
+  };
+
+  assert.equal(ehSettingsDraftIsDirty(restored), true);
+  assert.equal(adoptEhSettingsQuery(restored, 'http://alpha.test', ehDefaults), restored);
 });
 
 void test('submits only fields changed from the form baseline', () => {

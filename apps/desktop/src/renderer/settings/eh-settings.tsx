@@ -39,7 +39,6 @@ export function EhSettings() {
     onSubmit: async ({ value }) => save(false, value),
   });
   const values = useStore(form.baseStore, (state) => state.values);
-  const isDirty = useStore(form.store, (state) => state.isDirty);
 
   useLayoutEffect(() => {
     if (!hydrated.current) {
@@ -74,12 +73,12 @@ export function EhSettings() {
     const loadedSettings = settingsQuery.data;
     if (!loadedSettings || activeOrigin.current !== origin) { return; }
     if (draftRef.current.ehOrigin && draftRef.current.ehOrigin !== origin) { return; }
-    const next = adoptEhSettingsQuery(draftRef.current, origin, ehValues(loadedSettings), isDirty);
+    const next = adoptEhSettingsQuery(draftRef.current, origin, ehValues(loadedSettings));
     if (next !== draftRef.current) {
       form.reset(next.ehSettings);
       rememberDraft(next);
     }
-  }, [form, isDirty, origin, rememberDraft, settingsQuery.data]);
+  }, [form, origin, rememberDraft, settingsQuery.data]);
 
   const change = <K extends keyof EhSettingsValues>(key: K, value: EhSettingsValues[K], updateForm: () => void) => {
     updateForm();

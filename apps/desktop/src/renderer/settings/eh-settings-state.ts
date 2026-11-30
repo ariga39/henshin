@@ -29,8 +29,12 @@ export function resetEhDraftForOrigin(origin: string, values = ehDefaults): EhDr
   return { ehSettings: values, ehBaseline: values, ehOrigin: origin };
 }
 
-export function adoptEhSettingsQuery(current: EhDraft, origin: string, values: EhSettingsValues, dirty: boolean): EhDraft {
-  if ((current.ehOrigin && current.ehOrigin !== origin) || dirty) { return current; }
+export function ehSettingsDraftIsDirty(current: EhDraft): boolean {
+  return !sameValues(current.ehSettings, current.ehBaseline);
+}
+
+export function adoptEhSettingsQuery(current: EhDraft, origin: string, values: EhSettingsValues): EhDraft {
+  if ((current.ehOrigin && current.ehOrigin !== origin) || ehSettingsDraftIsDirty(current)) { return current; }
   return resetEhDraftForOrigin(origin, values);
 }
 
