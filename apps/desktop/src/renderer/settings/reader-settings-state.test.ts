@@ -112,6 +112,18 @@ void test('the cross-route snapshot keeps form values without owning the live fo
   assert.equal(store.get(readerDraftAtom)?.values.reader.name, 'Draft reader');
 });
 
+void test('restoring an Add reader draft keeps its new identity beside the saved default', () => {
+  const savedDefault = { id: 'saved-default', name: 'Saved default', mode: 'system' as const, args: [], isDefault: true };
+  const draft = createInitialReaderValues();
+  draft.reader.name = 'Unsaved reader';
+
+  const restored = restoreReaderDraftSnapshot({ values: draft, defaultFieldDirty: false }, [savedDefault]);
+
+  assert.equal(restored.reader.id, draft.reader.id);
+  assert.notEqual(restored.reader.id, savedDefault.id);
+  assert.equal(restored.reader.name, 'Unsaved reader');
+});
+
 void test('a late save leaves a newer shared draft intact', () => {
   const saved = { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true };
   const submitted = readerFormValuesForProfile({ ...saved, name: 'Submitted name' });
