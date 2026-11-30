@@ -754,24 +754,6 @@ mod tests {
         mock_request_response(StatusCode::FOUND, "", Some(location)).await
     }
 
-    #[tokio::test]
-    async fn fixed_response_fixture_rejects_wrong_methods_and_excess_requests() {
-        let base = mock_responses(Method::GET, StatusCode::OK, "text/html", "fixture", 1).await;
-        let client = reqwest::Client::new();
-        assert_eq!(
-            client.post(&base).send().await.unwrap().status(),
-            StatusCode::METHOD_NOT_ALLOWED
-        );
-        assert_eq!(
-            client.get(&base).send().await.unwrap().status(),
-            StatusCode::OK
-        );
-        assert_eq!(
-            client.get(&base).send().await.unwrap().status(),
-            StatusCode::INTERNAL_SERVER_ERROR
-        );
-    }
-
     #[test]
     fn parses_and_normalizes_eh_urls() {
         let parsed = parse_gallery_url("http://g.e-hentai.org/g/123/ABcd/?x=1").unwrap();

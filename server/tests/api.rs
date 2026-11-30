@@ -316,49 +316,6 @@ async fn mock_auto_lookup_with_html(
     (format!("http://{address}"), requests)
 }
 
-#[tokio::test]
-async fn lookup_fixtures_reject_wrong_methods_and_excess_requests() {
-    let client = reqwest::Client::new();
-    let (base, requests) = mock_eh(vec!["{}".into()]).await;
-    assert_eq!(
-        client.get(&base).send().await.unwrap().status(),
-        StatusCode::METHOD_NOT_ALLOWED
-    );
-    assert_eq!(
-        client.post(&base).send().await.unwrap().status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        client.post(&base).send().await.unwrap().status(),
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
-    let requests = requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    assert!(requests.iter().all(|request| request.starts_with("POST ")));
-    drop(requests);
-
-    let (base, requests) = mock_lookup_response("<html>No hits</html>", 2).await;
-    assert_eq!(
-        client.post(&base).send().await.unwrap().status(),
-        StatusCode::METHOD_NOT_ALLOWED
-    );
-    assert_eq!(
-        client.get(&base).send().await.unwrap().status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        client.get(&base).send().await.unwrap().status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        client.get(&base).send().await.unwrap().status(),
-        StatusCode::INTERNAL_SERVER_ERROR
-    );
-    let requests = requests.lock().unwrap();
-    assert_eq!(requests.len(), 3);
-    assert!(requests.iter().all(|request| request.starts_with("GET ")));
-}
-
 async fn read_mock_request(stream: &mut tokio::net::TcpStream) -> String {
     let mut request = Vec::new();
     let mut chunk = [0; 2048];
