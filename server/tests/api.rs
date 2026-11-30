@@ -1,7 +1,9 @@
 use axum::{
     Router,
-    body::Body,
-    http::{Request, StatusCode, header},
+    body::{Body, to_bytes},
+    extract::State,
+    http::{Method, Request, Response, StatusCode, header},
+    routing::any,
 };
 use henshin_server::{EhClient, api::router, app::AppState};
 use image::{ImageBuffer, Rgb};
@@ -9,14 +11,16 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use sha1::Digest;
 use std::{
+    collections::VecDeque,
     fs,
     io::{Read, Write},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpListener,
+    sync::mpsc,
 };
 use tower::ServiceExt;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
@@ -171,76 +175,107 @@ async fn entry_detail_reports_replacement_index_failure_and_clears_after_rescan(
     assert!(detail["coverKey"].as_str().is_some());
 }
 
+async fn queue_eh_response(
+    State(responses): State<Arc<Mutex<VecDeque<String>>>>,
+) -> (StatusCode, [(header::HeaderName, &'static str); 1], String) {
+    let body = responses.lock().unwrap().pop_front().unwrap();
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        body,
+    )
+}
+
 async fn mock_eh(responses: Vec<String>) -> String {
+    let responses = Arc::new(Mutex::new(responses.into()));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let app = Router::new()
+        .fallback(any(queue_eh_response))
+        .with_state(responses);
     tokio::spawn(async move {
-        for body in responses {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = [0; 8192];
-            let _ = stream.read(&mut request).await.unwrap();
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
+        axum::serve(listener, app).await.unwrap();
     });
     format!("http://{address}")
+}
+
+struct AutoLookupState {
+    gdata_body: String,
+    html_body: String,
+    requests: mpsc::UnboundedSender<String>,
+}
+
+async fn auto_lookup_response(
+    State(state): State<Arc<AutoLookupState>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    let (parts, body) = request.into_parts();
+    let body = to_bytes(body, usize::MAX).await.unwrap();
+    let mut captured = format!("{} {}\n", parts.method, parts.uri);
+    for (name, value) in &parts.headers {
+        captured.push_str(name.as_str());
+        captured.push_str(": ");
+        captured.push_str(value.to_str().unwrap_or(""));
+        captured.push('\n');
+    }
+    captured.push('\n');
+    captured.push_str(&String::from_utf8_lossy(&body));
+    state.requests.send(captured).unwrap();
+
+    let (content_type, response_body) = if parts.method == Method::POST {
+        ("application/json", state.gdata_body.clone())
+    } else {
+        ("text/html", state.html_body.clone())
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .body(Body::from(response_body))
+        .unwrap()
 }
 
 async fn mock_auto_lookup(
     gdata_body: String,
     request_count: usize,
 ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    mock_auto_lookup_with_html(
+        gdata_body,
+        "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>".into(),
+        request_count,
+    )
+    .await
+}
+
+async fn mock_lookup_response(
+    body: &str,
+    request_count: usize,
+) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    mock_auto_lookup_with_html("{}".into(), body.to_owned(), request_count).await
+}
+
+async fn mock_auto_lookup_with_html(
+    gdata_body: String,
+    html_body: String,
+    request_count: usize,
+) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    let (request_tx, mut request_rx) = mpsc::unbounded_channel();
+    let state = Arc::new(AutoLookupState {
+        gdata_body,
+        html_body,
+        requests: request_tx,
+    });
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let app = Router::new()
+        .fallback(any(auto_lookup_response))
+        .with_state(state.clone());
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
     let server = tokio::spawn(async move {
-        let mut requests = Vec::new();
-        for _ in 0..request_count {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 2048];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                let Some(header_end) = request
-                    .windows(4)
-                    .position(|window| window == b"\r\n\r\n")
-                    .map(|pos| pos + 4)
-                else {
-                    continue;
-                };
-                let headers = String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
-                let content_length = headers
-                    .lines()
-                    .find_map(|line| {
-                        line.strip_prefix("content-length: ")
-                            .and_then(|length| length.trim().parse::<usize>().ok())
-                    })
-                    .unwrap_or(0);
-                if request.len() >= header_end + content_length {
-                    break;
-                }
-            }
-            let request = String::from_utf8_lossy(&request).into_owned();
-            let (content_type, body) = if request.starts_with("POST ") {
-                ("application/json", gdata_body.clone())
-            } else {
-                (
-                        "text/html",
-                        "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>".to_owned(),
-                    )
-            };
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            requests.push(request);
+        let mut requests = Vec::with_capacity(request_count);
+        while requests.len() < request_count {
+            requests.push(request_rx.recv().await.unwrap());
         }
         requests
     });
@@ -1614,37 +1649,8 @@ async fn stale_cached_cover_lookup_uses_transient_hash_until_rescan_commits_scan
     let source = root.join("book.zip");
     make_archive_with_pages(&source, 2, 1);
     let mut state = AppState::open(data, Some("secret".into())).unwrap();
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let observed = requests.clone();
-    tokio::spawn(async move {
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut buffer = [0; 2048];
-            loop {
-                let count = stream.read(&mut buffer).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buffer[..count]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            observed
-                .lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&request).into_owned());
-            let body = "<html><div class='nohits'>No hits found</div></html>";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
-    });
+    let (base, requests) =
+        mock_lookup_response("<html><div class='nohits'>No hits found</div></html>", 2).await;
     state.eh = EhClient::new(&base, &base).unwrap();
     state.eh_settings.lock().unwrap().use_thumbnails = true;
     state
@@ -1693,14 +1699,13 @@ async fn stale_cached_cover_lookup_uses_transient_hash_until_rescan_commits_scan
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(lookup["candidates"], json!([]));
-    let requests = requests.lock().unwrap();
+    let requests = requests.await.unwrap();
     assert!(
         requests[0].contains(&format!("f_shash={new_hash}")),
         "first lookup request did not use current raw hash {new_hash}: {:?}",
-        *requests
+        requests
     );
     assert!(requests[1].contains("f_search=%22book%22"));
-    drop(requests);
     let unchanged = state
             .db
             .lock()
@@ -1751,40 +1756,10 @@ async fn explicit_cover_preview_uses_cached_hash_only_when_archive_is_unavailabl
     let current_hash = first_page_sha1(&changed_archive);
     let cached_hash = "a".repeat(40);
 
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let observed = requests.clone();
-    tokio::spawn(async move {
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut chunk = [0; 1024];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                if request.windows(4).any(|window| window == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            observed
-                .lock()
-                .unwrap()
-                .push(String::from_utf8_lossy(&request).into_owned());
-            let body = "<div class='itg'>No hits found</div>";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
-    });
+    let (base, requests) = mock_lookup_response("<div class='itg'>No hits found</div>", 2).await;
 
     let mut state = AppState::open(data, Some("secret".into())).unwrap();
-    state.eh = EhClient::new(&format!("http://{address}"), &format!("http://{address}")).unwrap();
+    state.eh = EhClient::new(&base, &base).unwrap();
     {
         let conn = state.db.lock().unwrap();
         conn.execute(
@@ -1819,7 +1794,7 @@ async fn explicit_cover_preview_uses_cached_hash_only_when_archive_is_unavailabl
     assert_eq!(changed_status, StatusCode::OK);
     assert_eq!(changed["candidates"], json!([]));
 
-    let requests = requests.lock().unwrap();
+    let requests = requests.await.unwrap();
     assert!(requests[0].contains(&format!("f_shash={cached_hash}")));
     assert!(requests[1].contains(&format!("f_shash={current_hash}")));
     assert!(!requests[1].contains(&format!("f_shash={cached_hash}")));

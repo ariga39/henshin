@@ -579,31 +579,65 @@ fn parse_metadata(record: &GdataRecord, additional_tags: bool) -> Result<Metadat
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::{Router, extract::State, http::StatusCode, routing::any};
+    use std::{
+        collections::VecDeque,
+        sync::{Arc, Mutex},
+    };
     use tokio::{
         io::{AsyncReadExt, AsyncWriteExt},
         net::TcpListener,
     };
 
-    async fn mock_response(status: &str, content_type: &str, body: &str) -> String {
-        mock_responses(status, content_type, body, 1).await
+    struct MockResponse {
+        status: StatusCode,
+        content_type: &'static str,
+        body: String,
     }
 
-    async fn mock_responses(status: &str, content_type: &str, body: &str, count: usize) -> String {
+    async fn serve_mock_response(
+        State(responses): State<Arc<Mutex<VecDeque<MockResponse>>>>,
+    ) -> (
+        StatusCode,
+        [(axum::http::header::HeaderName, &'static str); 1],
+        String,
+    ) {
+        let response = responses.lock().unwrap().pop_front().unwrap();
+        (
+            response.status,
+            [(axum::http::header::CONTENT_TYPE, response.content_type)],
+            response.body,
+        )
+    }
+
+    async fn mock_responses(
+        status: StatusCode,
+        content_type: &'static str,
+        body: &str,
+        count: usize,
+    ) -> String {
+        let responses = Arc::new(Mutex::new(
+            (0..count)
+                .map(|_| MockResponse {
+                    status,
+                    content_type,
+                    body: body.to_owned(),
+                })
+                .collect(),
+        ));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let response = format!(
-            "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
+        let app = Router::new()
+            .fallback(any(serve_mock_response))
+            .with_state(responses);
         tokio::spawn(async move {
-            for _ in 0..count {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut request = [0; 8192];
-                let _ = stream.read(&mut request).await.unwrap();
-                stream.write_all(response.as_bytes()).await.unwrap();
-            }
+            axum::serve(listener, app).await.unwrap();
         });
         format!("http://{address}")
+    }
+
+    async fn mock_response(status: StatusCode, content_type: &'static str, body: &str) -> String {
+        mock_responses(status, content_type, body, 1).await
     }
 
     async fn mock_request() -> (String, tokio::task::JoinHandle<String>) {
@@ -826,7 +860,7 @@ mod tests {
 
     #[tokio::test]
     async fn lookup_returns_all_candidates_and_distinguishes_empty_and_upstream_errors() {
-        let base = mock_response("200 OK", "text/html", "<div class='itg'><a href='https://e-hentai.org/g/10/aa/'><div class='glink'>First</div></a><a href='https://e-hentai.org/g/11/bb/'><div class='glink'>Second</div></a></div>").await;
+        let base = mock_response(StatusCode::OK, "text/html", "<div class='itg'><a href='https://e-hentai.org/g/10/aa/'><div class='glink'>First</div></a><a href='https://e-hentai.org/g/11/bb/'><div class='glink'>Second</div></a></div>").await;
         let client = EhClient::new(&base, &base).unwrap();
         let candidates = client
             .lookup("e-hentai.org", None, "title", "sample", false, false)
@@ -841,7 +875,7 @@ mod tests {
         );
 
         let base = mock_response(
-            "200 OK",
+            StatusCode::OK,
             "text/html",
             "<div class='itg'>No hits found</div>",
         )
@@ -855,7 +889,7 @@ mod tests {
                 .is_empty()
         );
 
-        let base = mock_response("200 OK", "application/json", "{}").await;
+        let base = mock_response(StatusCode::OK, "application/json", "{}").await;
         let client = EhClient::new(&base, &base).unwrap();
         assert_eq!(
             client
@@ -866,7 +900,7 @@ mod tests {
             502
         );
 
-        let base = mock_response("429 Too Many Requests", "text/html", "wait").await;
+        let base = mock_response(StatusCode::TOO_MANY_REQUESTS, "text/html", "wait").await;
         let client = EhClient::new(&base, &base).unwrap();
         assert_eq!(
             client
@@ -877,7 +911,7 @@ mod tests {
             429
         );
 
-        let base = mock_response("200 OK", "text/html", "<p>Too many requests</p>").await;
+        let base = mock_response(StatusCode::OK, "text/html", "<p>Too many requests</p>").await;
         let client = EhClient::new(&base, &base).unwrap();
         let error = client
             .lookup("e-hentai.org", None, "title", "sample", false, false)
@@ -886,7 +920,7 @@ mod tests {
         assert_eq!(error.0, 429);
 
         let base = mock_response(
-            "200 OK",
+            StatusCode::OK,
             "text/html",
             "Your IP address has been temporarily banned",
         )
@@ -903,7 +937,7 @@ mod tests {
     #[tokio::test]
     async fn gdata_maps_success_and_per_gallery_errors_to_the_requested_id() {
         let body = r#"{"gmetadata":[{"gid":1,"token":"aa","title":"A &amp; B","title_jpn":"猫&#039;本","category":"Non-H","tags":["artist:Foo"]},{"gid":2,"error":"gallery unavailable"}]}"#;
-        let base = mock_responses("200 OK", "application/json", body, 2).await;
+        let base = mock_responses(StatusCode::OK, "application/json", body, 2).await;
         let client = EhClient::new(&base, &base).unwrap();
         let results = client
             .gdata(&[
@@ -932,7 +966,7 @@ mod tests {
             r#"{"gmetadata":[[1,"abc123"]]}"#,
             r#"[null,[{"gid":1,"token":"abc123","title":"Wrong envelope"}]]"#,
         ] {
-            let base = mock_response("200 OK", "application/json", body).await;
+            let base = mock_response(StatusCode::OK, "application/json", body).await;
             let client = EhClient::new(&base, &base).unwrap();
             let result = client
                 .gdata(&[GalleryRef {
@@ -951,7 +985,7 @@ mod tests {
     #[tokio::test]
     async fn gdata_matches_shared_gallery_ids_by_token_and_keeps_tokenless_errors() {
         let body = r#"{"gmetadata":[{"gid":618395,"token":"0439fa3666","title":"Correct gallery","title_jpn":"正しい","category":"Non-H","tags":[]},{"gid":618395,"error":"invalid gallery token"}]}"#;
-        let base = mock_responses("200 OK", "application/json", body, 2).await;
+        let base = mock_responses(StatusCode::OK, "application/json", body, 2).await;
         let client = EhClient::new(&base, &base).unwrap();
         let results = client
             .gdata(&[
