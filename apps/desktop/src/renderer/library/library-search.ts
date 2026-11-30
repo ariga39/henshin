@@ -28,6 +28,7 @@ type LibrarySearchInput = {
   ehBindSource?: unknown;
   unbound?: unknown;
   hasIndexError?: unknown;
+  book?: unknown;
 };
 
 export const defaultLibrarySearch: LibrarySearch = {
@@ -104,7 +105,7 @@ export function stringifyLibrarySearch(search: Partial<LibrarySearch>): string {
   const values: Array<[keyof LibrarySearch, string | number | boolean | Array<string> | undefined]> = [
     ['q', search.q], ['includeTags', search.includeTags], ['excludeTags', search.excludeTags], ['rootId', search.rootId],
     ['status', search.status], ['sort', search.sort], ['order', search.order], ['offset', search.offset],
-    ['ehBindSource', search.ehBindSource], ['unbound', search.unbound], ['hasIndexError', search.hasIndexError],
+    ['ehBindSource', search.ehBindSource], ['unbound', search.unbound], ['hasIndexError', search.hasIndexError], ['book', search.book],
   ];
   for (const [key, value] of values) {
     if (value === undefined || value === null || value === '' || value === false) { continue; }

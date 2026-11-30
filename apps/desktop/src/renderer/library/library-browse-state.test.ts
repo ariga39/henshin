@@ -9,11 +9,11 @@ import { defaultLibrarySearch, libraryFiltersFromSearch, parseLibrarySearch, sam
 void test('library search validates typed values and preserves repeated tag choices', () => {
   const search = validateLibrarySearch({
     q: '猫', includeTags: ['artist:foo', 'language:中文'], excludeTags: 'language:english', rootId: 'root/1',
-    status: 'missing', sort: 'title', order: 'asc', offset: '100', ehBindSource: '', unbound: 'true', hasIndexError: 'true',
+    status: 'missing', sort: 'title', order: 'asc', offset: '100', ehBindSource: '', unbound: 'true', hasIndexError: 'true', book: 'book-1',
   });
   assert.deepEqual(search, {
     q: '猫', includeTags: ['artist:foo', 'language:中文'], excludeTags: ['language:english'], rootId: 'root/1',
-    status: 'missing', sort: 'title', order: 'asc', offset: 100, ehBindSource: '', unbound: true, hasIndexError: true,
+    status: 'missing', sort: 'title', order: 'asc', offset: 100, ehBindSource: '', unbound: true, hasIndexError: true, book: 'book-1',
   });
   const params = new URLSearchParams(libraryQuery(libraryFiltersFromSearch(search)));
   assert.deepEqual(params.getAll('includeTags'), ['artist:foo', 'language:中文']);
@@ -24,12 +24,14 @@ void test('library search validates typed values and preserves repeated tag choi
   assert.deepEqual(urlParams.getAll('includeTags'), ['artist:foo', 'language:中文']);
   assert.deepEqual(urlParams.getAll('excludeTags'), ['language:english']);
   assert.equal(urlParams.get('offset'), '100');
+  assert.equal(urlParams.get('book'), 'book-1');
 });
 void test('invalid library search values fall back to defaults', () => {
   assert.deepEqual(validateLibrarySearch({ status: 'unknown', sort: 'bad', order: 'sideways', offset: '-1' }), defaultLibrarySearch);
   assert.equal(validateLibrarySearch({ offset: 'not-a-number' }).offset, 0);
   assert.equal(validateLibrarySearch({ offset: '2.5' }).offset, 0);
   assert.equal(validateLibrarySearch({ ehBindSource: 'auto', unbound: 'true' }).unbound, false);
+  assert.equal(validateLibrarySearch({ book: '' }).book, undefined);
 });
 
 void test('library search parsing preserves numeric text, boolean text, repeats, and encoded plus signs', () => {

@@ -23,6 +23,7 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured, readers,
     activateBookSelection(store, serverOrigin, selectedEntryId);
   }, [selectedEntryId, serverOrigin, store]);
   useBlocker({
+    enableBeforeUnload: () => Boolean(store.get(bookDetailDirtyAtom)?.dirty),
     shouldBlockFn: ({ current, next }) => {
       if (current.pathname === next.pathname && JSON.stringify(current.search) === JSON.stringify(next.search)) { return false; }
       if (!store.get(bookDetailDirtyAtom)?.dirty) { return false; }
