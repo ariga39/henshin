@@ -296,10 +296,6 @@ fn get_entry_detail_response(s: &AppState, id: &str) -> Response {
                 return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
             }
             apply_eh_title_preference(s, &mut entry);
-            let mut value = match serde_json::to_value(entry) {
-                Ok(value) => value,
-                Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-            };
             let mut statement = match conn.prepare(
                 "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source,v.index_error FROM versions v JOIN books b ON b.id=v.book_id WHERE b.id=?1 ORDER BY v.created_at,v.id",
             ) {
@@ -319,19 +315,31 @@ fn get_entry_detail_response(s: &AppState, id: &str) -> Response {
                     return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
                 }
                 apply_eh_title_preference(s, &mut version);
-                let mut item = match serde_json::to_value(version) {
-                    Ok(item) => item,
-                    Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-                };
-                item["versionId"] = json!(version_id);
-                versions.push(item);
+                versions.push(EntryWithVersionId {
+                    entry: version,
+                    version_id,
+                });
             }
-            value["versions"] = json!(versions);
-            Json(value).into_response()
+            Json(EntryDetailResponse { entry, versions }).into_response()
         }
         Err(rusqlite::Error::QueryReturnedNoRows) => err(StatusCode::NOT_FOUND, "entry not found"),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+#[derive(Serialize)]
+struct EntryDetailResponse {
+    #[serde(flatten)]
+    entry: Entry,
+    versions: Vec<EntryWithVersionId>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct EntryWithVersionId {
+    #[serde(flatten)]
+    entry: Entry,
+    version_id: String,
 }
 
 fn attach_tags(conn: &rusqlite::Connection, entry: &mut Entry) -> rusqlite::Result<()> {
@@ -677,60 +685,11 @@ pub(super) async fn patch_entry(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(object) = body.as_object() else {
-        return err(StatusCode::BAD_REQUEST, "expected an object");
+    let patch = match EntryPatch::parse(body) {
+        Ok(patch) => patch,
+        Err(error) => return err(StatusCode::BAD_REQUEST, error),
     };
-    let custom_present = object.contains_key("customTitle") || object.contains_key("custom_title");
-    let custom = object
-        .get("customTitle")
-        .or_else(|| object.get("custom_title"));
-    let custom = match custom {
-        Some(Value::Null) => Some(None),
-        Some(Value::String(v)) => Some(if v.trim().is_empty() {
-            None
-        } else {
-            Some(v.trim().to_owned())
-        }),
-        Some(_) => {
-            return err(
-                StatusCode::BAD_REQUEST,
-                "customTitle must be a string or null",
-            );
-        }
-        None => None,
-    };
-    let note = object.get("note");
-    if note.is_some_and(|v| !v.is_string()) {
-        return err(StatusCode::BAD_REQUEST, "note must be a string");
-    }
-    let parse_tags = |camel: &str, snake: &str| -> Result<Option<Vec<String>>, String> {
-        let Some(value) = object.get(camel).or_else(|| object.get(snake)) else {
-            return Ok(None);
-        };
-        let Some(values) = value.as_array() else {
-            return Err(format!("{camel} must be an array"));
-        };
-        let mut out = Vec::new();
-        for value in values {
-            let Some(v) = value.as_str() else {
-                return Err(format!("{camel} values must be strings"));
-            };
-            let tag = normalize_tag(v)?;
-            if !out.contains(&tag) {
-                out.push(tag)
-            }
-        }
-        Ok(Some(out))
-    };
-    let local = match parse_tags("localTags", "local_tags") {
-        Ok(v) => v,
-        Err(e) => return err(StatusCode::BAD_REQUEST, e),
-    };
-    let hidden = match parse_tags("hiddenTags", "hidden_tags") {
-        Ok(v) => v,
-        Err(e) => return err(StatusCode::BAD_REQUEST, e),
-    };
-    if !custom_present && note.is_none() && local.is_none() && hidden.is_none() {
+    if patch.is_empty() {
         return err(StatusCode::BAD_REQUEST, "no fields to update");
     }
     let mut conn = match s.db.lock() {
@@ -749,23 +708,20 @@ pub(super) async fn patch_entry(
     ) {
         return err(StatusCode::NOT_FOUND, "entry not found");
     }
-    if custom_present {
+    if let Some(custom_title) = patch.custom_title {
         if let Err(e) = tx.execute(
             "UPDATE books SET custom_title=?1 WHERE id=?2",
-            params![custom.flatten(), id],
+            params![custom_title, id],
         ) {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
         }
     }
-    if let Some(note) = note {
-        if let Err(e) = tx.execute(
-            "UPDATE books SET note=?1 WHERE id=?2",
-            params![note.as_str().unwrap(), id],
-        ) {
+    if let Some(note) = patch.note {
+        if let Err(e) = tx.execute("UPDATE books SET note=?1 WHERE id=?2", params![note, id]) {
             return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
         }
     }
-    for (origin, tags) in [("local", local), ("hidden", hidden)] {
+    for (origin, tags) in [("local", patch.local_tags), ("hidden", patch.hidden_tags)] {
         if let Some(tags) = tags {
             if let Err(e) = tx.execute(
                 "DELETE FROM book_tags WHERE book_id=?1 AND origin=?2",
@@ -806,6 +762,94 @@ pub(super) async fn patch_entry(
         },
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
+}
+
+#[derive(Debug, Default)]
+struct EntryPatch {
+    custom_title: Option<Option<String>>,
+    note: Option<String>,
+    local_tags: Option<Vec<String>>,
+    hidden_tags: Option<Vec<String>>,
+}
+
+impl EntryPatch {
+    fn parse(value: Value) -> Result<Self, String> {
+        let Value::Object(mut object) = value else {
+            return Err("expected an object".into());
+        };
+        let custom_title = select_patch_value(&mut object, "customTitle", "custom_title")
+            .map(|value| {
+                serde_json::from_value::<Option<String>>(value)
+                    .map(|title| {
+                        title
+                            .map(|title| title.trim().to_owned())
+                            .filter(|title| !title.is_empty())
+                    })
+                    .map_err(|_| "customTitle must be a string or null".to_owned())
+            })
+            .transpose()?;
+        let note = object
+            .remove("note")
+            .map(|value| {
+                serde_json::from_value::<String>(value)
+                    .map_err(|_| "note must be a string".to_owned())
+            })
+            .transpose()?;
+        let local_tags = parse_patch_tags(
+            select_patch_value(&mut object, "localTags", "local_tags"),
+            "localTags",
+        )?;
+        let hidden_tags = parse_patch_tags(
+            select_patch_value(&mut object, "hiddenTags", "hidden_tags"),
+            "hiddenTags",
+        )?;
+        Ok(Self {
+            custom_title,
+            note,
+            local_tags,
+            hidden_tags,
+        })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.custom_title.is_none()
+            && self.note.is_none()
+            && self.local_tags.is_none()
+            && self.hidden_tags.is_none()
+    }
+}
+
+fn select_patch_value(
+    object: &mut serde_json::Map<String, Value>,
+    camel: &str,
+    snake: &str,
+) -> Option<Value> {
+    match object.remove(camel) {
+        Some(value) => {
+            object.remove(snake);
+            Some(value)
+        }
+        None => object.remove(snake),
+    }
+}
+
+fn parse_patch_tags(value: Option<Value>, name: &str) -> Result<Option<Vec<String>>, String> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let Value::Array(values) = value else {
+        return Err(format!("{name} must be an array"));
+    };
+    let mut tags = Vec::new();
+    for value in values {
+        let value = serde_json::from_value::<String>(value)
+            .map_err(|_| format!("{name} values must be strings"))?;
+        let tag = normalize_tag(&value)?;
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    Ok(Some(tags))
 }
 
 #[derive(Serialize)]
@@ -1035,6 +1079,58 @@ mod tests {
         eh::{self, GalleryRef},
     };
     use rusqlite::{params_from_iter, types::Value as SqlValue};
+
+    #[test]
+    fn entry_patch_keeps_camel_case_precedence_and_normalizes_values() {
+        let patch = EntryPatch::parse(json!({
+            "customTitle": "  Personal  ",
+            "custom_title": 7,
+            "note": "memo",
+            "localTags": [" Group:A ", "group:a", "other"],
+            "local_tags": null,
+            "hiddenTags": [],
+            "hidden_tags": false,
+            "unknown": "ignored"
+        }))
+        .unwrap();
+
+        assert_eq!(patch.custom_title, Some(Some("Personal".into())));
+        assert_eq!(patch.note.as_deref(), Some("memo"));
+        assert_eq!(
+            patch.local_tags.as_ref().unwrap(),
+            &vec!["group:a".to_owned(), "other".to_owned()]
+        );
+        assert_eq!(patch.hidden_tags.as_ref().unwrap(), &Vec::<String>::new());
+    }
+
+    #[test]
+    fn entry_patch_distinguishes_clear_from_omitted_and_rejects_invalid_fields() {
+        for value in [json!({"customTitle": null}), json!({"customTitle": "  "})] {
+            assert_eq!(EntryPatch::parse(value).unwrap().custom_title, Some(None));
+        }
+        assert_eq!(EntryPatch::parse(json!({})).unwrap().custom_title, None);
+        assert_eq!(
+            EntryPatch::parse(json!({"customTitle": 1})).unwrap_err(),
+            "customTitle must be a string or null"
+        );
+        assert_eq!(
+            EntryPatch::parse(json!({"note": null})).unwrap_err(),
+            "note must be a string"
+        );
+        assert_eq!(
+            EntryPatch::parse(json!({"localTags": [false]})).unwrap_err(),
+            "localTags values must be strings"
+        );
+        assert_eq!(
+            EntryPatch::parse(json!({"localTags": [":bad", false]})).unwrap_err(),
+            "invalid tag: :bad"
+        );
+        assert!(
+            EntryPatch::parse(json!({"unknown": true}))
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     fn seed_entry(conn: &rusqlite::Connection, id: &str, root: &str, path: &str, title: &str) {
         conn.execute(
