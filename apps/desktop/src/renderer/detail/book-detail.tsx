@@ -1,9 +1,10 @@
-import { useAtomValue, useStore } from 'jotai';
+import { Provider as JotaiProvider, useAtomValue, useStore } from 'jotai';
 import { useCallback, useEffect, useRef } from 'react';
 import { Dialog } from 'radix-ui';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { ShellFeedback } from '../shell/shell-feedback.js';
+import { shellStore } from '../shell/server-origin-state.js';
 import {
   selectedEntryIdAtom,
   selectedVersionIdAtom,
@@ -78,6 +79,7 @@ function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow,
           document.getElementById(`library-detail-trigger-${entryId}`)?.focus({ preventScroll: true });
         }
       }}>
+      <JotaiProvider store={shellStore}><ShellFeedback panel /></JotaiProvider>
       <ShellFeedback panel />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Dialog.Title className="m-0 text-xl font-semibold">{book ? effectiveTitle(book) : 'Book details'}</Dialog.Title>

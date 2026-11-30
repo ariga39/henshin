@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider as JotaiProvider, useAtomValue, useSetAtom } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
-import { errorAtom, noticeAtom } from './shell-state.js';
+import { errorAtom } from './shell-state.js';
 import { ShellFeedback } from './shell-feedback.js';
 import { ServerOriginStateProvider, shellStore } from './server-origin-state.js';
 import { serverOriginFromUrl } from './server-origin-store.js';
@@ -40,8 +40,6 @@ function App() {
   const router = useRouter();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const tab = views.find(({ path }) => path === pathname)?.label ?? 'Library';
-  const notice = useAtomValue(noticeAtom);
-  const error = useAtomValue(errorAtom);
   const setError = useSetAtom(errorAtom);
   const config = useAtomValue(desktopConfigAtom);
   const setConfig = useSetAtom(desktopConfigAtom);
@@ -83,8 +81,6 @@ function App() {
             ))}
           </nav>
         </header>
-
-        {(error || notice) && <ShellFeedback />}
 
         <ServerOriginStateProvider key={serverOrigin}>
           <ServerOriginFeedback />
@@ -145,8 +141,9 @@ function SettingsRoute() {
 function ServerOriginFeedback() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
-  const notice = useAtomValue(noticeAtom);
-  const error = useAtomValue(errorAtom);
-  if (!(error || notice) || (pathname === '/library' && selectedEntryId)) { return null; }
-  return <ShellFeedback />;
+  if (pathname === '/library' && selectedEntryId) { return null; }
+  return <>
+    <JotaiProvider store={shellStore}><ShellFeedback /></JotaiProvider>
+    <ShellFeedback />
+  </>;
 }
