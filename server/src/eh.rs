@@ -111,7 +111,7 @@ impl EhClient {
         } else {
             client
         };
-        let mut request = client.get(site_base).query(&pairs);
+        let mut request = client.get(format!("{site_base}/")).query(&pairs);
         if let Some(cookie) = cookie {
             request = request.header(reqwest::header::COOKIE, cookie);
         }
@@ -802,7 +802,8 @@ mod tests {
 
         for (mode, query, include_expunged, expected_query) in cases {
             let (base, server) = mock_request().await;
-            let client = EhClient::new(&base, &base).unwrap();
+            let prefixed_base = format!("{base}/prefix/");
+            let client = EhClient::new(&prefixed_base, &prefixed_base).unwrap();
             client
                 .lookup("e-hentai.org", None, mode, query, include_expunged, false)
                 .await
@@ -815,7 +816,11 @@ mod tests {
                 .split_whitespace()
                 .nth(1)
                 .unwrap();
-            assert_eq!(request_target, format!("/?{expected_query}"), "mode {mode}");
+            assert_eq!(
+                request_target,
+                format!("/prefix/?{expected_query}"),
+                "mode {mode}"
+            );
         }
     }
 
