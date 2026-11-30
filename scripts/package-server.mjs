@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 const root = path.resolve(import.meta.dirname, '..');
 const manifest = await readFile(path.join(root, 'server/Cargo.toml'), 'utf8');
@@ -74,26 +75,35 @@ try {
 
 async function smoke(executable, cwd) {
   run(executable, ['--help'], { cwd });
-  const port = 43_000 + Math.floor(Math.random() * 15_000);
   const dataDir = path.join(cwd, 'synthetic-data');
   const { spawn } = await import('node:child_process');
-  const proc = spawn(executable, ['serve', '--data-dir', dataDir, '--listen', `127.0.0.1:${port}`, '--token', 'synthetic-ci-token'], {
+  const proc = spawn(executable, ['serve', '--data-dir', dataDir, '--listen', '127.0.0.1:0', '--token', 'synthetic-ci-token'], {
     cwd,
-    env: { ...process.env, RUST_LOG: 'error' },
-    stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, RUST_LOG: 'info' },
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
+  let stdout = '';
   let stderr = '';
+  proc.stdout.setEncoding('utf8');
+  proc.stdout.on('data', chunk => { stdout += chunk; });
   proc.stderr.setEncoding('utf8');
   proc.stderr.on('data', chunk => { stderr += chunk; });
+  const diagnostics = () => `stdout:\n${stdout}\nstderr:\n${stderr}`;
   try {
     const deadline = Date.now() + 15_000;
+    let address;
     let response;
     while (Date.now() < deadline) {
       if (proc.exitCode !== null) {
-        throw new Error(`Extracted server exited early: ${stderr}`);
+        throw new Error(`Extracted server exited early. ${diagnostics()}`);
+      }
+      address ??= stripVTControlCharacters(stdout).match(/(?:^|\r?\n)[^\r\n]*server listening address=(127\.0\.0\.1:\d+)\r?\n/)?.[1];
+      if (!address) {
+        await new Promise(resolve => { setTimeout(resolve, 50); });
+        continue;
       }
       try {
-        response = await fetch(`http://127.0.0.1:${port}/api/health`, {
+        response = await fetch(`http://${address}/api/health`, {
           headers: { authorization: 'Bearer synthetic-ci-token' },
           signal: AbortSignal.timeout(1000),
         });
@@ -106,7 +116,8 @@ async function smoke(executable, cwd) {
       await new Promise(resolve => { setTimeout(resolve, 150); });
     }
     if (!response?.ok) {
-      throw new Error(`Extracted server failed its health smoke: ${stderr}`);
+      const detail = address ? `health check at ${address} did not succeed` : 'no loopback listening address was reported';
+      throw new Error(`Extracted server failed its health smoke (${detail}). ${diagnostics()}`);
     }
     const health = await response.json();
     if (typeof health.serverId !== 'string' || !health.serverId || typeof health.version !== 'string') {
