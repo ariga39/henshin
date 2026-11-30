@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient } from '@tanstack/react-query';
+import { createStore } from 'jotai';
 import type { EntryToOpen, ReaderOpenResult } from '../../shared/ipc.js';
+import { activateBookSelection, activateDetailOrigin, captureBookDetailOriginAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { entryDetailQueryKey, entriesQueryPrefix } from '../domain/query-options.js';
 import type { LibraryEntry } from '../domain/query-options.js';
 import { openBook } from './open-book.js';
@@ -70,15 +72,37 @@ void test('card open refuses books without an active version and does not launch
 
 void test('a server change while the card awaits its detail prevents an old launch', async () => {
   const state = harness(book, {}, 'http://old-server');
-  let current = true;
+  const store = createStore();
+  activateDetailOrigin(store, 'http://old-server');
+  const action = captureBookDetailOriginAction('http://old-server');
   try {
     const opening = openBook(state.client, {
-      origin: 'http://old-server', bookId: 'book', isCurrent: () => current,
+      origin: 'http://old-server', bookId: 'book', isCurrent: () => isCurrentBookDetailAction(store, action),
     });
-    current = false;
+    activateDetailOrigin(store, 'http://new-server');
     await assert.rejects(opening, /selected book changed/);
     assert.deepEqual(state.opened, []);
     assert.equal(state.client.getQueryState(state.listKey)?.isInvalidated, false);
+  } finally { state.restore(); }
+});
+
+void test('card open continues while an unrelated detail is selected and closed', async () => {
+  const state = harness(book);
+  const store = createStore();
+  activateDetailOrigin(store, 'http://server');
+  const action = captureBookDetailOriginAction('http://server');
+  try {
+    const opening = openBook(state.client, {
+      origin: 'http://server', bookId: 'book', isCurrent: () => isCurrentBookDetailAction(store, action),
+    });
+    activateBookSelection(store, 'http://server', 'unrelated-book');
+    activateBookSelection(store, 'http://server', null);
+    await opening;
+    assert.deepEqual(state.opened, [{
+      id: 'book', rootId: 'comic-root', relativePath: 'active.zip', versionId: 'active-copy', readerId: '',
+    }]);
+    assert.equal(state.client.getQueryState(state.listKey)?.isInvalidated, true);
+    assert.equal(state.client.getQueryState(state.detailKey)?.isInvalidated, true);
   } finally { state.restore(); }
 });
 

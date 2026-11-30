@@ -91,7 +91,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
       : !connected || entries.length === 0 ? <LibraryEmptyState connected={connected} offset={offset} />
       : <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-[17px]" aria-busy={entriesQuery.isFetching}>
         {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} opening={opening.isPending && opening.variables?.bookId === entry.id} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => addLibraryTagFilter(store, tag)} onOpen={() => {
-          const scope = captureBookDetailOriginAction(store, serverOrigin);
+          const scope = captureBookDetailOriginAction(serverOrigin);
           opening.mutate({ origin: serverOrigin, bookId: entry.id, isCurrent: () => isCurrentBookDetailAction(store, scope) });
         }} />)}
       </div>}
