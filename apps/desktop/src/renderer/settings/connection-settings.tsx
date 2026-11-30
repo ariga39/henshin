@@ -1,6 +1,6 @@
 import { useForm } from '@tanstack/react-form';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -37,7 +37,10 @@ export function ConnectionSettings() {
   const requestGeneration = useRef(0);
   const mounted = useRef(true);
   const activeOrigin = useRef(originOf(config.connection.url));
-  activeOrigin.current = originOf(config.connection.url);
+
+  useLayoutEffect(() => {
+    activeOrigin.current = originOf(config.connection.url);
+  }, [config.connection.url]);
 
   const form = useForm({
     defaultValues: { connectionUrl: draft.connectionUrl, token: '' } satisfies ConnectionValues,
@@ -115,12 +118,9 @@ export function ConnectionSettings() {
     }
   }, [config.connection.url, configStatus, draft.connectionInitialized, form, setDraft]);
 
-  const updateField = <K extends keyof ConnectionValues>(key: K, value: ConnectionValues[K]) => {
+  const invalidatePendingRequest = () => {
     requestGeneration.current += 1;
     setPhase('idle');
-    if (key === 'connectionUrl') {
-      setDraft((current) => ({ ...current, connectionUrl: value as string, connectionInitialized: true }));
-    }
   };
 
   return <Card>
@@ -136,7 +136,8 @@ export function ConnectionSettings() {
             value={field.state.value}
             disabled={phase === 'saving'}
             onChange={(event) => {
-              updateField('connectionUrl', event.target.value);
+              invalidatePendingRequest();
+              setDraft((current) => ({ ...current, connectionUrl: event.target.value, connectionInitialized: true }));
               field.handleChange(event.target.value);
             }}
             placeholder="http://127.0.0.1:4317"
@@ -152,7 +153,7 @@ export function ConnectionSettings() {
             value={field.state.value}
             disabled={phase === 'saving'}
             onChange={(event) => {
-              updateField('token', event.target.value);
+              invalidatePendingRequest();
               field.handleChange(event.target.value);
             }}
             placeholder={config.connection.tokenConfigured ? 'Saved; enter a new token to replace' : 'Enter token'}
