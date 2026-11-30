@@ -1,11 +1,10 @@
 import { atom } from 'jotai';
 import type { EhSettingsValues } from '../domain/library-state.js';
-import { rebaseEhSettingsDraft } from '../domain/library-state.js';
 
 export type EhDraft = {
-  ehSettings: EhSettingsValues;
-  ehBaseline: EhSettingsValues;
   ehOrigin: string;
+  ehBaseline: EhSettingsValues;
+  ehDirty: Partial<EhSettingsValues>;
 };
 
 export const ehDefaults: EhSettingsValues = {
@@ -20,32 +19,46 @@ export const ehDefaults: EhSettingsValues = {
   sendCookiesToEHentai: false,
 };
 
+export const ehSettingFields = [
+  'site',
+  'language',
+  'useThumbnails',
+  'searchGid',
+  'preferOriginalTitle',
+  'additionalTags',
+  'includeExpunged',
+  'interval',
+  'sendCookiesToEHentai',
+] as const satisfies ReadonlyArray<keyof EhSettingsValues>;
+
 export const ehDraftAtom = atom<EhDraft>({
-  ehSettings: ehDefaults,
-  ehBaseline: ehDefaults,
   ehOrigin: '',
+  ehBaseline: ehDefaults,
+  ehDirty: {},
 });
 
-export function resetEhDraftForOrigin(_current: EhDraft, origin: string): EhDraft {
-  return { ehSettings: ehDefaults, ehBaseline: ehDefaults, ehOrigin: origin };
+export function resetEhDraftForOrigin(origin: string, baseline = ehDefaults): EhDraft {
+  return { ehOrigin: origin, ehBaseline: baseline, ehDirty: {} };
 }
 
-export function rebaseEhDraftForOrigin(current: EhDraft, activeOrigin: string, resultOrigin: string, updated: EhSettingsValues): EhDraft {
-  if (activeOrigin !== resultOrigin) { return current; }
-  if (current.ehOrigin !== resultOrigin) {
-    return {
-      ...current,
-      ehSettings: current.ehOrigin
-        ? updated
-        : rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, updated),
-      ehBaseline: updated,
-      ehOrigin: resultOrigin,
-    };
+export function shouldResetEhSettingField(
+  field: keyof EhSettingsValues,
+  value: EhSettingsValues[keyof EhSettingsValues],
+  baseline: EhSettingsValues,
+  savePending: boolean,
+): boolean {
+  return !savePending && value === baseline[field];
+}
+
+export function ehDirtyValues(
+  values: EhSettingsValues,
+  isDirty: (field: keyof EhSettingsValues) => boolean,
+): Partial<EhSettingsValues> {
+  const dirty: Partial<EhSettingsValues> = {};
+  for (const field of ehSettingFields) {
+    if (isDirty(field)) {
+      Object.assign(dirty, { [field]: values[field] });
+    }
   }
-  if (JSON.stringify(current.ehBaseline) === JSON.stringify(updated)) { return current; }
-  return {
-    ...current,
-    ehSettings: rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, updated),
-    ehBaseline: updated,
-  };
+  return dirty;
 }

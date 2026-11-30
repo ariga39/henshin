@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useStore } from 'jotai';
 import { versionPath } from '../../shared/versions.js';
 import { ehSettingsQueryOptions, entriesQueryPrefix, entryDetailsQueryPrefix, entryDetailQueryOptions, tagsQueryKey, entriesQueryOptions } from './queries.js';
-import type { LibraryFilters } from '../domain/library-state.js';
+import type { EhSettingsValues, LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
 import type { EhSettings } from './queries.js';
 import type { LookupCandidate } from '../detail/book-detail-state.js';
@@ -14,6 +14,12 @@ import { detailBusyScope, lookupSessionAtom, recordLookupFeedback, setDetailBusy
 export function refreshEhSettingsAfterSave(client: ReturnType<typeof useQueryClient>, origin: string) {
   return client.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey, exact: true });
 }
+
+export function cacheSavedEhSettings(client: ReturnType<typeof useQueryClient>, origin: string, settings: EhSettings) {
+  client.setQueryData(ehSettingsQueryOptions(origin).queryKey, settings);
+}
+
+export const ehSettingsSaveMutationKey = (origin: string) => ['server', origin, 'settings', 'eh', 'save'] as const;
 
 export { ehSettingsQueryOptions } from './queries.js';
 
@@ -182,10 +188,18 @@ export function useGalleryRequests() {
   return { lookup, bind, unbind, refresh };
 }
 
-export function useSaveEhSettings() {
+type EhSettingsSaveBody = Partial<EhSettingsValues> & { clearCredentials?: true };
+
+export function useSaveEhSettings(origin: string, cookieRef: { current: string | null }) {
   const client = useQueryClient();
-  return useMutation<EhSettings, Error, { origin: string; body: unknown }>({
-    mutationFn: (variables: { origin: string; body: unknown }) => window.henshin.request('/api/settings/eh', 'PUT', variables.body),
+  return useMutation<EhSettings, Error, { origin: string; body: EhSettingsSaveBody }>({
+    mutationKey: ehSettingsSaveMutationKey(origin),
+    mutationFn: ({ body }) => {
+      const cookieHeader = cookieRef.current;
+      cookieRef.current = null;
+      return window.henshin.request('/api/settings/eh', 'PUT', cookieHeader ? { ...body, cookieHeader } : body);
+    },
+    onSuccess: (updated, { origin: requestOrigin }) => cacheSavedEhSettings(client, requestOrigin, updated),
     onSettled: async (_updated, error, { origin: requestOrigin, body }) => {
       await refreshEhSettingsAfterSave(client, requestOrigin);
       if (!error && body && typeof body === 'object' && 'preferOriginalTitle' in body) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { ehSettingsQueryOptions, refreshEhSettingsAfterSave } from './gallery.js';
+import { cacheSavedEhSettings, ehSettingsQueryOptions, refreshEhSettingsAfterSave } from './gallery.js';
 import type { EhSettings } from './queries.js';
 
 const settings = (site: EhSettings['site']): EhSettings => ({
@@ -50,5 +50,25 @@ void test('EH settings invalidation leaves other origins untouched and marks ina
   assert.equal(client.getQueryState(ehSettingsQueryOptions(origin).queryKey)?.isInvalidated, true);
   assert.equal(client.getQueryState(ehSettingsQueryOptions(otherOrigin).queryKey)?.isInvalidated, false);
   assert.deepEqual(client.getQueryData(ehSettingsQueryOptions(origin).queryKey), current);
+  client.clear();
+});
+
+void test('successful EH settings response seeds only its origin before invalidation', async () => {
+  const client = new QueryClient();
+  const origin = 'http://server-a';
+  const otherOrigin = 'http://server-b';
+  const previous = settings('e-hentai.org');
+  const authoritative = { ...previous, language: 'Japanese' };
+  const otherSettings = settings('exhentai.org');
+  client.setQueryData(ehSettingsQueryOptions(origin).queryKey, previous);
+  client.setQueryData(ehSettingsQueryOptions(otherOrigin).queryKey, otherSettings);
+
+  cacheSavedEhSettings(client, origin, authoritative);
+  await refreshEhSettingsAfterSave(client, origin);
+
+  assert.deepEqual(client.getQueryData(ehSettingsQueryOptions(origin).queryKey), authoritative);
+  assert.equal(client.getQueryState(ehSettingsQueryOptions(origin).queryKey)?.isInvalidated, true);
+  assert.deepEqual(client.getQueryData(ehSettingsQueryOptions(otherOrigin).queryKey), otherSettings);
+  assert.equal(client.getQueryState(ehSettingsQueryOptions(otherOrigin).queryKey)?.isInvalidated, false);
   client.clear();
 });
