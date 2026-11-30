@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { cancelEhJob, ehJobQueryKey, invalidateEhJobCachesOnce, rejectedEhJobStartNotice, startEhJob } from './eh-jobs.js';
+import { cancelEhJob, clearEhJobStartFeedback, ehJobQueryKey, ehJobStartFeedbackNotice, ehJobStartFeedbackQueryKey, invalidateEhJobCachesOnce, startEhJob } from './eh-jobs.js';
 import { ehJobQueryOptions } from './eh-jobs.js';
 import { refreshActiveServerQueries } from './roots.js';
 import { entriesQueryPrefix, entryDetailsQueryPrefix, tagsQueryKey } from './queries.js';
-import type { EhJob } from './eh-jobs.js';
+import type { EhJob, EhJobStartFeedback } from './eh-jobs.js';
 
 const job: EhJob = {
   id: 'existing-job', kind: 'lookup', status: 'running', total: 2, processed: 0,
   cancelRequested: false, startedAt: 1, results: [],
 };
+type DeferredPost = { reject?: (error: Error) => void };
 
 void test('starts one server job with exactly the selected book IDs', async () => {
   const client = new QueryClient();
@@ -23,9 +24,11 @@ void test('starts one server job with exactly the selected book IDs', async () =
     },
   } } });
   try {
+    client.setQueryData(ehJobStartFeedbackQueryKey('http://server-a'), { jobId: null, message: 'stale feedback' });
     assert.deepEqual(await startEhJob(client, 'http://server-a', ['book-1', 'book-2']), { job, started: true });
     assert.deepEqual(calls, [['/api/eh/jobs', 'POST', { kind: 'lookup', entryIds: ['book-1', 'book-2'] }]]);
     assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });
+    assert.equal(client.getQueryData(ehJobStartFeedbackQueryKey('http://server-a')), null);
     assert.notDeepEqual(ehJobQueryKey('http://server-a'), ehJobQueryKey('http://server-b'));
   } finally {
     if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
@@ -54,24 +57,47 @@ void test('a fresh renderer hydrates the running job with GET only', async () =>
 void test('recovers from a status-stripped 409 by fetching and attaching to the current job', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const calls: Array<string> = [];
+  const origin = 'http://server-a';
+  const pendingPost: DeferredPost = {};
   const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { henshin: {
     request: async (path: string, method?: string) => {
       calls.push(`${method ?? 'GET'} ${path}`);
-      if (method === 'POST') { throw new Error('an E-Hentai job is already running'); }
+      if (method === 'POST') { return new Promise<never>((_resolve, reject) => { pendingPost.reject = reject; }); }
       return { job };
     },
   } } });
+  const feedbackObserver = new QueryObserver(client, {
+    queryKey: ehJobStartFeedbackQueryKey(origin),
+    queryFn: async () => null,
+    enabled: false,
+  });
+  const unsubscribe = feedbackObserver.subscribe(() => {});
   try {
-    const result = await startEhJob(client, 'http://server-a', ['book-1']);
+    const pendingStart = startEhJob(client, origin, ['book-1']);
+    unsubscribe();
+    pendingPost.reject?.(new Error('an E-Hentai job is already running'));
+    const result = await pendingStart;
     assert.deepEqual(result, { job, started: false, error: 'an E-Hentai job is already running' });
-    assert.equal(rejectedEhJobStartNotice(result, job), 'Your selected books did not start because another batch was already running (an E-Hentai job is already running).');
-    assert.equal(rejectedEhJobStartNotice(result, { ...job, status: 'completed' }), 'Your selected books did not start because another batch was already running (an E-Hentai job is already running).');
-    assert.equal(rejectedEhJobStartNotice(result, job, true), '');
-    assert.equal(rejectedEhJobStartNotice(result, { ...job, id: 'next-job' }), '');
+    const feedback = client.getQueryData<EhJobStartFeedback | null>(ehJobStartFeedbackQueryKey(origin));
+    assert.equal(ehJobStartFeedbackNotice(feedback, job), 'Your selected books did not start because another batch was already running (an E-Hentai job is already running).');
+    assert.equal(ehJobStartFeedbackNotice(feedback, { ...job, status: 'completed' }), 'Your selected books did not start because another batch was already running (an E-Hentai job is already running).');
+    assert.equal(ehJobStartFeedbackNotice(feedback, { ...job, id: 'next-job' }), '');
+    assert.equal(client.getQueryData(ehJobStartFeedbackQueryKey('http://server-b')), undefined);
+    const returnedLibrary = new QueryObserver(client, {
+      queryKey: ehJobStartFeedbackQueryKey(origin),
+      queryFn: async () => null,
+      enabled: false,
+    });
+    const unsubscribeReturnedLibrary = returnedLibrary.subscribe(() => {});
+    assert.deepEqual(returnedLibrary.getCurrentResult().data, feedback);
+    unsubscribeReturnedLibrary();
+    clearEhJobStartFeedback(client, origin);
+    assert.equal(ehJobStartFeedbackNotice(client.getQueryData<EhJobStartFeedback | null>(ehJobStartFeedbackQueryKey(origin)), job), '');
     assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
-    assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });
+    assert.deepEqual(client.getQueryData(ehJobQueryKey(origin)), { job });
   } finally {
+    unsubscribe();
     if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
     else { Reflect.deleteProperty(globalThis, 'window'); }
     client.clear();
@@ -114,6 +140,8 @@ void test('preserves a rejected start error when GET finds no active job', async
   try {
     await assert.rejects(startEhJob(client, 'http://server-a', ['book-1']), /The server rejected the bearer token/);
     assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
+    assert.equal(client.getQueryData<EhJobStartFeedback | null>(ehJobStartFeedbackQueryKey('http://server-a'))?.message, 'Batch request failed: The server rejected the bearer token.');
+    assert.equal(ehJobStartFeedbackNotice(client.getQueryData<EhJobStartFeedback | null>(ehJobStartFeedbackQueryKey('http://server-a')), null), 'Batch request failed: The server rejected the bearer token.');
   } finally {
     if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
     else { Reflect.deleteProperty(globalThis, 'window'); }

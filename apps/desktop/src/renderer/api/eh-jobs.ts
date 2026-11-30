@@ -27,9 +27,27 @@ export type EhJob = {
 
 export type EhJobStartResult = { job: EhJob; started: true } | { job: EhJob; started: false; error: string };
 
-export function rejectedEhJobStartNotice(result: EhJobStartResult | undefined, activeJob: EhJob | null, dismissed = false): string {
-  if (dismissed || result?.started !== false || result.job.id !== activeJob?.id) { return ''; }
-  return `Your selected books did not start because another batch was already running (${result.error}).`;
+export type EhJobStartFeedback = { jobId: string | null; message: string };
+
+export const ehJobStartFeedbackQueryKey = (origin: string) => ['server', origin, 'eh-job-start-feedback'] as const;
+
+export function ehJobStartFeedbackNotice(feedback: EhJobStartFeedback | null | undefined, activeJob: EhJob | null): string {
+  if (!feedback || (feedback.jobId !== null && feedback.jobId !== activeJob?.id)) { return ''; }
+  return feedback.message;
+}
+
+export function useEhJobStartFeedback(origin: string) {
+  return useQuery<EhJobStartFeedback | null>({
+    queryKey: ehJobStartFeedbackQueryKey(origin),
+    queryFn: async () => null,
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+}
+
+export function clearEhJobStartFeedback(client: QueryClient, origin: string): void {
+  client.setQueryData(ehJobStartFeedbackQueryKey(origin), null);
 }
 
 export const ehJobQueryKey = (origin: string) => ['server', origin, 'eh-job'] as const;
@@ -42,19 +60,26 @@ export const ehJobQueryOptions = (origin: string) => ({
 });
 
 export async function startEhJob(client: QueryClient, origin: string, entryIds: Array<string>): Promise<EhJobStartResult> {
+  clearEhJobStartFeedback(client, origin);
   try {
     const { job } = await window.henshin.request<{ job: EhJob }>('/api/eh/jobs', 'POST', { kind: 'lookup', entryIds });
     client.setQueryData(ehJobQueryKey(origin), { job });
     return { job, started: true };
   } catch (error) {
     const current = await client.fetchQuery(ehJobQueryOptions(origin)).catch(() => null);
+    const message = error instanceof Error ? error.message : String(error);
     if (current?.job?.status === 'running') {
+      client.setQueryData(ehJobStartFeedbackQueryKey(origin), {
+        jobId: current.job.id,
+        message: `Your selected books did not start because another batch was already running (${message}).`,
+      });
       return {
         job: current.job,
         started: false,
-        error: error instanceof Error ? error.message : String(error),
+        error: message,
       };
     }
+    client.setQueryData(ehJobStartFeedbackQueryKey(origin), { jobId: null, message: `Batch request failed: ${message}` });
     throw error;
   }
 }
