@@ -1,6 +1,6 @@
 import { useForm, useStore as useFormStore } from '@tanstack/react-form';
 import { useAtomValue, useStore } from 'jotai';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Input } from '../../components/ui/input.js';
@@ -32,7 +32,6 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
   const hydrated = useRef(false);
   const appliedInitial = useRef(initial);
   const appliedDirtyFields = useRef<Array<BookDetailPersonalField>>([]);
-  const mounted = useRef(false);
   const mutation = useSavePersonalEntry();
   const form = useForm({
     defaultValues: initial,
@@ -54,11 +53,6 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
   const attaching = Boolean(busyState?.attach);
   const disabled = attaching;
   const tags = effectiveTagOrigins({ ehTags: version.ehTags ?? [], localTags: values.localTags, hiddenTags: values.hiddenTags });
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
 
   useLayoutEffect(() => {
     const scope = { origin, entryId: book.id };
@@ -116,33 +110,18 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
     if (!Object.keys(patch).length) { return; }
 
     const action = captureBookDetailAction(store, origin, book.id);
-    const submittedCopy = clonePersonalValues(submitted);
-    let updated: LibraryEntry;
     try {
-      updated = await mutation.mutateAsync({
-        action: { origin: action.origin, entryId: action.entryId, isCurrent: () => isCurrentBookDetailAction(store, action) },
+      await mutation.mutateAsync({
+        action: {
+          origin: action.origin,
+          entryId: action.entryId,
+          isCurrent: () => isCurrentBookDetailAction(store, action),
+        },
         patch,
       });
     } catch {
       return;
     }
-    if (!mounted.current || !isCurrentBookDetailAction(store, action)) { return; }
-    const latestDraft = store.get(bookDetailPersonalDraftAtom);
-    const remountedDraft = latestDraft?.origin === origin && latestDraft.entryId === book.id ? latestDraft : null;
-    const latest = clonePersonalValues(remountedDraft?.values ?? form.state.values);
-    const fieldsChangedSinceSubmit = remountedDraft?.dirtyFields ?? personalFields.filter((field) => {
-      if (field === 'localTags' || field === 'hiddenTags') { return !sameTags(latest[field], submittedCopy[field]); }
-      return latest[field] !== submittedCopy[field];
-    });
-    const next = personalValues(updated);
-    form.reset(next);
-    if (fieldsChangedSinceSubmit.includes('customTitle')) { form.setFieldValue('customTitle', latest.customTitle); }
-    if (fieldsChangedSinceSubmit.includes('note')) { form.setFieldValue('note', latest.note); }
-    if (fieldsChangedSinceSubmit.includes('localTags')) { form.setFieldValue('localTags', latest.localTags); }
-    if (fieldsChangedSinceSubmit.includes('hiddenTags')) { form.setFieldValue('hiddenTags', latest.hiddenTags); }
-    const dirtyFields = personalFields.filter((field) => form.getFieldMeta(field)?.isDirty);
-    store.set(bookDetailPersonalDraftAtom, { origin, entryId: book.id, values: clonePersonalValues(form.state.values), dirtyFields });
-    store.set(bookDetailDirtyAtom, { origin, entryId: book.id, dirty: dirtyFields.length > 0 });
   }
 
   const addTag = (tag: string) => {

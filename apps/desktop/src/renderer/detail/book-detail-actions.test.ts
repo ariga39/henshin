@@ -26,6 +26,8 @@ void test('late book and version replies are rejected after selection, version, 
   const otherBook = captureBookDetailAction(store, 'http://server-a', 'book-b', 'version-b');
   assert.equal(isCurrentBookDetailAction(store, otherBook), true);
   assert.equal(isCurrentBookDetailAction(store, cardAction), true);
+  activateBookSelection(store, 'http://server-a', 'book-a');
+  assert.equal(isCurrentBookDetailAction(store, selectionOnly), false);
   activateBookSelection(store, 'http://server-a', null);
   assert.equal(isCurrentBookDetailAction(store, cardAction), true);
   activateDetailOrigin(store, 'http://server-b');

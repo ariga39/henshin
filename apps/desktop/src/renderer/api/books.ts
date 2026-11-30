@@ -4,7 +4,7 @@ import { attachVersionPath } from '../../shared/versions.js';
 import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, attachTargetsQueryOptions, tagSuggestionsQueryOptions, tagsQueryKey } from './queries.js';
 import type { LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
-import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, detailBusyScope, rebaseBookDetailPersonalDraft, setDetailBusy } from '../detail/book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, detailBusyScope, rebaseBookDetailPersonalDraft, setDetailBusy } from '../detail/book-detail-state.js';
 import type { EntryPersonalFields } from '../domain/library-state.js';
 import { activateBookSelection, activateBookVersion } from '../detail/book-detail-actions.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
@@ -45,8 +45,7 @@ export function useSavePersonalEntry() {
       } else {
         await client.invalidateQueries({ queryKey: detailKey, exact: true });
       }
-      const session = store.get(bookDetailSessionAtom);
-      if (session.origin === action.origin && session.entryId === action.entryId) {
+      if (action.isCurrent()) {
         const currentDraft = store.get(bookDetailPersonalDraftAtom);
         const saved: EntryPersonalFields = {
           customTitle: updated.customTitle ?? '',
