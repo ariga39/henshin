@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAtom, useSetAtom, useStore } from 'jotai';
+import { useQueryClient } from '@tanstack/react-query';
+import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -7,13 +7,13 @@ import { Input } from '@/components/ui/input';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { canChangeServer, connectionDraftAtom, refreshOptionalEhSettings } from './connection-settings-state.js';
 import { sameServerOrigin } from '../domain/library-state.js';
-import { desktopConfigQueryOptions, ehSettingsQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
+import { ehSettingsQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
 import { resetEhLookupBatchForServerSwitch } from '../library/eh-batch-runner.js';
 import { resetLibraryBrowseState } from '../library/library-browse-state.js';
 import { resetRootState } from '../roots-scans/root-state.js';
-import { configQueryKey, emptyConfig, errorMessage, Field } from './settings-common.js';
-import type { Config } from './settings-common.js';
+import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
+import { errorMessage, Field } from './settings-common.js';
 
 export function ConnectionSettings() {
   const queryClient = useQueryClient();
@@ -21,8 +21,9 @@ export function ConnectionSettings() {
   const setNotice = useSetAtom(noticeAtom);
   const setError = useSetAtom(errorAtom);
   const [draft, setDraft] = useAtom(connectionDraftAtom);
-  const configQuery = useQuery(desktopConfigQueryOptions());
-  const config = configQuery.data ?? emptyConfig;
+  const config = useAtomValue(desktopConfigAtom);
+  const configStatus = useAtomValue(desktopConfigStatusAtom);
+  const setConfig = useSetAtom(desktopConfigAtom);
   const [token, setToken] = useState('');
   const [health, setHealth] = useState('');
   const [busy, setBusy] = useState(false);
@@ -30,14 +31,14 @@ export function ConnectionSettings() {
 
   useEffect(() => () => { requestGeneration.current += 1; }, []);
   useEffect(() => {
-    if (configQuery.data && !draft.connectionInitialized) {
+    if (configStatus === 'ready' && !draft.connectionInitialized) {
       setDraft((current) => ({
         ...current,
-        connectionUrl: configQuery.data.connection.url,
+        connectionUrl: config.connection.url,
         connectionInitialized: true,
       }));
     }
-  }, [configQuery.data, draft.connectionInitialized, setDraft]);
+  }, [config.connection.url, configStatus, draft.connectionInitialized, setDraft]);
 
   const testConnection = async () => {
     setError('');
@@ -62,7 +63,7 @@ export function ConnectionSettings() {
         resetLibraryBrowseState(store);
         resetRootState(store);
       }
-      queryClient.setQueryData<Config>(configQueryKey, saved);
+      setConfig(saved);
       setDraft((current) => ({ ...current, connectionUrl: saved.connection.url }));
       setToken('');
 

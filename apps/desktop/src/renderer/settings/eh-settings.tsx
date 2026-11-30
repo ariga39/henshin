@@ -1,20 +1,20 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAtom } from 'jotai';
+import { useAtom, useAtomValue } from 'jotai';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ehSettingsUpdateBody } from '../domain/library-state.js';
 import type { EhSettingsValues } from '../domain/library-state.js';
-import { desktopConfigQueryOptions, ehSettingsQueryKey, ehSettingsQueryOptions, entriesQueryPrefix, entryDetailsQueryPrefix } from '../domain/query-options.js';
+import { ehSettingsQueryKey, ehSettingsQueryOptions, entriesQueryPrefix, entryDetailsQueryPrefix } from '../domain/query-options.js';
 import type { EhSettings } from '../domain/query-options.js';
 import { ehDefaults, ehDraftAtom, rebaseEhDraftForOrigin, resetEhDraftForOrigin } from './eh-settings-state.js';
-import { emptyConfig, errorMessage, Field, Check } from './settings-common.js';
+import { desktopConfigAtom } from '../shell/local-config-state.js';
+import { errorMessage, Field, Check } from './settings-common.js';
 
 export function EhSettings() {
   const queryClient = useQueryClient();
-  const configQuery = useQuery(desktopConfigQueryOptions());
-  const config = configQuery.data ?? emptyConfig;
+  const config = useAtomValue(desktopConfigAtom);
   const origin = getServerOrigin(config.connection.url);
   const connected = Boolean(origin && config.connection.tokenConfigured);
   const settingsQuery = useQuery({ ...ehSettingsQueryOptions(origin), enabled: connected });

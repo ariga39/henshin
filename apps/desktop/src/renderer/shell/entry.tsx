@@ -1,17 +1,17 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { Provider as JotaiProvider, createStore, useAtomValue } from 'jotai';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { Provider as JotaiProvider, createStore, useAtomValue, useSetAtom } from 'jotai';
 import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState } from '@tanstack/react-router';
 import { errorAtom, noticeAtom } from './shell-state.js';
 import { ShellFeedback } from './shell-feedback.js';
 import { selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { batchNavigationLockAtom } from '../library/library-batch-state.js';
+import { desktopConfigAtom, desktopConfigStatusAtom, loadDesktopConfig } from './local-config-state.js';
 import { RootsScansPage } from '../roots-scans/roots-scans.js';
 import { LibraryScanRefresh } from '../library/library-scan-refresh.js';
-import type { DesktopBridge, DesktopConfigView } from '../../shared/ipc.js';
+import type { DesktopBridge } from '../../shared/ipc.js';
 import { SettingsPage } from '../settings/settings-page.js';
-import { desktopConfigQueryOptions } from '../domain/query-options.js';
 import { LibraryPage } from '../library/library.js';
 declare global {
   interface Window {
@@ -19,14 +19,8 @@ declare global {
   }
 }
 
-type Config = DesktopConfigView;
 type ServerConnection = { serverOrigin: string; connected: boolean; tokenConfigured: boolean };
 const ServerConnectionContext = createContext<ServerConnection>({ serverOrigin: '', connected: false, tokenConfigured: false });
-const emptyConfig: Config = {
-  connection: { url: '', tokenConfigured: false },
-  mappings: {},
-  readers: [],
-};
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,10 +41,25 @@ function App() {
   const tab = views.find(({ path }) => path === pathname)?.label ?? 'Library';
   const notice = useAtomValue(noticeAtom);
   const error = useAtomValue(errorAtom);
+  const setError = useSetAtom(errorAtom);
+  const config = useAtomValue(desktopConfigAtom);
+  const setConfig = useSetAtom(desktopConfigAtom);
+  const setConfigStatus = useSetAtom(desktopConfigStatusAtom);
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   const batchNavigationLocked = useAtomValue(batchNavigationLockAtom);
-  const configQuery = useQuery(desktopConfigQueryOptions());
-  const config = configQuery.data ?? emptyConfig;
+  useEffect(() => {
+    let active = true;
+    void loadDesktopConfig().then((loaded) => {
+      if (!active) { return; }
+      setConfig(loaded);
+      setConfigStatus('ready');
+    }).catch((error_: unknown) => {
+      if (!active) { return; }
+      setConfigStatus('error');
+      setError(error_ instanceof Error ? error_.message : String(error_));
+    });
+    return () => { active = false; };
+  }, [setConfig, setConfigStatus, setError]);
   const serverOrigin = (() => {
     try { return new URL(config.connection.url).origin; }
     catch { return ''; }

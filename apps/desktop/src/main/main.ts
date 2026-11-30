@@ -2,10 +2,11 @@ import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { connectionForSave, emptyConfig, readConfig, writeConfig } from './config.js';
+import { emptyConfig, readConfig, writeConfig } from './config.js';
 import type { DesktopConfig } from './config.js';
-import type { DesktopConfigInput, DesktopConfigView, EntryToOpen, ReaderProfile } from '../shared/ipc.js';
+import type { EntryToOpen } from '../shared/ipc.js';
 import type { WebContents } from 'electron';
+import { createConfigIpcHandlers } from './config-ipc.js';
 import { installExternalNavigationPolicy } from './externalLinks.js';
 import { request } from './api.js';
 import { createCoverRequestHandler } from './coverProtocol.js';
@@ -20,8 +21,7 @@ const smokeMarkerTimeoutMs = 5000;
 const smokeMarkerPollMs = 100;
 const smokeObservationMs = 750;
 let smokeFinished = false;
-const configView = (): DesktopConfigView => ({ connection: { url: config.connection.url, tokenConfigured: !!config.connection.token }, mappings: config.mappings, readers: config.readers });
-const persist = async () => writeConfig(app.getPath('userData'), config);
+const persist = async (next: DesktopConfig) => writeConfig(app.getPath('userData'), next);
 const failSmoke = (message: string) => {
   if (smokeFinished) {
     return;
@@ -117,8 +117,11 @@ async function startApplication() {
   }
   const handleCoverRequest = createCoverRequestHandler(() => config.connection);
   protocol.handle('henshin-cover', (requestUrl) => handleCoverRequest(requestUrl.url));
-  ipcMain.handle('config:get', () => configView());
-  ipcMain.handle('config:save', async (_event, value: DesktopConfigInput): Promise<DesktopConfigView> => { config = { ...value, connection: connectionForSave(config.connection, { ...value.connection, token: value.connection.token ?? '' }), mappings: value.mappings, readers: value.readers }; await persist(); return configView(); });
+  const configHandlers = createConfigIpcHandlers(() => config, next => { config = next; }, persist);
+  ipcMain.handle('config:get', configHandlers['config:get']);
+  ipcMain.handle('config:save', configHandlers['config:save']);
+  ipcMain.handle('root:map', configHandlers['root:map']);
+  ipcMain.handle('reader:save', configHandlers['reader:save']);
   ipcMain.handle('api:request', async (_event, endpoint: string, method: string = 'GET', body?: unknown) => {
     const init: RequestInit = { method };
     if (body !== undefined) {
@@ -128,8 +131,6 @@ async function startApplication() {
   });
   ipcMain.handle('dialog:directory', async () => (await dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths[0] ?? null);
   ipcMain.handle('dialog:executable', async () => (await dialog.showOpenDialog({ properties: ['openFile'] })).filePaths[0] ?? null);
-  ipcMain.handle('root:map', async (_event, rootId: string, folder: string) => { config.mappings[rootId] = folder; await persist(); return config.mappings; });
-  ipcMain.handle('reader:save', async (_event, readers: Array<ReaderProfile>) => { config.readers = readers; await persist(); return config.readers; });
   ipcMain.handle('entry:open', async (_event, entry: EntryToOpen) => {
     const reader = config.readers.find(candidate => candidate.id === entry.readerId) ?? config.readers.find(candidate => candidate.isDefault);
     if (!reader) {

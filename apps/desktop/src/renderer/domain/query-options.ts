@@ -1,4 +1,3 @@
-import type { DesktopConfigView } from '../../shared/ipc.js';
 import type { FetchQueryOptions, QueryClient, QueryKey } from '@tanstack/react-query';
 import { entryPath, libraryQuery } from './library-state.js';
 import type { LibraryFilters } from './library-state.js';
@@ -38,7 +37,6 @@ export type EhSettings = {
   sendCookiesToEHentai: boolean;
 };
 
-export const desktopConfigQueryKey = ['desktop', 'config'] as const;
 export const rootsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'roots'] as const;
 export const ehSettingsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'settings', 'eh'] as const;
 export const entriesQueryKey = (serverOrigin: string, filters: LibraryFilters) =>
@@ -63,12 +61,6 @@ export const attachTargetsQueryOptions = (serverOrigin: string, query: string, s
     enabled: Boolean(serverOrigin && query.trim()),
   };
 };
-
-export const desktopConfigQueryOptions = () => ({
-  queryKey: desktopConfigQueryKey,
-  queryFn: (): Promise<DesktopConfigView> => window.henshin.getConfig(),
-  staleTime: Infinity,
-});
 
 export const rootsQueryOptions = (serverOrigin: string) => ({
   queryKey: rootsQueryKey(serverOrigin),
