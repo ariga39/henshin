@@ -160,7 +160,7 @@ export function ConnectionSettings({ serverStore }: { serverStore?: ReturnType<t
         <Button disabled={phase !== 'idle' || connectionSavePending} onClick={() => void form.handleSubmit()}>
           {connectionSavePending ? 'Saving…' : phase === 'testing' ? 'Testing…' : 'Save and test connection'}
         </Button>
-        {health && <span className="text-sm text-stone-600" role="status">{health}</span>}
+        {health && <span className="text-sm text-muted-foreground" role="status">{health}</span>}
       </div>
     </CardContent>
   </Card>;

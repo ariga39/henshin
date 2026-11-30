@@ -200,10 +200,10 @@ export function ReaderSettings({ className }: { className?: string }) {
     </CardHeader>
     <CardContent className="grid gap-4">
       {readers.map((reader) => (
-        <div className="flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3" key={reader.id}>
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3" key={reader.id}>
           <strong className="mr-auto">
             {reader.name}
-            {reader.isDefault && <span className="ml-2 rounded-full bg-stone-100 px-2 py-1 text-xs">Default</span>}
+            {reader.isDefault && <span className="ml-2 rounded-full bg-muted px-2 py-1 text-xs">Default</span>}
           </strong>
           <Button variant="ghost" size="sm" onClick={() => editReader(reader)}>Edit</Button>
           <Button variant="ghost" size="sm" disabled={pending} onClick={() => deleteReader(reader)}>Delete</Button>
@@ -247,7 +247,7 @@ export function ReaderSettings({ className }: { className?: string }) {
         <form.Field name="readerArgs">
           {(field) => <Field label="Arguments (one per line)">
             <Textarea rows={3} value={field.state.value} onChange={(event) => field.handleChange(event.target.value)} />
-            <p className="mt-1 text-xs text-stone-600">
+            <p className="mt-1 text-xs text-muted-foreground">
               Executables receive the file path after these arguments. For a macOS .app bundle, the file is opened with the app; configured arguments are passed after --args and start a new instance. With no arguments, macOS may reuse a running instance.
             </p>
           </Field>}
@@ -259,7 +259,7 @@ export function ReaderSettings({ className }: { className?: string }) {
       </form.Field>
       <div className="flex items-center gap-3">
         <Button disabled={pending} onClick={() => void form.handleSubmit()}>Save reader</Button>
-        {message && <span className={`text-sm ${message.startsWith('Enter ') || message.startsWith('Choose ') ? 'text-red-700' : 'text-stone-600'}`} role={message.startsWith('Enter ') || message.startsWith('Choose ') ? 'alert' : 'status'}>{message}</span>}
+        {message && <span className={`text-sm ${message.startsWith('Enter ') || message.startsWith('Choose ') ? 'text-destructive' : 'text-muted-foreground'}`} role={message.startsWith('Enter ') || message.startsWith('Choose ') ? 'alert' : 'status'}>{message}</span>}
       </div>
     </CardContent>
   </Card>;
