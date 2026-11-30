@@ -1,6 +1,5 @@
 import { atom } from 'jotai';
 import type { EhSettingsValues } from '../domain/library-state.js';
-import { rebaseEhSettingsDraft } from '../domain/library-state.js';
 
 export type EhDraft = {
   ehSettings: EhSettingsValues;
@@ -26,26 +25,27 @@ export const ehDraftAtom = atom<EhDraft>({
   ehOrigin: '',
 });
 
-export function resetEhDraftForOrigin(_current: EhDraft, origin: string): EhDraft {
-  return { ehSettings: ehDefaults, ehBaseline: ehDefaults, ehOrigin: origin };
+export function resetEhDraftForOrigin(origin: string, values = ehDefaults): EhDraft {
+  return { ehSettings: values, ehBaseline: values, ehOrigin: origin };
 }
 
-export function rebaseEhDraftForOrigin(current: EhDraft, activeOrigin: string, resultOrigin: string, updated: EhSettingsValues): EhDraft {
-  if (activeOrigin !== resultOrigin) { return current; }
-  if (current.ehOrigin !== resultOrigin) {
-    return {
-      ...current,
-      ehSettings: current.ehOrigin
-        ? updated
-        : rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, updated),
-      ehBaseline: updated,
-      ehOrigin: resultOrigin,
-    };
-  }
-  if (JSON.stringify(current.ehBaseline) === JSON.stringify(updated)) { return current; }
-  return {
-    ...current,
-    ehSettings: rebaseEhSettingsDraft(current.ehSettings, current.ehBaseline, updated),
-    ehBaseline: updated,
-  };
+export function adoptEhSettingsQuery(current: EhDraft, origin: string, values: EhSettingsValues, dirty: boolean): EhDraft {
+  if ((current.ehOrigin && current.ehOrigin !== origin) || dirty) { return current; }
+  return resetEhDraftForOrigin(origin, values);
+}
+
+export function adoptEhSaveResult(
+  current: EhDraft,
+  activeOrigin: string,
+  resultOrigin: string,
+  submitted: EhSettingsValues,
+  updated: EhSettingsValues,
+): EhDraft {
+  if (activeOrigin !== resultOrigin || current.ehOrigin !== resultOrigin) { return current; }
+  if (!sameValues(current.ehSettings, submitted)) { return current; }
+  return resetEhDraftForOrigin(resultOrigin, updated);
+}
+
+function sameValues(left: EhSettingsValues, right: EhSettingsValues): boolean {
+  return JSON.stringify(left) === JSON.stringify(right);
 }
