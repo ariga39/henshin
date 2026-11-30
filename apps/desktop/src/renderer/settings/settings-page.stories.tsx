@@ -11,7 +11,7 @@ import { deferredStoryResponse, installStoryRequest } from '../api/story-bridge.
 import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
 import type { EhSettings as EhSettingsData, Root } from '../api/queries.js';
 import { ReaderSettings } from './reader-settings.js';
-import { createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
+import { createInitialReaderValues, readerDraftAtom } from './reader-settings-state.js';
 import { RootMappings } from './root-mappings.js';
 import type { DesktopConfigView, ReaderProfile } from '../../shared/ipc.js';
 
@@ -74,7 +74,7 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       || scenario === 'Mapping malformed URL'
       ? { ...sampleConfig, connection: inactiveConnection }
       : sampleConfig;
-    const reader = scenario === 'Reader' ? sampleReader : createInitialReaderDraft().reader;
+    const reader = scenario === 'Reader' ? sampleReader : createInitialReaderValues().reader;
     const ehSettings = scenario === 'Gallery Preferences And Credentials'
       ? sampleEhSettings
       : ehDefaults;
@@ -104,9 +104,8 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       ehOrigin: origin,
     });
     store.set(readerDraftAtom, {
-      reader,
-      readerArgs: reader.args.join('\n'),
-      readerInitialized: true,
+      values: { reader, readerArgs: reader.args.join('\n') },
+      defaultFieldDirty: false,
     });
     return { queryClient, store };
   }, [scenario]);

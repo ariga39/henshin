@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MutationObserver, QueryClient } from '@tanstack/react-query';
-import { applyExecutableSelection, applyReaderListDefaultSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerListMutationKey, readerValidationError, reconcileReaderDraftAfterSave, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
-import type { ReaderDraft } from './reader-settings-state.js';
 import { createStore } from 'jotai';
+import { applyExecutableSelection, applyReaderListDefaultSelection, createInitialReaderValues, deleteReaderProfiles, readerDraftAtom, readerListMutationKey, readerValidationError, readerFormValuesForProfile, reconcileReaderSnapshotAfterSave, restoreReaderDraftSnapshot, upsertReaderProfile } from './reader-settings-state.js';
+import type { ReaderDraftSnapshot, ReaderFormValues } from './reader-settings-state.js';
 
 function createPickerResponse() {
   let resolve!: (executable: string) => void;
@@ -12,11 +12,11 @@ function createPickerResponse() {
 }
 
 void test('a new reader draft has an id before the first save', () => {
-  assert.match(createInitialReaderDraft().reader.id, /^[0-9a-f-]{36}$/i);
+  assert.match(createInitialReaderValues().reader.id, /^[0-9a-f-]{36}$/i);
 });
 
 void test('reader names are required in both modes and executable mode requires a path', () => {
-  const reader = createInitialReaderDraft().reader;
+  const reader = createInitialReaderValues().reader;
   assert.equal(readerValidationError(reader), 'Enter a reader name.');
   assert.equal(readerValidationError({ ...reader, name: ' Reader ' }), 'Choose an executable path.');
   assert.equal(readerValidationError({ ...reader, name: ' Reader ', executable: '/reader' }), undefined);
@@ -34,138 +34,133 @@ void test('deleting the default promotes the first remaining reader', () => {
   assert.deepEqual(deleteReaderProfiles(readers.slice(0, 1), 'one'), []);
 });
 
-void test('deleting the default reconciles an edited reader draft before saving it', () => {
-  const readers = [
+void test('a clean selected field adopts implicit promotion after deleting the default', () => {
+  const previous = [
     { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
     { id: 'b', name: 'Reader B', mode: 'executable' as const, executable: '/reader-b', args: [], isDefault: false },
   ];
-  const editingB: ReaderDraft = {
-    reader: { ...readers[1], name: 'Edited B', executable: '/edited-reader-b' },
-    readerArgs: '--page\n3',
-    readerInitialized: true,
+  const snapshot: ReaderDraftSnapshot = {
+    values: { ...readerFormValuesForProfile(previous[1]), reader: { ...previous[1], name: 'Edited B' }, readerArgs: '--page\n3' },
+    defaultFieldDirty: false,
   };
-
-  const afterDelete = deleteReaderProfiles(readers, 'a');
-  const reconciledDraft = reconcileReaderDraftDefault(editingB, afterDelete);
-  assert.equal(reconciledDraft.reader.name, 'Edited B');
-  assert.equal(reconciledDraft.reader.executable, '/edited-reader-b');
-  assert.equal(reconciledDraft.readerArgs, '--page\n3');
-  assert.equal(reconciledDraft.reader.isDefault, true);
+  const afterDelete = deleteReaderProfiles(previous, 'a');
+  const restored = restoreReaderDraftSnapshot(snapshot, afterDelete);
+  assert.equal(restored.reader.name, 'Edited B');
+  assert.equal(restored.reader.executable, '/reader-b');
+  assert.equal(restored.readerArgs, '--page\n3');
+  assert.equal(restored.reader.isDefault, true);
 
   const saved = upsertReaderProfile(afterDelete, {
-    ...reconciledDraft.reader,
-    args: reconciledDraft.readerArgs.split('\n').filter(Boolean),
+    ...restored.reader,
+    executable: '/edited-reader-b',
+    args: restored.readerArgs.split('\n').filter(Boolean),
   });
   assert.deepEqual(saved.map(({ id, name, args, isDefault }) => ({ id, name, args, isDefault })), [
     { id: 'b', name: 'Edited B', args: ['--page', '3'], isDefault: true },
   ]);
 });
 
-void test('deleting the profile being edited clears its draft', () => {
-  const initial = createInitialReaderDraft();
-  const editing = { ...initial, reader: { ...initial.reader, id: 'one', name: 'One' }, readerArgs: '--page 4', readerInitialized: true };
-  const cleared = clearDeletedReaderDraft(editing, 'one', true);
-  assert.notEqual(cleared.reader.id, 'one');
-  assert.equal(cleared.reader.name, '');
-  assert.equal(cleared.readerArgs, '');
-  assert.equal(cleared.reader.isDefault, false);
-  assert.equal(clearDeletedReaderDraft(editing, 'other', true), editing);
-});
-
-void test('reader draft survives outside the Settings route', () => {
-  const store = createStore();
-  const initial = createInitialReaderDraft();
-  store.set(readerDraftAtom, { ...initial, reader: { ...initial.reader, name: 'Draft reader' } });
-
-  assert.equal(store.get(readerDraftAtom).reader.name, 'Draft reader');
-});
-
-void test('a late save reconciles against the current shared reader draft', () => {
-  const saved = { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true };
-  const submitted: ReaderDraft = {
-    reader: { ...saved, name: 'Submitted name' },
-    readerArgs: '',
-    readerInitialized: true,
-  };
-  const current: ReaderDraft = {
-    reader: { ...saved, name: 'Newer draft' },
-    readerArgs: '--newer',
-    readerInitialized: true,
-  };
-  const store = createStore();
-  store.set(readerDraftAtom, submitted);
-  store.set(readerDraftAtom, current);
-  store.set(readerDraftAtom, (latest) => reconcileReaderDraftAfterSave(latest, submitted, [saved], [{ ...saved, name: 'Submitted name' }]));
-  assert.deepEqual(store.get(readerDraftAtom), current);
-});
-
-void test('deleting the default promotes a newly selected clean draft', () => {
-  const previous = [
-    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
-    { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: false },
-  ];
-  const current: ReaderDraft = {
-    reader: { ...previous[1] },
-    readerArgs: '',
-    readerInitialized: true,
-  };
-  const afterDelete = [{ ...previous[1], isDefault: true }];
-  const store = createStore();
-  store.set(readerDraftAtom, { ...current, reader: previous[0] });
-  store.set(readerDraftAtom, current);
-  store.set(readerDraftAtom, (latest) => reconcileReaderDraftAfterSave(latest, { ...current, reader: previous[0] }, previous, afterDelete, 'a'));
-
-  const reconciled = store.get(readerDraftAtom);
-  assert.equal(reconciled.reader.id, 'b');
-  assert.equal(reconciled.reader.isDefault, true);
-});
-
-void test('deleting an unrelated reader preserves a dirty default toggle in the shared snapshot', () => {
+void test('a dirty selected default survives unrelated deletion and route restoration', () => {
   const previous = [
     { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: false },
     { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: false },
     { id: 'c', name: 'Reader C', mode: 'system' as const, args: [], isDefault: true },
   ];
-  const submitted: ReaderDraft = {
-    reader: { ...previous[0], isDefault: true },
-    readerArgs: '',
-    readerInitialized: true,
-  };
-  const current: ReaderDraft = { ...submitted, reader: { ...submitted.reader } };
-
+  const values: ReaderFormValues = { ...readerFormValuesForProfile(previous[0]), reader: { ...previous[0], isDefault: true } };
+  const snapshot: ReaderDraftSnapshot = { values, defaultFieldDirty: true };
   const store = createStore();
-  store.set(readerDraftAtom, current);
-  store.set(readerDraftAtom, (latest) => reconcileReaderDraftAfterSave(latest, submitted, previous, [previous[0], previous[2]], 'b'));
-  const reconciled = store.get(readerDraftAtom);
-  assert.equal(reconciled.reader.id, 'a');
-  assert.equal(reconciled.reader.isDefault, true);
+  store.set(readerDraftAtom, snapshot);
+
+  const afterDelete = deleteReaderProfiles(previous, 'b');
+  const reconciled = reconcileReaderSnapshotAfterSave(store.get(readerDraftAtom), values, afterDelete, 'delete', 'b');
+  store.set(readerDraftAtom, reconciled);
+  assert.equal(restoreReaderDraftSnapshot(store.get(readerDraftAtom)!, afterDelete).reader.isDefault, true);
+  assert.equal(store.get(readerDraftAtom)?.defaultFieldDirty, true);
 });
 
-void test('Set default overrides the earlier toggle and a later toggle keeps priority', () => {
+void test('a dirty default toggle survives implicit promotion after deleting the default', () => {
   const previous = [
-    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
-    { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: false },
+    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: false },
+    { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: true },
   ];
-  const edited: ReaderDraft = {
-    reader: { ...previous[0], name: 'Edited A', isDefault: false },
-    readerArgs: '--keep-this',
-    readerInitialized: true,
-  };
-  const explicitDefault = applyReaderListDefaultSelection(edited, 'a');
-  assert.equal(explicitDefault.reader.isDefault, true);
-  assert.equal(explicitDefault.reader.name, 'Edited A');
-  assert.equal(explicitDefault.readerArgs, '--keep-this');
-  assert.equal(applyReaderListDefaultSelection(edited, 'b'), edited);
+  const values = readerFormValuesForProfile(previous[0]);
+  const snapshot: ReaderDraftSnapshot = { values, defaultFieldDirty: true };
+  const promoted = deleteReaderProfiles(previous, 'b');
+  assert.equal(promoted[0].isDefault, true);
+  assert.equal(restoreReaderDraftSnapshot(snapshot, promoted).reader.isDefault, false);
+});
 
-  const submitted = explicitDefault;
-  const laterToggle: ReaderDraft = {
-    ...explicitDefault,
-    reader: { ...explicitDefault.reader, isDefault: false },
+void test('deleting the profile being edited clears its snapshot', () => {
+  const readers = [{ id: 'one', name: 'One', mode: 'system' as const, args: [], isDefault: true }];
+  const snapshot: ReaderDraftSnapshot = {
+    values: { ...readerFormValuesForProfile(readers[0]), readerArgs: '--page 4' },
+    defaultFieldDirty: true,
   };
-  const reconciled = reconcileReaderDraftAfterSave(laterToggle, submitted, previous, [previous[0], previous[1]]);
-  assert.equal(reconciled.reader.isDefault, false);
-  assert.equal(reconciled.reader.name, 'Edited A');
-  assert.equal(reconciled.readerArgs, '--keep-this');
+  const cleared = reconcileReaderSnapshotAfterSave(snapshot, snapshot.values, [], 'delete', 'one');
+  assert.notEqual(cleared?.values.reader.id, 'one');
+  assert.equal(cleared?.values.reader.name, '');
+  assert.equal(cleared?.values.reader.isDefault, true);
+  assert.equal(cleared?.defaultFieldDirty, false);
+});
+
+void test('the cross-route snapshot keeps form values without owning the live form', () => {
+  const store = createStore();
+  const values = createInitialReaderValues();
+  values.reader.name = 'Draft reader';
+  store.set(readerDraftAtom, { values, defaultFieldDirty: false });
+
+  assert.equal(store.get(readerDraftAtom)?.values.reader.name, 'Draft reader');
+});
+
+void test('a late save leaves a newer shared draft intact', () => {
+  const saved = { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true };
+  const submitted = readerFormValuesForProfile({ ...saved, name: 'Submitted name' });
+  const current: ReaderDraftSnapshot = {
+    values: { ...readerFormValuesForProfile(saved), reader: { ...saved, name: 'Newer draft' }, readerArgs: '--newer' },
+    defaultFieldDirty: false,
+  };
+  assert.equal(reconcileReaderSnapshotAfterSave(current, submitted, [{ ...saved, name: 'Submitted name' }], 'form'), current);
+});
+
+void test('a successful save rebaselines only the submitted snapshot', () => {
+  const saved = { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true };
+  const submitted = readerFormValuesForProfile({ ...saved, name: 'Edited A' });
+  const exact: ReaderDraftSnapshot = { values: submitted, defaultFieldDirty: true };
+  const updated = reconcileReaderSnapshotAfterSave(exact, submitted, [{ ...saved, name: 'Edited A' }], 'form');
+  assert.equal(updated?.defaultFieldDirty, false);
+  assert.equal(updated?.values.reader.name, 'Edited A');
+
+  const later: ReaderDraftSnapshot = { values: { ...submitted, reader: { ...submitted.reader, name: 'Later A' } }, defaultFieldDirty: true };
+  assert.equal(reconcileReaderSnapshotAfterSave(later, submitted, [{ ...saved, name: 'Edited A' }], 'form'), later);
+});
+
+void test('Set default on another row overrides the selected reader toggle and later edits win', () => {
+  const a = { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: false };
+  const b = { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: true };
+  const editedA: ReaderFormValues = {
+    ...readerFormValuesForProfile(a),
+    reader: { ...a, name: 'Edited A', isDefault: true },
+    readerArgs: '--keep-this',
+  };
+  const explicitB = applyReaderListDefaultSelection(editedA, 'b');
+  assert.equal(explicitB.reader.isDefault, false);
+  assert.equal(explicitB.reader.name, 'Edited A');
+  assert.equal(explicitB.readerArgs, '--keep-this');
+
+  const submitted = explicitB;
+  const newerText: ReaderDraftSnapshot = {
+    values: { ...explicitB, reader: { ...explicitB.reader, name: 'Later A' } },
+    defaultFieldDirty: true,
+  };
+  const reconciledAction = reconcileReaderSnapshotAfterSave(newerText, submitted, [a, b], 'default');
+  assert.equal(reconciledAction?.values.reader.name, 'Later A');
+  assert.equal(reconciledAction?.defaultFieldDirty, false);
+
+  const later: ReaderDraftSnapshot = {
+    values: { ...explicitB, reader: { ...explicitB.reader, isDefault: true, name: 'Later A' } },
+    defaultFieldDirty: true,
+  };
+  assert.equal(reconcileReaderSnapshotAfterSave(later, submitted, [a, { ...b, isDefault: true }], 'default'), later);
 });
 
 void test('a pending reader-list mutation remains countable after its observer unmounts', async () => {
@@ -187,47 +182,40 @@ void test('a pending reader-list mutation remains countable after its observer u
 });
 
 void test('a delayed picker merges its executable into edits to the selected reader', async () => {
-  const initial = createInitialReaderDraft();
+  const initial = createInitialReaderValues();
   const selectedReaderId = initial.reader.id;
-  let current: ReaderDraft = {
-    ...initial,
-    reader: { ...initial.reader, name: 'Original name', executable: '/old/reader' },
-    readerArgs: '--old-arg',
-    readerInitialized: true,
-  };
+  let current: ReaderDraftSnapshot = { values: initial, defaultFieldDirty: false };
   const picker = createPickerResponse();
   const pendingUpdate = picker.promise.then((executable) => applyExecutableSelection(current, selectedReaderId, executable));
 
   current = {
     ...current,
-    reader: { ...current.reader, name: 'Edited name' },
-    readerArgs: '--new-arg',
+    values: { ...current.values, reader: { ...current.values.reader, name: 'Edited name' }, readerArgs: '--new-arg' },
   };
   picker.resolve('/chosen/reader');
-  current = await pendingUpdate;
+  current = (await pendingUpdate)!;
 
-  assert.equal(current.reader.name, 'Edited name');
-  assert.equal(current.reader.executable, '/chosen/reader');
-  assert.equal(current.readerArgs, '--new-arg');
+  assert.equal(current.values.reader.name, 'Edited name');
+  assert.equal(current.values.reader.executable, '/chosen/reader');
+  assert.equal(current.values.readerArgs, '--new-arg');
 });
 
 void test('a delayed picker does not change a reader selected while the dialog was open', async () => {
-  const initial = createInitialReaderDraft();
+  const initial = createInitialReaderValues();
   const selectedReaderId = initial.reader.id;
-  let current = initial;
+  let current: ReaderDraftSnapshot = { values: initial, defaultFieldDirty: false };
   const picker = createPickerResponse();
   const pendingUpdate = picker.promise.then((executable) => applyExecutableSelection(current, selectedReaderId, executable));
 
   current = {
     ...current,
-    reader: { ...current.reader, id: 'another-reader', name: 'Other reader', executable: '/other/reader' },
-    readerArgs: '--other-arg',
+    values: { ...current.values, reader: { ...current.values.reader, id: 'another-reader', name: 'Other reader', executable: '/other/reader' }, readerArgs: '--other-arg' },
   };
   const selectedReaderDraft = current;
   picker.resolve('/chosen/reader');
-  current = await pendingUpdate;
+  current = (await pendingUpdate)!;
 
   assert.equal(current, selectedReaderDraft);
-  assert.equal(current.reader.id, 'another-reader');
-  assert.equal(current.reader.executable, '/other/reader');
+  assert.equal(current.values.reader.id, 'another-reader');
+  assert.equal(current.values.reader.executable, '/other/reader');
 });
