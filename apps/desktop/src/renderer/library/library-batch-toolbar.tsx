@@ -6,7 +6,7 @@ import { libraryCurrentFiltersAtom } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { useEntries } from '../api/books.js';
-import { useCancelEhJob, useEhJob, useStartEhJob } from '../api/eh-jobs.js';
+import { rejectedEhJobStartNotice, useCancelEhJob, useEhJob, useStartEhJob } from '../api/eh-jobs.js';
 
 export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }: { serverOrigin: string; connected: boolean; tokenConfigured: boolean }) {
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
@@ -22,6 +22,7 @@ export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }
   const entries = entriesQuery.data?.entries ?? [];
   const busy = Boolean(batchProgress?.running);
   const actionError = startJob.error ?? cancelJob.error;
+  const rejectedStart = startJob.data?.started === false ? rejectedEhJobStartNotice(startJob.data.error) : '';
   useEffect(() => {
     const jobId = job?.id ?? null;
     if (summaryJobId !== jobId) {
@@ -46,6 +47,7 @@ export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured }
         ? <Button type="button" variant="destructive" disabled={cancelJob.isPending || !job} onClick={() => job && cancelJob.mutate(job.id)}>Cancel batch</Button>
         : <Button type="button" disabled={!connected || !tokenConfigured || selectedIds.length === 0 || entriesQuery.isPlaceholderData || startJob.isPending} onClick={start}>Look up selected</Button>}
     </div>
+    {rejectedStart && <InlineNotice role="alert">{rejectedStart}</InlineNotice>}
     {actionError && <InlineNotice role="alert">Batch request failed: {actionError.message}</InlineNotice>}
     {batchProgress && !summaryDismissed && <BatchSummary progress={batchProgress} onDismiss={() => setSummaryDismissed(true)} />}
   </>;

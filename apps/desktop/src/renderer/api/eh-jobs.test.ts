@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { QueryClient } from '@tanstack/react-query';
-import { cancelEhJob, ehJobQueryKey, invalidateEhJobCachesOnce, startEhJob } from './eh-jobs.js';
+import { cancelEhJob, ehJobQueryKey, invalidateEhJobCachesOnce, rejectedEhJobStartNotice, startEhJob } from './eh-jobs.js';
 import { ehJobQueryOptions } from './eh-jobs.js';
 import { entriesQueryPrefix, entryDetailsQueryPrefix, tagsQueryKey } from './queries.js';
 import type { EhJob } from './eh-jobs.js';
@@ -22,7 +22,7 @@ void test('starts one server job with exactly the selected book IDs', async () =
     },
   } } });
   try {
-    assert.equal(await startEhJob(client, 'http://server-a', ['book-1', 'book-2']), job);
+    assert.deepEqual(await startEhJob(client, 'http://server-a', ['book-1', 'book-2']), { job, started: true });
     assert.deepEqual(calls, [['/api/eh/jobs', 'POST', { kind: 'lookup', entryIds: ['book-1', 'book-2'] }]]);
     assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });
     assert.notDeepEqual(ehJobQueryKey('http://server-a'), ehJobQueryKey('http://server-b'));
@@ -62,7 +62,9 @@ void test('recovers from a status-stripped 409 by fetching and attaching to the 
     },
   } } });
   try {
-    assert.equal(await startEhJob(client, 'http://server-a', ['book-1']), job);
+    const result = await startEhJob(client, 'http://server-a', ['book-1']);
+    assert.deepEqual(result, { job, started: false, error: 'an E-Hentai job is already running' });
+    assert.equal(rejectedEhJobStartNotice(result.error), 'Your selected books did not start (an E-Hentai job is already running). The running batch is shown.');
     assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
     assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });
   } finally {

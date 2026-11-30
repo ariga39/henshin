@@ -25,6 +25,12 @@ export type EhJob = {
   finishedAt?: number | null;
 };
 
+export type EhJobStartResult = { job: EhJob; started: true } | { job: EhJob; started: false; error: string };
+
+export function rejectedEhJobStartNotice(error: string): string {
+  return `Your selected books did not start (${error}). The running batch is shown.`;
+}
+
 export const ehJobQueryKey = (origin: string) => ['server', origin, 'eh-job'] as const;
 export const ehJobQueryOptions = (origin: string) => ({
   queryKey: ehJobQueryKey(origin),
@@ -34,14 +40,20 @@ export const ehJobQueryOptions = (origin: string) => ({
     query.state.data?.job?.status === 'running' ? 1000 : false,
 });
 
-export async function startEhJob(client: QueryClient, origin: string, entryIds: Array<string>): Promise<EhJob | null> {
+export async function startEhJob(client: QueryClient, origin: string, entryIds: Array<string>): Promise<EhJobStartResult> {
   try {
     const { job } = await window.henshin.request<{ job: EhJob }>('/api/eh/jobs', 'POST', { kind: 'lookup', entryIds });
     client.setQueryData(ehJobQueryKey(origin), { job });
-    return job;
+    return { job, started: true };
   } catch (error) {
     const current = await client.fetchQuery(ehJobQueryOptions(origin)).catch(() => null);
-    if (current?.job?.status === 'running') { return current.job; }
+    if (current?.job?.status === 'running') {
+      return {
+        job: current.job,
+        started: false,
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
     throw error;
   }
 }
