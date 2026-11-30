@@ -247,6 +247,37 @@ async fn mock_auto_lookup(
     (format!("http://{address}"), server)
 }
 
+async fn read_mock_request(stream: &mut tokio::net::TcpStream) -> String {
+    let mut request = Vec::new();
+    let mut chunk = [0; 2048];
+    loop {
+        let count = stream.read(&mut chunk).await.unwrap();
+        if count == 0 {
+            break;
+        }
+        request.extend_from_slice(&chunk[..count]);
+        let Some(end) = request
+            .windows(4)
+            .position(|window| window == b"\r\n\r\n")
+            .map(|position| position + 4)
+        else {
+            continue;
+        };
+        let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+        let length = headers
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("content-length: ")
+                    .and_then(|value| value.trim().parse::<usize>().ok())
+            })
+            .unwrap_or(0);
+        if request.len() >= end + length {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&request).into_owned()
+}
+
 async fn post_open(app: Router, body: &str) -> (StatusCode, Value) {
     let response = app
         .oneshot(
@@ -2795,6 +2826,185 @@ async fn cancelling_during_request_does_not_shorten_the_next_jobs_interval() {
     assert_eq!(second_done["status"], "completed");
     assert_eq!(second_done["processed"], 2);
     assert!(mock.await.unwrap() >= std::time::Duration::from_millis(900));
+}
+
+#[tokio::test]
+async fn lookup_job_cancellation_during_search_prevents_metadata_fetch() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (first_started_tx, first_started_rx) = tokio::sync::oneshot::channel();
+    let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
+    let mock = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let first_request = read_mock_request(&mut stream).await;
+        first_started_tx.send(()).unwrap();
+        release_first_rx.await.unwrap();
+        let body = "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>";
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+        let second_request = tokio::time::timeout(Duration::from_millis(250), listener.accept())
+            .await
+            .is_ok();
+        (first_request, second_request)
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+    state.eh = EhClient::new(&base, &base).unwrap();
+    {
+        let mut settings = state.eh_settings.lock().unwrap();
+        settings.interval = 0;
+        settings.search_gid = true;
+        settings.cookie_header = Some("ipb_member_id=4242; ipb_pass_hash=fictional-cancel".into());
+        settings.send_cookies_to_e_hentai = true;
+    }
+    {
+        let conn = state.db.lock().unwrap();
+        conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+            .unwrap();
+        seed_entry(&conn, "cancel", "root", "cancel [123].zip", "Cancel [123]");
+    }
+    let state = Arc::new(state);
+    let (status, started) = api(
+        router(state.clone()),
+        "POST",
+        "/api/eh/jobs",
+        Some(r#"{"kind":"lookup","entryIds":["cancel"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let job_id = started["job"]["id"].as_str().unwrap();
+    first_started_rx.await.unwrap();
+    let (cancel_status, _) = api(
+        router(state.clone()),
+        "POST",
+        &format!("/api/eh/jobs/{job_id}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(cancel_status, StatusCode::ACCEPTED);
+    release_first_tx.send(()).unwrap();
+    let job = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
+            if body["job"]["status"] != "running" {
+                break body["job"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(job["status"], "cancelled");
+    assert_eq!(job["processed"], 0);
+    let binding = state
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT eh_gid FROM versions WHERE book_id='cancel'",
+            [],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .unwrap();
+    assert_eq!(
+        binding, None,
+        "cancelled candidate must not create a binding"
+    );
+    let (first_request, second_request) = mock.await.unwrap();
+    assert!(
+        first_request
+            .to_ascii_lowercase()
+            .contains("cookie: ipb_member_id=4242; ipb_pass_hash=fictional-cancel; nw=1")
+    );
+    assert!(
+        !second_request,
+        "cancelled lookup must not fetch metadata for the candidate"
+    );
+}
+
+#[tokio::test]
+async fn lookup_job_uses_revoked_credentials_for_each_fallback_search() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (first_started_tx, first_started_rx) = tokio::sync::oneshot::channel();
+    let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
+    let mock = tokio::spawn(async move {
+        let mut first_started_tx = Some(first_started_tx);
+        let mut release_first_rx = Some(release_first_rx);
+        let mut requests = Vec::new();
+        for index in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_mock_request(&mut stream).await;
+            if index == 0 {
+                first_started_tx.take().unwrap().send(()).unwrap();
+                release_first_rx.take().unwrap().await.unwrap();
+            }
+            let body = "<html><body><div class='nohits'>No results found</div></body></html>";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            requests.push(request);
+        }
+        requests
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+    state.eh = EhClient::new(&base, &base).unwrap();
+    {
+        let mut settings = state.eh_settings.lock().unwrap();
+        settings.interval = 0;
+        settings.search_gid = true;
+        settings.cookie_header = Some("ipb_member_id=4242; ipb_pass_hash=fictional-revoked".into());
+        settings.send_cookies_to_e_hentai = true;
+    }
+    {
+        let conn = state.db.lock().unwrap();
+        conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+            .unwrap();
+        seed_entry(&conn, "revoke", "root", "revoke [123].zip", "Revoke [123]");
+    }
+    let state = Arc::new(state);
+    let (status, _) = api(
+        router(state.clone()),
+        "POST",
+        "/api/eh/jobs",
+        Some(r#"{"kind":"lookup","entryIds":["revoke"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    first_started_rx.await.unwrap();
+    {
+        let mut settings = state.eh_settings.lock().unwrap();
+        settings.cookie_header = None;
+        settings.send_cookies_to_e_hentai = false;
+    }
+    release_first_tx.send(()).unwrap();
+    let job = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
+            if body["job"]["status"] != "running" {
+                break body["job"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(job["status"], "completed");
+    assert_eq!(job["results"][0]["kind"], "no-match");
+    let requests = mock.await.unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[0]
+            .to_ascii_lowercase()
+            .contains("cookie: ipb_member_id=4242; ipb_pass_hash=fictional-revoked; nw=1")
+    );
+    assert!(!requests[1].to_ascii_lowercase().contains("cookie:"));
 }
 
 #[tokio::test]

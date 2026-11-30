@@ -44,15 +44,21 @@ pub(super) async fn eh_lookup(
     Path(id): Path<String>,
     Json(input): Json<EhLookupInput>,
 ) -> Response {
-    eh_lookup_with_settings(s, id, input, None).await
+    eh_lookup_with_settings(s, id, input, None, None).await
 }
 
 pub(super) async fn eh_lookup_job(
     state: Arc<AppState>,
     version_id: String,
     settings: EhSettings,
-) -> Response {
-    eh_lookup_with_settings(
+    job_id: String,
+) -> (Response, bool) {
+    let mut job = EhLookupJobContext {
+        state: state.clone(),
+        id: job_id,
+        cancelled: false,
+    };
+    let response = eh_lookup_with_settings(
         state,
         version_id,
         EhLookupInput {
@@ -63,8 +69,42 @@ pub(super) async fn eh_lookup_job(
             auto_bind: Some(true),
         },
         Some(settings),
+        Some(&mut job),
     )
-    .await
+    .await;
+    (response, job.cancelled)
+}
+
+struct EhLookupJobContext {
+    state: Arc<AppState>,
+    id: String,
+    cancelled: bool,
+}
+
+impl EhLookupJobContext {
+    fn before_upstream_request(&mut self) -> bool {
+        if super::eh_jobs::cancel_requested(&self.state, &self.id) {
+            self.cancelled = true;
+            return false;
+        }
+        true
+    }
+
+    fn current_search_credentials(&mut self) -> Result<Option<(Option<String>, bool)>, ()> {
+        if !self.before_upstream_request() {
+            return Ok(None);
+        }
+        self.state
+            .eh_settings
+            .lock()
+            .map(|settings| {
+                Some((
+                    settings.cookie_header.clone(),
+                    settings.send_cookies_to_e_hentai,
+                ))
+            })
+            .map_err(|_| ())
+    }
 }
 
 async fn eh_lookup_with_settings(
@@ -72,6 +112,7 @@ async fn eh_lookup_with_settings(
     id: String,
     input: EhLookupInput,
     settings_override: Option<EhSettings>,
+    mut job: Option<&mut EhLookupJobContext>,
 ) -> Response {
     let mode = input.mode.as_deref().unwrap_or("title");
     let settings_snapshot = if let Some(settings) = settings_override {
@@ -137,6 +178,12 @@ async fn eh_lookup_with_settings(
     };
     if mode == "auto" && input.auto_bind.unwrap_or(true) {
         if let Some(gallery) = existing_binding {
+            if job
+                .as_deref_mut()
+                .is_some_and(|job| !job.before_upstream_request())
+            {
+                return err(StatusCode::CONFLICT, "job cancelled");
+            }
             let result =
                 s.eh.gdata_with_options(
                     std::slice::from_ref(&gallery),
@@ -213,19 +260,42 @@ async fn eh_lookup_with_settings(
             settings_snapshot.include_expunged,
         ));
         for (search_mode, query, expunged) in queries {
+            let (search_cookie, send_cookies_to_e_hentai) = if let Some(job) = job.as_deref_mut() {
+                match job.current_search_credentials() {
+                    Ok(Some(credentials)) => credentials,
+                    Ok(None) => return err(StatusCode::CONFLICT, "job cancelled"),
+                    Err(()) => {
+                        return err(StatusCode::INTERNAL_SERVER_ERROR, "settings unavailable");
+                    }
+                }
+            } else {
+                (cookie.clone(), settings_snapshot.send_cookies_to_e_hentai)
+            };
+            if site == "exhentai.org" && search_cookie.is_none() {
+                return err(
+                    StatusCode::BAD_REQUEST,
+                    "ExHentai credentials are not configured. Configure login cookies before searching.",
+                );
+            }
             match s
                 .eh
                 .lookup(
                     &site,
-                    cookie.as_deref(),
+                    search_cookie.as_deref(),
                     search_mode,
                     &query,
                     expunged,
-                    settings_snapshot.send_cookies_to_e_hentai,
+                    send_cookies_to_e_hentai,
                 )
                 .await
             {
                 Ok(candidates) if !candidates.is_empty() => {
+                    if job
+                        .as_deref_mut()
+                        .is_some_and(|job| !job.before_upstream_request())
+                    {
+                        return err(StatusCode::CONFLICT, "job cancelled");
+                    }
                     if !input.auto_bind.unwrap_or(true) {
                         let entry = match entry_value(&s, &id) {
                             Ok(entry) => entry,
@@ -276,6 +346,12 @@ async fn eh_lookup_with_settings(
                             Err(error) => return entry_value_error_response(error),
                         };
                         return Json(json!({"mode":"auto","matchedBy":search_mode,"query":query,"entry":entry,"candidates":candidates,"autoBound":false,"bindingChanged":true})).into_response();
+                    }
+                    if job
+                        .as_deref_mut()
+                        .is_some_and(|job| !job.before_upstream_request())
+                    {
+                        return err(StatusCode::CONFLICT, "job cancelled");
                     }
                     let result =
                         s.eh.gdata_with_options(

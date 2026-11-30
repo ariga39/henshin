@@ -190,9 +190,17 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                         let title = displayed_title_for_version(&state, &version_id)
                             .unwrap_or_else(|| entry_id.clone());
                         set_current(&state, &id, entry_id, &title);
-                        let response =
-                            eh::eh_lookup_job(state.clone(), version_id.clone(), settings.clone())
-                                .await;
+                        let (response, cancelled) = eh::eh_lookup_job(
+                            state.clone(),
+                            version_id.clone(),
+                            settings.clone(),
+                            id.clone(),
+                        )
+                        .await;
+                        if cancelled {
+                            terminal = "cancelled";
+                            break;
+                        }
                         let status = response.status().as_u16();
                         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
                             .await
@@ -342,7 +350,7 @@ fn displayed_title_for_version(state: &AppState, version_id: &str) -> Option<Str
         .map(str::to_owned)
 }
 
-fn cancel_requested(state: &AppState, id: &str) -> bool {
+pub(super) fn cancel_requested(state: &AppState, id: &str) -> bool {
     state
         .eh_job
         .lock()
