@@ -264,6 +264,39 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn startup_skips_cleanup_when_covers_directory_is_a_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let target_covers_dir = temp.path().join("redirected-covers");
+        fs::create_dir(&target_covers_dir).unwrap();
+        let covers_dir = data_dir.join("covers");
+        symlink(&target_covers_dir, &covers_dir).unwrap();
+
+        let current_temp = target_covers_dir.join(".book-123-456.jpg.A1b2C3");
+        let legacy_temp =
+            target_covers_dir.join(".book-123-456.jpg.550e8400-e29b-41d4-a716-446655440000.tmp");
+        fs::write(&current_temp, b"current writer temp").unwrap();
+        fs::write(&legacy_temp, b"legacy writer temp").unwrap();
+
+        let state = AppState::open(data_dir.clone(), Some("secret".into())).unwrap();
+
+        let state_covers_dir = fs::canonicalize(&data_dir).unwrap().join("covers");
+        assert_eq!(state.covers_dir, state_covers_dir);
+        assert!(
+            fs::symlink_metadata(&state.covers_dir)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read(current_temp).unwrap(), b"current writer temp");
+        assert_eq!(fs::read(legacy_temp).unwrap(), b"legacy writer temp");
+    }
+
     #[test]
     fn data_directory_lock_is_exclusive_for_the_process_lifetime() {
         let temp = tempfile::tempdir().unwrap();

@@ -18,6 +18,15 @@ pub struct Cover {
 }
 
 pub fn clean_stale_cover_temps(covers_dir: &Path) {
+    match fs::symlink_metadata(covers_dir) {
+        Ok(metadata) if metadata.file_type().is_symlink() => return,
+        Ok(_) => {}
+        Err(error) => {
+            tracing::warn!(path = %covers_dir.display(), %error, "failed to inspect cover cache directory");
+            return;
+        }
+    }
+
     let entries = match fs::read_dir(covers_dir) {
         Ok(entries) => entries,
         Err(error) => {
