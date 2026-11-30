@@ -27,7 +27,7 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured, readers,
   const setOffset = useCallback((offset: number) => {
     const location = router.state.location;
     if (location.pathname !== '/library' || validateLibrarySearch(location.search).offset === offset) { return; }
-    changeSearch({ offset });
+    changeSearch({ offset }, true);
   }, [changeSearch, router]);
   return <main className="pt-6">
     <LibraryBatchToolbar serverOrigin={serverOrigin} connected={connected} tokenConfigured={tokenConfigured} search={search} />

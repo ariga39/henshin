@@ -50,7 +50,12 @@ export function LibrarySearchFilters({ serverOrigin, connected, search, location
     onChange({ ...galleryBindingFilters(selection), offset: 0 });
   };
   const applySearch = (value = searchText) => {
-    applyQuery(value);
+    const q = value.trim();
+    if (q === search.q) {
+      if (search.offset !== 0) { onChange({ q, offset: 0 }); }
+    } else {
+      applyQuery(q);
+    }
     searchEdit.current = null;
   };
 
