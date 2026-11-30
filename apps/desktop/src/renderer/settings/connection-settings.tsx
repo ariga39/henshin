@@ -68,10 +68,7 @@ export function ConnectionSettings() {
         if (!isCurrent()) { return; }
 
         setPhase('saving');
-        const saved = await window.henshin.saveConfig({
-          ...config,
-          connection: { url: submitted.connectionUrl, token: submitted.token },
-        });
+        const saved = await window.henshin.saveConnection({ url: submitted.connectionUrl, token: submitted.token });
 
         if (!sameServer) {
           resetLibraryBatchState(store);

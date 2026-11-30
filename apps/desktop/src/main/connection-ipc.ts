@@ -1,10 +1,10 @@
 import { connectionForSave } from './config.js';
 import type { DesktopConfig } from './config.js';
-import type { TestConnectionInput } from '../shared/ipc.js';
+import type { ConnectionInput } from '../shared/ipc.js';
 import { request } from './api.js';
 
 export function createConnectionIpcHandler(getConfig: () => DesktopConfig) {
-  return async (_event: unknown, candidate: TestConnectionInput) => {
+  return async (_event: unknown, candidate: ConnectionInput) => {
     const connection = connectionForSave(getConfig().connection, {
       url: candidate.url,
       token: candidate.token,
@@ -14,7 +14,7 @@ export function createConnectionIpcHandler(getConfig: () => DesktopConfig) {
 }
 
 export function registerConnectionIpcHandler(
-  ipcMain: { handle: (channel: string, listener: (_event: unknown, candidate: TestConnectionInput) => Promise<{ serverId: string; version: string }>) => void },
+  ipcMain: { handle: (channel: string, listener: (_event: unknown, candidate: ConnectionInput) => Promise<{ serverId: string; version: string }>) => void },
   getConfig: () => DesktopConfig,
 ): void {
   ipcMain.handle('connection:test', createConnectionIpcHandler(getConfig));

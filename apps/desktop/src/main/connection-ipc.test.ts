@@ -7,7 +7,9 @@ import { registerConnectionIpcHandler } from './connection-ipc.js';
 import { createConfigIpcHandlers } from './config-ipc.js';
 import { readConfig, writeConfig } from './config.js';
 
-void test('connection:test checks the candidate before config:save persists it', async () => {
+type HealthCallbacks = { markStarted?: () => void; release?: () => void };
+
+void test('connection health completes before connection:save preserves concurrent device config updates', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'henshin-connection-ipc-'));
   const previousFetch = globalThis.fetch;
   try {
@@ -18,11 +20,11 @@ void test('connection:test checks the candidate before config:save persists it',
     };
     await writeConfig(directory, initial);
     let config = await readConfig(directory);
-    const saveConfig = createConfigIpcHandlers(
+    const configHandlers = createConfigIpcHandlers(
       () => config,
       next => { config = next; },
       next => writeConfig(directory, next),
-    )['config:save'];
+    );
     let testConnection: ((_event: unknown, candidate: { url: string; token: string }) => Promise<{ serverId: string; version: string }>) | undefined;
     registerConnectionIpcHandler({
       handle: (channel, listener) => {
@@ -32,9 +34,17 @@ void test('connection:test checks the candidate before config:save persists it',
     }, () => config);
     assert.ok(testConnection);
     let responseStatus = 401;
+    let holdSuccessfulHealth = false;
+    const healthCallbacks: HealthCallbacks = {};
+    const healthStarted = new Promise<void>(resolve => { healthCallbacks.markStarted = resolve; });
+    const healthGate = new Promise<void>(resolve => { healthCallbacks.release = resolve; });
     let authorization = '';
     globalThis.fetch = (async (_input, init) => {
       authorization = new Headers(init?.headers).get('Authorization') ?? '';
+      if (holdSuccessfulHealth) {
+        healthCallbacks.markStarted?.();
+        await healthGate;
+      }
       return responseStatus === 200
         ? Response.json({ serverId: 'candidate', version: '1.2.3' })
         : Response.json({ error: 'Candidate rejected the bearer token.' }, { status: responseStatus });
@@ -63,15 +73,19 @@ void test('connection:test checks the candidate before config:save persists it',
     });
     assert.equal(authorization, 'Bearer saved-old-token');
 
-    await saveConfig({}, {
-      connection: { url: 'http://old.local/other-path', token: '' },
-      mappings: config.mappings,
-      readers: config.readers,
-    });
+    holdSuccessfulHealth = true;
+    const checking = testConnection({}, { url: 'http://old.local/other-path', token: '' });
+    await healthStarted;
+    const updatedReaders = [{ ...initial.readers[0], name: 'Changed during health check' }];
+    await configHandlers['reader:save']({}, updatedReaders);
+    healthCallbacks.release?.();
+    assert.deepEqual(await checking, { serverId: 'candidate', version: '1.2.3' });
+
+    await configHandlers['connection:save']({}, { url: 'http://old.local/other-path', token: '' });
     config = await readConfig(directory);
     assert.deepEqual(config.connection, { url: 'http://old.local/other-path', token: 'saved-old-token' });
     assert.deepEqual(config.mappings, initial.mappings);
-    assert.deepEqual(config.readers, initial.readers);
+    assert.deepEqual(config.readers, updatedReaders);
   } finally {
     globalThis.fetch = previousFetch;
     await rm(directory, { recursive: true, force: true });

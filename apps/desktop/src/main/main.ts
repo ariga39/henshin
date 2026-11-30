@@ -120,6 +120,7 @@ async function startApplication() {
   const configHandlers = createConfigIpcHandlers(() => config, next => { config = next; }, persist);
   ipcMain.handle('config:get', configHandlers['config:get']);
   ipcMain.handle('config:save', configHandlers['config:save']);
+  ipcMain.handle('connection:save', configHandlers['connection:save']);
   registerConnectionIpcHandler(ipcMain, () => config);
   ipcMain.handle('root:map', configHandlers['root:map']);
   ipcMain.handle('reader:save', configHandlers['reader:save']);
