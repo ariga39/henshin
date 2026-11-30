@@ -223,6 +223,49 @@ async fn mock_eh(responses: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
     (format!("http://{address}"), requests)
 }
 
+struct RateLimitState {
+    requests: Arc<Mutex<Vec<String>>>,
+    content_type: &'static str,
+    body: &'static str,
+}
+
+async fn rate_limit_response(
+    State(state): State<Arc<RateLimitState>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    state
+        .requests
+        .lock()
+        .unwrap()
+        .push(format!("{} {}", request.method(), request.uri()));
+    Response::builder()
+        .status(StatusCode::TOO_MANY_REQUESTS)
+        .header(header::CONTENT_TYPE, state.content_type)
+        .body(Body::from(state.body))
+        .unwrap()
+}
+
+async fn mock_rate_limited_response(
+    content_type: &'static str,
+    body: &'static str,
+) -> (String, Arc<Mutex<Vec<String>>>) {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let state = Arc::new(RateLimitState {
+        requests: requests.clone(),
+        content_type,
+        body,
+    });
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new()
+        .route("/", get(rate_limit_response).post(rate_limit_response))
+        .with_state(state);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{address}"), requests)
+}
+
 struct AutoLookupState {
     gdata_body: String,
     html_body: String,
@@ -813,6 +856,43 @@ async fn unbind_clears_only_one_version_and_auto_lookup_can_bind_it_again() {
 #[tokio::test]
 async fn automatic_lookup_falls_through_binds_first_result_and_manual_confirmation_changes_source()
 {
+    async fn respond(
+        State(requests): State<Arc<Mutex<Vec<String>>>>,
+        request: Request<Body>,
+    ) -> Response<Body> {
+        let (parts, body) = request.into_parts();
+        let body = to_bytes(body, usize::MAX).await.unwrap();
+        let captured = format!("{} {}", parts.method, parts.uri);
+        let (content_type, response_body) = if parts.method == Method::POST {
+            let payload: Value = serde_json::from_slice(&body).unwrap();
+            let item = &payload["gidlist"][0];
+            let gid = item[0].as_u64().unwrap();
+            let token = item[1].as_str().unwrap();
+            (
+                "application/json",
+                format!(
+                    r#"{{"gmetadata":[{{"gid":{gid},"token":"{token}","title":"English {gid}","title_jpn":"日本語 {gid}","category":"Manga","tags":["artist:Test"]}}]}}"#
+                ),
+            )
+        } else if parts.uri.to_string().contains("gid%3A123") {
+            (
+                "text/html",
+                "<a href='https://e-hentai.org/g/999/unrelated/'>unrelated</a><div class='itg'><a href='https://e-hentai.org/g/123/aa/'><div class='glink'>First actual result</div></a><a href='https://e-hentai.org/g/124/bb/'><div class='glink'>Second result</div></a></div>".into(),
+            )
+        } else {
+            (
+                "text/html",
+                "<div class='itg'><a href='https://e-hentai.org/g/456/cc/'><div class='glink'>Title result</div></a></div>".into(),
+            )
+        };
+        requests.lock().unwrap().push(captured);
+        Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, content_type)
+            .body(Body::from(response_body))
+            .unwrap()
+    }
+
     use tokio::net::TcpListener;
     let temp = tempfile::tempdir().unwrap();
     let library = temp.path().join("library");
@@ -820,64 +900,12 @@ async fn automatic_lookup_falls_through_binds_first_result_and_manual_confirmati
     std::fs::create_dir_all(&library).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let observed_server = observed.clone();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route("/", get(respond).post(respond))
+        .with_state(observed.clone());
     tokio::spawn(async move {
-        for _ in 0..9 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = Vec::new();
-            let mut buf = [0; 2048];
-            loop {
-                let count = stream.read(&mut buf).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&buf[..count]);
-                let Some(header_end) = request
-                    .windows(4)
-                    .position(|window| window == b"\r\n\r\n")
-                    .map(|pos| pos + 4)
-                else {
-                    continue;
-                };
-                let headers = String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
-                let content_length = headers
-                    .lines()
-                    .find_map(|line| {
-                        line.strip_prefix("content-length: ")
-                            .and_then(|n| n.trim().parse::<usize>().ok())
-                    })
-                    .unwrap_or(0);
-                if request.len() >= header_end + content_length {
-                    break;
-                }
-            }
-            let request_text = String::from_utf8_lossy(&request).into_owned();
-            observed_server.lock().unwrap().push(request_text.clone());
-            let is_post = request_text.starts_with("POST ");
-            let (content_type, body) = if is_post {
-                let body_at = request_text.find("\r\n\r\n").unwrap() + 4;
-                let payload: Value = serde_json::from_str(&request_text[body_at..]).unwrap();
-                let item = &payload["gidlist"][0];
-                let gid = item[0].as_u64().unwrap();
-                let token = item[1].as_str().unwrap();
-                (
-                    "application/json",
-                    format!(
-                        r#"{{"gmetadata":[{{"gid":{gid},"token":"{token}","title":"English {gid}","title_jpn":"日本語 {gid}","category":"Manga","tags":["artist:Test"]}}]}}"#
-                    ),
-                )
-            } else if request_text.contains("gid%3A123") {
-                ("text/html", "<a href='https://e-hentai.org/g/999/unrelated/'>unrelated</a><div class='itg'><a href='https://e-hentai.org/g/123/aa/'><div class='glink'>First actual result</div></a><a href='https://e-hentai.org/g/124/bb/'><div class='glink'>Second result</div></a></div>".into())
-            } else {
-                ("text/html", "<div class='itg'><a href='https://e-hentai.org/g/456/cc/'><div class='glink'>Title result</div></a></div>".into())
-            };
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
+        axum::serve(listener, app).await.unwrap();
     });
 
     let mut state = AppState::open(data, Some("secret".into())).unwrap();
@@ -965,6 +993,7 @@ async fn automatic_lookup_falls_through_binds_first_result_and_manual_confirmati
     assert_eq!(status, StatusCode::OK);
     assert_eq!(manuals["total"], 2);
     let requests = observed.lock().unwrap();
+    assert_eq!(requests.len(), 7);
     assert!(requests.iter().any(|request| request.contains("gid%3A123")));
     assert!(
         requests.iter().all(|request| !request.contains("f_shash")),
@@ -2698,17 +2727,7 @@ async fn lookup_job_preserves_match_kinds_when_metadata_errors_are_recorded() {
 
 #[tokio::test]
 async fn lookup_job_stops_after_explicit_rate_block_and_keeps_original_title() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let mock = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = [0; 4096];
-        let _ = stream.read(&mut request).await.unwrap();
-        stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await.unwrap();
-        tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept())
-            .await
-            .is_ok()
-    });
+    let (base, requests) = mock_rate_limited_response("text/html", "").await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -2751,7 +2770,9 @@ async fn lookup_job_stops_after_explicit_rate_block_and_keeps_original_title() {
     assert_eq!(job["results"][0]["kind"], "failed");
     assert_eq!(job["results"][0]["message"], "E-Hentai returned HTTP 429");
     assert_eq!(job["results"][0]["title"], "Original book title");
-    assert!(!mock.await.unwrap(), "the later book must not be requested");
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET "));
 }
 
 #[tokio::test]
@@ -3170,17 +3191,8 @@ async fn lookup_job_uses_revoked_credentials_for_each_fallback_search() {
 
 #[tokio::test]
 async fn refresh_job_records_an_explicit_block_and_stops_before_the_next_gallery() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let mock = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let mut request = [0; 4096];
-        let _ = stream.read(&mut request).await.unwrap();
-        stream.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"error\":\"ban\"}").await.unwrap();
-        tokio::time::timeout(std::time::Duration::from_millis(200), listener.accept())
-            .await
-            .is_ok()
-    });
+    let (base, requests) =
+        mock_rate_limited_response("application/json", r#"{"error":"ban"}"#).await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -3217,10 +3229,9 @@ async fn refresh_job_records_an_explicit_block_and_stops_before_the_next_gallery
     assert_eq!(job["status"], "blocked");
     assert_eq!(job["processed"], 1);
     assert_eq!(job["results"][0]["kind"], "failed");
-    assert!(
-        !mock.await.unwrap(),
-        "the later gallery must not be requested"
-    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("POST "));
 }
 
 #[tokio::test]

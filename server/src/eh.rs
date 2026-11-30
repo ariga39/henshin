@@ -580,7 +580,7 @@ fn parse_metadata(record: &GdataRecord, additional_tags: bool) -> Result<Metadat
 mod tests {
     use super::*;
     use axum::{
-        Router,
+        Json, Router,
         body::Body,
         extract::State,
         http::{HeaderMap, Method, Request, Response, StatusCode, Uri},
@@ -590,10 +590,7 @@ mod tests {
         collections::VecDeque,
         sync::{Arc, Mutex},
     };
-    use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
-        net::TcpListener,
-    };
+    use tokio::net::TcpListener;
 
     struct MockResponse {
         status: StatusCode,
@@ -1079,54 +1076,24 @@ mod tests {
 
     #[tokio::test]
     async fn gdata_sends_one_gallery_per_request() {
+        async fn capture_request(
+            State(requests): State<Arc<Mutex<Vec<Value>>>>,
+            Json(request): Json<Value>,
+        ) -> Json<Value> {
+            requests.lock().unwrap().push(request);
+            Json(serde_json::json!({"gmetadata": []}))
+        }
+
+        use axum::routing::post;
+
+        let requests = Arc::new(Mutex::new(Vec::new()));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let mock = tokio::spawn(async move {
-            let mut requests = Vec::new();
-            for _ in 0..26 {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut request = Vec::new();
-                let mut chunk = [0; 2048];
-                loop {
-                    let count = stream.read(&mut chunk).await.unwrap();
-                    if count == 0 {
-                        break;
-                    }
-                    request.extend_from_slice(&chunk[..count]);
-                    let Some(header_end) = request
-                        .windows(4)
-                        .position(|window| window == b"\r\n\r\n")
-                        .map(|pos| pos + 4)
-                    else {
-                        continue;
-                    };
-                    let headers =
-                        String::from_utf8_lossy(&request[..header_end]).to_ascii_lowercase();
-                    let content_length = headers
-                        .lines()
-                        .find_map(|line| {
-                            line.strip_prefix("content-length: ")
-                                .and_then(|length| length.trim().parse::<usize>().ok())
-                        })
-                        .unwrap_or(0);
-                    if request.len() >= header_end + content_length {
-                        break;
-                    }
-                }
-                let header_end = request
-                    .windows(4)
-                    .position(|window| window == b"\r\n\r\n")
-                    .unwrap()
-                    + 4;
-                requests.push(serde_json::from_slice::<Value>(&request[header_end..]).unwrap());
-                let body = r#"{"gmetadata":[]}"#;
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                stream.write_all(response.as_bytes()).await.unwrap();
-            }
-            requests
+        let app = Router::new()
+            .route("/", post(capture_request))
+            .with_state(requests.clone());
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
         });
         let base = format!("http://{address}");
         let client = EhClient::new("https://e-hentai.org", &base).unwrap();
@@ -1140,7 +1107,7 @@ mod tests {
         let results = client.gdata(&galleries).await;
         assert_eq!(results.len(), 26);
         assert!(results.iter().all(Result::is_err));
-        let requests = mock.await.unwrap();
+        let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 26);
         for (request, expected_gid) in requests.iter().zip(1..=26) {
             let gidlist = request["gidlist"].as_array().unwrap();
