@@ -7,6 +7,8 @@ import type { NewRootDraft, RootEditDraft } from '../roots-scans/root-state.js';
 
 export { rootsQueryOptions, scansQueryOptions } from './queries.js';
 
+export const rootsMutationKey = (origin: string) => ['server', origin, 'roots', 'mutation'] as const;
+
 export function useRoots(origin: string, enabled = Boolean(origin)) {
   return useQuery({ ...rootsQueryOptions(origin), enabled: enabled && Boolean(origin) });
 }
@@ -29,6 +31,7 @@ export function useRootMutation(origin: string) {
     completion: { kind: 'add'; draft: NewRootDraft } | { kind: 'edit'; draft: RootEditDraft } | { kind: 'remove' };
   };
   return useMutation({
+    mutationKey: rootsMutationKey(origin),
     mutationFn: ({ id, method, body }: Variables) =>
       window.henshin.request(id ? `/api/roots/${encodeURIComponent(id)}` : '/api/roots', method, body),
     onSuccess: async (_result, variables) => {
