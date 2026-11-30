@@ -48,13 +48,6 @@ export function readerFormValuesEqual(left: ReaderFormValues, right: ReaderFormV
     && left.readerArgs === right.readerArgs;
 }
 
-export function applyReaderListDefaultSelection(current: ReaderFormValues, readerId: string): ReaderFormValues {
-  return {
-    ...current,
-    reader: { ...current.reader, isDefault: current.reader.id === readerId },
-  };
-}
-
 export function applyExecutableSelection(current: ReaderFormValues, selectedReaderId: string, executable: string): ReaderFormValues {
   if (current.reader.id !== selectedReaderId) { return current; }
   return { ...current, reader: { ...current.reader, executable } };
@@ -77,14 +70,13 @@ export function reconcileReaderFormAfterListWrite(
   }
 
   const saved = write.readers.find((reader) => reader.id === current.reader.id);
-  const sameDefaultAsSubmission = current.reader.isDefault === write.submittedDraft.reader.isDefault;
-  const explicitDefault = write.action === 'default';
-  const cleanSiblingDelete = write.action === 'delete'
-    && current.reader.id !== write.deletedReaderId
-    && !write.submittedDefaultDirty
-    && !currentDefaultDirty;
-  const sameProfileSave = write.action === 'form';
-  if (saved && ((sameDefaultAsSubmission && (explicitDefault || sameProfileSave)) || cleanSiblingDelete)) {
+  const sameProfile = current.reader.id === write.submittedDraft.reader.id;
+  const canReconcileDefault = sameProfile
+    ? write.action === 'delete'
+      ? !write.submittedDefaultDirty && !currentDefaultDirty
+      : current.reader.isDefault === write.submittedDraft.reader.isDefault
+    : !currentDefaultDirty;
+  if (saved && canReconcileDefault) {
     return {
       values: { ...current, reader: { ...current.reader, isDefault: saved.isDefault } },
       resetBaseline: false,

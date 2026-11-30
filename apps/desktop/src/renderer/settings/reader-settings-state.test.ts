@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyExecutableSelection, applyReaderListDefaultSelection, createInitialReaderValues, deleteReaderProfiles, readerFormValuesForProfile, readerValidationError, reconcileReaderFormAfterListWrite, upsertReaderProfile } from './reader-settings-state.js';
+import { applyExecutableSelection, createInitialReaderValues, deleteReaderProfiles, readerFormValuesForProfile, readerValidationError, reconcileReaderFormAfterListWrite, upsertReaderProfile } from './reader-settings-state.js';
 import type { ReaderFormValues, ReaderListWrite } from './reader-settings-state.js';
 
 function deferred<T>() {
@@ -83,6 +83,48 @@ void test('a clean selected default adopts promotion while preserving newer text
   ]);
 });
 
+void test('a clean different selection adopts an explicit default from another reader write', () => {
+  const readers = [
+    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
+    { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: false },
+  ];
+  const submitted = readerFormValuesForProfile(readers[0]);
+  const current = readerFormValuesForProfile(readers[1]);
+  const write: ReaderListWrite = {
+    readers: readers.map((reader) => ({ ...reader, isDefault: reader.id === 'b' })),
+    submittedDraft: submitted,
+    submittedDefaultDirty: false,
+    action: 'default',
+  };
+
+  const result = reconcileReaderFormAfterListWrite(current, false, write);
+
+  assert.equal(result.values.reader.id, 'b');
+  assert.equal(result.values.reader.isDefault, true);
+  assert.equal(result.rebaseDefault, true);
+});
+
+void test('a dirty default on a different selection wins over a form save response', () => {
+  const readers = [
+    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
+    { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: false },
+  ];
+  const submitted = readerFormValuesForProfile(readers[0]);
+  const selected = readerFormValuesForProfile(readers[1]);
+  const current = { ...selected, reader: { ...selected.reader, isDefault: true } };
+  const write: ReaderListWrite = {
+    readers,
+    submittedDraft: submitted,
+    submittedDefaultDirty: false,
+    action: 'form',
+  };
+
+  const result = reconcileReaderFormAfterListWrite(current, true, write);
+
+  assert.equal(result.values.reader.isDefault, true);
+  assert.equal(result.rebaseDefault, false);
+});
+
 void test('deleting another reader preserves a dirty default toggle', () => {
   const readers = [
     { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: false },
@@ -141,29 +183,25 @@ void test('a successful form save resets only when the current values still matc
   assert.equal(result.resetBaseline, false);
 });
 
-void test('Set default overrides the edited reader toggle while keeping other values', () => {
+void test('Set default overrides the submitted toggle while keeping later text edits', () => {
   const a = { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: false };
   const b = { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: true };
-  const editedA: ReaderFormValues = {
+  const submitted: ReaderFormValues = {
     ...readerFormValuesForProfile(a),
     reader: { ...a, name: 'Edited A', isDefault: true },
     readerArgs: '--keep-this',
   };
-  const selected = applyReaderListDefaultSelection(editedA, 'b');
-  assert.equal(selected.reader.isDefault, false);
-  assert.equal(selected.reader.name, 'Edited A');
-  assert.equal(selected.readerArgs, '--keep-this');
-
   const write: ReaderListWrite = {
     readers: [a, b],
-    submittedDraft: selected,
+    submittedDraft: submitted,
     submittedDefaultDirty: true,
     action: 'default',
   };
-  const newer = { ...selected, reader: { ...selected.reader, name: 'Later A' } };
+  const newer = { ...submitted, reader: { ...submitted.reader, name: 'Later A' } };
   const result = reconcileReaderFormAfterListWrite(newer, true, write);
   assert.equal(result.values.reader.name, 'Later A');
   assert.equal(result.values.reader.isDefault, false);
+  assert.equal(result.values.readerArgs, '--keep-this');
   assert.equal(result.rebaseDefault, true);
 });
 
