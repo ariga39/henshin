@@ -48,7 +48,11 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const EmptyInputDoesNotFetchTags: Story = {};
+export const EmptyInputDoesNotFetchTags: Story = {
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByRole('textbox', { name: 'Search titles and filenames' })).toBeVisible();
+  },
+};
 
 export const SuggestionPopoverUsesThemeTokens: Story = {
   play: async ({ canvasElement }) => {

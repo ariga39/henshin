@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { useRefreshServer, useRoots } from '../api/roots.js';
@@ -7,39 +7,58 @@ import type { GalleryBindingFilter } from '../domain/library-state.js';
 import { LibraryTagFilter } from './library-tag-filter.js';
 import type { LibrarySearch } from './library-search.js';
 
-export function LibrarySearchFilters({ serverOrigin, connected, search, locationKey, onChange }: {
-  serverOrigin: string; connected: boolean; search: LibrarySearch; locationKey?: string; onChange: (next: Partial<LibrarySearch>, replace?: boolean) => void;
+export function LibrarySearchFilters({ serverOrigin, connected, search, locationKey, historyTraversalKey, onChange }: {
+  serverOrigin: string; connected: boolean; search: LibrarySearch; locationKey?: string; historyTraversalKey?: string; onChange: (next: Partial<LibrarySearch>, replace?: boolean) => void;
 }) {
-  const [draftSearch, setDraftSearch] = useState({ appliedQuery: search.q, value: search.q, locationKey: locationKey ?? '' });
-  if (draftSearch.locationKey !== locationKey) {
-    setDraftSearch(draftSearch.appliedQuery === search.q
-      ? { ...draftSearch, locationKey: locationKey ?? '' }
-      : { appliedQuery: search.q, value: search.q, locationKey: locationKey ?? '' });
+  const currentLocationKey = locationKey ?? '';
+  const searchEdit = useRef<{ committed: boolean } | null>(null);
+  const [draftSearch, setDraftSearch] = useState({ appliedQuery: search.q, value: search.q, locationKey: currentLocationKey });
+  if (draftSearch.locationKey !== currentLocationKey) {
+    setDraftSearch(historyTraversalKey === currentLocationKey || draftSearch.appliedQuery !== search.q
+      ? { appliedQuery: search.q, value: search.q, locationKey: currentLocationKey }
+      : { ...draftSearch, locationKey: currentLocationKey });
   }
   const searchText = draftSearch.appliedQuery === search.q ? draftSearch.value : search.q;
-  const setSearchText = (value: string) => setDraftSearch({ appliedQuery: search.q, value, locationKey: locationKey ?? '' });
+  const setSearchText = (value: string) => {
+    searchEdit.current ??= { committed: false };
+    setDraftSearch({ appliedQuery: search.q, value, locationKey: currentLocationKey });
+  };
   const [composing, setComposing] = useState(false);
   const rootsQuery = useRoots(serverOrigin, connected);
   const refreshServer = useRefreshServer(serverOrigin);
+  const applyQuery = useCallback((value: string) => {
+    const q = value.trim();
+    if (q === search.q) { return; }
+    const replace = searchEdit.current?.committed ?? false;
+    if (searchEdit.current) { searchEdit.current.committed = true; }
+    onChange({ q, offset: 0 }, replace);
+  }, [onChange, search.q]);
+
+  useEffect(() => {
+    if (historyTraversalKey === currentLocationKey) { searchEdit.current = null; }
+  }, [currentLocationKey, historyTraversalKey]);
 
   useEffect(() => {
     if (composing) { return; }
     const timer = setTimeout(() => {
-      const q = searchText.trim();
-      if (q !== search.q) { onChange({ q, offset: 0 }, true); }
+      applyQuery(searchText);
     }, 200);
     return () => clearTimeout(timer);
-  }, [search.q, searchText, composing, onChange]);
+  }, [applyQuery, searchText, composing]);
 
   const applyGalleryBindingFilter = (selection: GalleryBindingFilter) => {
     onChange({ ...galleryBindingFilters(selection), offset: 0 });
   };
-  const applySearch = (value = searchText) => onChange({ q: value.trim(), offset: 0 });
+  const applySearch = (value = searchText) => {
+    applyQuery(value);
+    searchEdit.current = null;
+  };
 
   return <div className="mb-[18px]">
     <form className="mb-[10px] flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); applySearch(); }}>
       <Input className="min-w-[180px] flex-1" aria-label="Search titles and filenames" placeholder="Search titles and filenames" value={searchText}
         onChange={(event) => setSearchText(event.target.value)}
+        onBlur={() => { searchEdit.current = null; }}
         onCompositionStart={() => setComposing(true)} onCompositionEnd={(event) => { const value = event.currentTarget.value; setComposing(false); setSearchText(value); applySearch(value); }}
         onKeyDown={(event) => { if (event.key === 'Enter' && (composing || event.nativeEvent.isComposing)) { event.preventDefault(); return; } if (event.key === 'Enter') { event.preventDefault(); applySearch(); } }} />
       <Button type="submit">Search</Button>
