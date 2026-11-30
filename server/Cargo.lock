@@ -619,6 +619,7 @@ dependencies = [
  "hex",
  "html-escape",
  "image",
+ "rand 0.10.4",
  "reqwest",
  "ring",
  "rusqlite",
