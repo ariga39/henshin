@@ -1,9 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createStore, Provider } from 'jotai';
+import { createStore, Provider, useAtomValue } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
+import { expect, userEvent, within } from 'storybook/test';
 import { BookDetailFiles } from './book-detail-files.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
+import { selectedVersionIdAtom } from './book-detail-state.js';
 import type { LibraryEntry } from '../api/queries.js';
 import type { ReaderProfile } from '../../shared/ipc.js';
 
@@ -33,10 +35,18 @@ const readers: Array<ReaderProfile> = [{ id: 'reader-1', name: 'Sample reader', 
 activateBookSelection(store, 'http://storybook.invalid', book.id);
 activateBookVersion(store, 'http://storybook.invalid', book.id, first.versionId);
 
+function InteractiveFilesStory() {
+  const selectedVersionId = useAtomValue(selectedVersionIdAtom);
+  const selectedVersion = [first, second].find((item) => item.versionId === selectedVersionId) ?? first;
+  return <>
+    <BookDetailFiles origin="http://storybook.invalid" connected={false} book={book} version={selectedVersion} versions={[first, second]} readers={readers} />
+    <output aria-label="Selected version ID">{selectedVersionId}</output>
+  </>;
+}
+
 const meta = {
   title: 'Library/Book detail/Files and reader',
-  component: BookDetailFiles,
-  args: { origin: 'http://storybook.invalid', connected: false, book, version: first, versions: [first, second], readers },
+  component: InteractiveFilesStory,
   decorators: [(Story: () => ReactNode) => (
     <QueryClientProvider client={queryClient}>
       <Provider store={store}><Story /></Provider>
@@ -46,4 +56,21 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const VersionHistoryAndReader: Story = {};
+export const VersionHistoryAndReader: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const version = canvas.getByRole('combobox', { name: 'File version' });
+    await userEvent.click(version);
+    await userEvent.click(await within(document.body).findByRole('option', { name: /older scan/ }));
+    await expect(canvas.getByLabelText('Selected version ID')).toHaveTextContent('version-older');
+    await expect(version).toHaveTextContent(/older scan/);
+
+    const reader = canvas.getByRole('combobox', { name: 'Reader' });
+    await userEvent.click(reader);
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'Sample reader' }));
+    await expect(reader).toHaveTextContent('Sample reader');
+    await userEvent.click(reader);
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'Default reader' }));
+    await expect(reader).toHaveTextContent('Default reader');
+  },
+};
