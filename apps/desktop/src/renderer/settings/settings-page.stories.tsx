@@ -105,7 +105,8 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
     });
     store.set(readerDraftAtom, {
       values: { reader, readerArgs: reader.args.join('\n') },
-      defaultFieldDirty: false,
+      defaultValues: { reader, readerArgs: reader.args.join('\n') },
+      dirtyFields: [],
     });
     return { queryClient, store };
   }, [scenario]);

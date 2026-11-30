@@ -1,7 +1,7 @@
 import { useForm, useStore } from '@tanstack/react-form';
 import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom, useStore as useAtomStore } from 'jotai';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
-import { applyExecutableSelection, applyReaderListDefaultSelection, createInitialReaderValues, createNewReaderValues, deleteReaderProfiles, readerDraftAtom, readerFormValuesEqual, readerFormValuesForProfile, readerListMutationKey, readerValidationError, reconcileReaderSnapshotAfterSave, restoreReaderDraftSnapshot, upsertReaderProfile } from './reader-settings-state.js';
+import { applyExecutableSelection, applyReaderListDefaultSelection, createInitialReaderValues, deleteReaderProfiles, readerDraftAtom, readerFormFieldNames, readerFormValuesEqual, readerFormValuesForProfile, readerListMutationKey, readerValidationError, reconcileReaderSnapshotAfterSave, restoreReaderDraftSnapshot, upsertReaderProfile } from './reader-settings-state.js';
 import type { ReaderFormValues } from './reader-settings-state.js';
 import { errorMessage, Field, Check } from './settings-common.js';
 
@@ -29,9 +29,9 @@ export function ReaderSettings({ className }: { className?: string }) {
   const configStatus = useAtomValue(desktopConfigStatusAtom);
   const setConfig = useSetAtom(desktopConfigAtom);
   const atomStore = useAtomStore();
-  const [formDefaults, setFormDefaults] = useState(() => draft
-    ? restoreReaderDraftSnapshot(draft, config.readers)
-    : createInitialReaderValues(config.readers));
+  const [snapshotAtMount] = useState(() => draft);
+  const [initialSnapshot] = useState(() => snapshotAtMount ? restoreReaderDraftSnapshot(snapshotAtMount, config.readers) : null);
+  const [formDefaults, setFormDefaults] = useState(() => initialSnapshot?.defaultValues ?? createInitialReaderValues(config.readers));
   const isReaderWritePending = useIsMutating({ mutationKey: readerListMutationKey }) > 0;
   const form = useForm({
     defaultValues: formDefaults,
@@ -48,9 +48,11 @@ export function ReaderSettings({ className }: { className?: string }) {
       };
       setMessage('');
       try {
+        const current = atomStore.get(readerDraftAtom);
         setDraft({
           values: value,
-          defaultFieldDirty: form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
+          defaultValues: current?.values.reader.id === value.reader.id ? current.defaultValues : formDefaults,
+          dirtyFields: readerFormFieldNames.filter((name) => form.getFieldMeta(name)?.isDirty),
         });
         await saveMutation.mutateAsync({
           readers: upsertReaderProfile(config.readers, saved),
@@ -62,12 +64,22 @@ export function ReaderSettings({ className }: { className?: string }) {
       }
     },
   });
+  const restoreFormSnapshot = (snapshot: NonNullable<typeof initialSnapshot>) => {
+    form.update({ ...form.options, defaultValues: snapshot.defaultValues });
+    setFormDefaults(snapshot.defaultValues);
+    form.reset(snapshot.defaultValues);
+    form.reset(snapshot.values, { keepDefaultValues: true });
+    for (const name of readerFormFieldNames) {
+      form.setFieldMeta(name, (meta) => ({ ...meta, isDirty: snapshot.dirtyFields.includes(name) }));
+    }
+  };
   const resetForm = (values: ReaderFormValues) => {
-    setFormDefaults(values);
-    form.reset(values);
+    const snapshot = { values, defaultValues: values, dirtyFields: [] };
+    restoreFormSnapshot(snapshot);
+    setDraft(snapshot);
   };
   const values = useStore(form.baseStore, (state) => state.values);
-  const isDefaultFieldDirty = useStore(form.baseStore, (state) => state.fieldMetaBase['reader.isDefault']?.isDirty ?? false);
+  const dirtyFieldsKey = useStore(form.baseStore, (state) => readerFormFieldNames.filter((name) => state.fieldMetaBase[name]?.isDirty).join('|'));
   const isFormDirty = useStore(form.store, (state) => state.isDirty);
 
   const saveMutation = useMutation({
@@ -75,55 +87,19 @@ export function ReaderSettings({ className }: { className?: string }) {
     mutationFn: ({ readers }: ReaderListWrite) => window.henshin.saveReaders(readers),
     onSuccess: (readers, variables) => {
       const currentSnapshot = atomStore.get(readerDraftAtom);
-      const snapshotMatchesSubmission = currentSnapshot !== null
-        && readerFormValuesEqual(currentSnapshot.values, variables.submittedDraft);
-      setConfig((current) => ({ ...current, readers }));
-      setDraft((current) => reconcileReaderSnapshotAfterSave(
-        current,
+      const nextSnapshot = reconcileReaderSnapshotAfterSave(
+        currentSnapshot,
         variables.submittedDraft,
         readers,
         variables.action,
         variables.deletedReaderId,
-      ));
-      if (variables.action === 'delete' && form.state.values.reader.id === variables.deletedReaderId) {
-        const fresh = createNewReaderValues(readers.length === 0);
-        resetForm(fresh);
-        setDraft({ values: fresh, defaultFieldDirty: false });
-      }
-      if (variables.action === 'form' && variables.submittedDraft
-        && readerFormValuesEqual(form.state.values, variables.submittedDraft)
-        && snapshotMatchesSubmission) {
-        const savedReader = readers.find((reader) => reader.id === variables.submittedDraft.reader.id);
-        if (savedReader) {
-          const baseline = readerFormValuesForProfile(savedReader);
-          resetForm(baseline);
-          setDraft((current) => current && readerFormValuesEqual(current.values, variables.submittedDraft)
-            ? { values: baseline, defaultFieldDirty: false }
-            : current);
-        }
-      } else if (variables.action === 'default' && variables.submittedDraft
-        && form.state.values.reader.id === variables.submittedDraft.reader.id
-        && form.state.values.reader.isDefault === variables.submittedDraft.reader.isDefault
-        && currentSnapshot?.values.reader.id === variables.submittedDraft.reader.id
-        && currentSnapshot.values.reader.isDefault === variables.submittedDraft.reader.isDefault) {
-        const defaults = formDefaults;
-        const nextDefaults = { ...defaults, reader: { ...defaults.reader, isDefault: variables.submittedDraft.reader.isDefault } };
-        setFormDefaults(nextDefaults);
-        form.update({
-          ...form.options,
-          defaultValues: nextDefaults,
-        });
-        form.setFieldMeta('reader.isDefault', (meta) => ({ ...meta, isDirty: false }));
-      } else if (variables.action !== 'form') {
-        const savedReader = readers.find((reader) => reader.id === form.state.values.reader.id);
-        if (savedReader && !isDefaultFieldDirty && form.state.values.reader.isDefault !== savedReader.isDefault) {
-          form.setFieldValue('reader.isDefault', savedReader.isDefault, { dontUpdateMeta: true });
-          const defaults = formDefaults;
-          const nextDefaults = { ...defaults, reader: { ...defaults.reader, isDefault: savedReader.isDefault } };
-          setFormDefaults(nextDefaults);
-          form.update({ ...form.options, defaultValues: nextDefaults });
-          form.setFieldMeta('reader.isDefault', (meta) => ({ ...meta, isDirty: false }));
-        }
+      );
+      setConfig((current) => ({ ...current, readers }));
+      setDraft(nextSnapshot);
+      if (currentSnapshot && nextSnapshot
+        && form.state.values.reader.id === currentSnapshot.values.reader.id
+        && nextSnapshot !== currentSnapshot) {
+        restoreFormSnapshot(nextSnapshot);
       }
       setNotice('Reader settings saved on this device.');
       setMessage(variables.deletedReaderId ? 'Reader deleted.' : 'Reader saved.');
@@ -136,38 +112,51 @@ export function ReaderSettings({ className }: { className?: string }) {
   });
 
   useEffect(() => {
+    if (!initialSnapshot) { return; }
+    // Restore the serialized route draft once; Form owns subsequent field metadata.
+    form.update({ ...form.options, defaultValues: initialSnapshot.defaultValues });
+    form.reset(initialSnapshot.defaultValues);
+    form.reset(initialSnapshot.values, { keepDefaultValues: true });
+    for (const name of readerFormFieldNames) {
+      form.setFieldMeta(name, (meta) => ({ ...meta, isDirty: initialSnapshot.dirtyFields.includes(name) }));
+    }
+    if (snapshotAtMount) {
+      setDraft((current) => current && readerFormValuesEqual(current.values, snapshotAtMount.values) ? initialSnapshot : current);
+    }
+  }, [form, initialSnapshot, setDraft, snapshotAtMount]);
+
+  const isInitialSnapshotWrite = useRef(true);
+  useEffect(() => {
+    if (isInitialSnapshotWrite.current) {
+      isInitialSnapshotWrite.current = false;
+      return;
+    }
+    const dirtyFields = readerFormFieldNames.filter((name) => dirtyFieldsKey.split('|').includes(name));
+    setDraft((current) => {
+      if (current && current.values.reader.id !== values.reader.id) { return current; }
+      if (current && readerFormValuesEqual(current.values, values) && current.dirtyFields.join('|') === dirtyFieldsKey) { return current; }
+      return { values, defaultValues: current?.defaultValues ?? formDefaults, dirtyFields };
+    });
+  }, [dirtyFieldsKey, formDefaults, setDraft, values]);
+
+  useEffect(() => {
     if (configStatus !== 'ready' || draft || !config.readers.length || isFormDirty) { return; }
     const initial = createInitialReaderValues(config.readers);
     // Hydrate the Form baseline from the saved device config before creating its route snapshot.
+    form.update({ ...form.options, defaultValues: initial });
     // oxlint-disable-next-line react/set-state-in-effect
     setFormDefaults(initial);
     form.reset(initial);
-    setDraft({ values: initial, defaultFieldDirty: false });
+    setDraft({ values: initial, defaultValues: initial, dirtyFields: [] });
   }, [config.readers, configStatus, draft, form, isFormDirty, setDraft]);
-
-  useEffect(() => {
-    if (!draft && !isFormDirty && configStatus !== 'ready') { return; }
-    if (!draft && !isFormDirty && config.readers.length) { return; }
-    setDraft((current) => {
-      const next = { values, defaultFieldDirty: isDefaultFieldDirty };
-      if (current && readerFormValuesEqual(current.values, values) && current.defaultFieldDirty === next.defaultFieldDirty) { return current; }
-      return next;
-    });
-  }, [config.readers.length, configStatus, draft, isDefaultFieldDirty, isFormDirty, setDraft, values]);
-
-  useEffect(() => {
-    if (draft?.defaultFieldDirty === undefined) { return; }
-    const current = form.getFieldMeta('reader.isDefault')?.isDirty ?? false;
-    if (current !== draft.defaultFieldDirty) {
-      form.setFieldMeta('reader.isDefault', (meta) => ({ ...meta, isDirty: draft.defaultFieldDirty }));
-    }
-  }, [draft?.defaultFieldDirty, form]);
 
   const saveList = (readers: Array<ReaderProfile>, action: 'default' | 'delete', deletedReaderId?: string) => {
     const submittedDraft = form.state.values;
+    const current = atomStore.get(readerDraftAtom);
     setDraft({
       values: submittedDraft,
-      defaultFieldDirty: form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
+      defaultValues: current?.values.reader.id === submittedDraft.reader.id ? current.defaultValues : formDefaults,
+      dirtyFields: readerFormFieldNames.filter((name) => form.getFieldMeta(name)?.isDirty),
     });
     saveMutation.mutate({ readers, deletedReaderId, submittedDraft, action });
   };
@@ -185,11 +174,15 @@ export function ReaderSettings({ className }: { className?: string }) {
     const next = createInitialReaderValues();
     next.reader.isDefault = config.readers.length === 0;
     resetForm(next);
-    setDraft({ values: next, defaultFieldDirty: false });
   };
   const chooseExecutable = async () => {
     const selectedReaderId = form.state.values.reader.id;
-    setDraft({ values: form.state.values, defaultFieldDirty: isDefaultFieldDirty });
+    const current = atomStore.get(readerDraftAtom);
+    setDraft({
+      values: form.state.values,
+      defaultValues: current?.values.reader.id === selectedReaderId ? current.defaultValues : formDefaults,
+      dirtyFields: readerFormFieldNames.filter((name) => form.getFieldMeta(name)?.isDirty),
+    });
     try {
       const executable = await window.henshin.chooseExecutable();
       const current = form.state.values;
@@ -206,7 +199,6 @@ export function ReaderSettings({ className }: { className?: string }) {
   const editReader = (reader: ReaderProfile) => {
     const next = readerFormValuesForProfile(reader);
     resetForm(next);
-    setDraft({ values: next, defaultFieldDirty: false });
   };
 
   return <Card className={className}>

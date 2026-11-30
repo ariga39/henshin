@@ -6,10 +6,14 @@ export type ReaderFormValues = {
   readerArgs: string;
 };
 
+export const readerFormFieldNames = ['reader.name', 'reader.mode', 'reader.executable', 'reader.isDefault', 'readerArgs'] as const;
+export type ReaderFormFieldName = typeof readerFormFieldNames[number];
+
 export type ReaderDraftSnapshot = {
+  // This serializes Form values, baseline, and dirty field names for route remount hydration.
   values: ReaderFormValues;
-  // Keep the Form-reported default-field intent across Settings route unmounts.
-  defaultFieldDirty: boolean;
+  defaultValues: ReaderFormValues;
+  dirtyFields: Array<ReaderFormFieldName>;
 };
 
 export const readerListMutationKey = ['desktop-config', 'reader-list'] as const;
@@ -44,12 +48,14 @@ export function readerFormValuesEqual(left: ReaderFormValues, right: ReaderFormV
 export function restoreReaderDraftSnapshot(
   snapshot: ReaderDraftSnapshot,
   readers: Array<ReaderProfile>,
-): ReaderFormValues {
+): ReaderDraftSnapshot {
   const savedReader = readers.find((reader) => reader.id === snapshot.values.reader.id);
-  if (!savedReader || snapshot.defaultFieldDirty) { return snapshot.values; }
+  if (!savedReader || snapshot.dirtyFields.includes('reader.isDefault')) { return snapshot; }
+  if (snapshot.values.reader.isDefault === savedReader.isDefault && snapshot.defaultValues.reader.isDefault === savedReader.isDefault) { return snapshot; }
   return {
-    ...snapshot.values,
-    reader: { ...snapshot.values.reader, isDefault: savedReader.isDefault },
+    values: { ...snapshot.values, reader: { ...snapshot.values.reader, isDefault: savedReader.isDefault } },
+    defaultValues: { ...snapshot.defaultValues, reader: { ...snapshot.defaultValues.reader, isDefault: savedReader.isDefault } },
+    dirtyFields: snapshot.dirtyFields,
   };
 }
 
@@ -85,22 +91,39 @@ export function reconcileReaderSnapshotAfterSave(
   if (!current) { return current; }
 
   if (action === 'delete' && current.values.reader.id === deletedReaderId) {
-    return { values: createNewReaderValues(readers.length === 0), defaultFieldDirty: false };
+    const fresh = createNewReaderValues(readers.length === 0);
+    return { values: fresh, defaultValues: fresh, dirtyFields: [] };
   }
 
   if (action === 'default'
     && current.values.reader.id === submitted.reader.id
     && current.values.reader.isDefault === submitted.reader.isDefault) {
-    return { ...current, defaultFieldDirty: false };
+    const savedReader = readers.find((reader) => reader.id === current.values.reader.id);
+    return savedReader
+      ? rebaseReaderDefault(current, savedReader.isDefault)
+      : current;
   }
 
-  if (!readerFormValuesEqual(current.values, submitted)) { return current; }
-  if (action === 'delete') { return current; }
+  if (action === 'form') {
+    if (!readerFormValuesEqual(current.values, submitted)) { return current; }
+    const savedReader = readers.find((reader) => reader.id === submitted.reader.id);
+    return savedReader
+      ? { values: readerFormValuesForProfile(savedReader), defaultValues: readerFormValuesForProfile(savedReader), dirtyFields: [] }
+      : current;
+  }
 
-  const savedReader = readers.find((reader) => reader.id === submitted.reader.id);
-  return savedReader
-    ? { values: readerFormValuesForProfile(savedReader), defaultFieldDirty: false }
-    : current;
+  return restoreReaderDraftSnapshot(current, readers);
+}
+
+function rebaseReaderDefault(snapshot: ReaderDraftSnapshot, isDefault: boolean): ReaderDraftSnapshot {
+  if (snapshot.values.reader.isDefault === isDefault
+    && snapshot.defaultValues.reader.isDefault === isDefault
+    && !snapshot.dirtyFields.includes('reader.isDefault')) { return snapshot; }
+  return {
+    values: { ...snapshot.values, reader: { ...snapshot.values.reader, isDefault } },
+    defaultValues: { ...snapshot.defaultValues, reader: { ...snapshot.defaultValues.reader, isDefault } },
+    dirtyFields: snapshot.dirtyFields.filter((field) => field !== 'reader.isDefault'),
+  };
 }
 
 export function readerValidationError(reader: ReaderProfile): string | undefined {
