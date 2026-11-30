@@ -1,4 +1,5 @@
 type Bounds = { top: number; bottom: number };
+const noSuggestions: Array<string> = [];
 
 export function nextSuggestionIndex(active: number, key: 'ArrowDown' | 'ArrowUp', count: number): number {
   if (count === 0) { return -1; }
@@ -17,4 +18,14 @@ export function keepSuggestionVisible(
   } else if (optionBounds.bottom > listBounds.bottom) {
     list.scrollTop += optionBounds.bottom - listBounds.bottom;
   }
+}
+
+export function displayedSuggestions(
+  open: boolean,
+  ready: boolean,
+  fetching: boolean,
+  failed: boolean,
+  suggestions: Array<string>,
+): Array<string> {
+  return open && ready && !fetching && !failed ? suggestions : noSuggestions;
 }

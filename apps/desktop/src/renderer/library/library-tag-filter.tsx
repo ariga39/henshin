@@ -7,7 +7,7 @@ import { Input } from '../../components/ui/input.js';
 import { Popover, PopoverAnchor, PopoverContent } from '../../components/ui/popover.js';
 import { tagSuggestionsQueryOptions } from '../domain/query-options.js';
 import { isComposingEnter } from '../domain/library-state.js';
-import { keepSuggestionVisible, nextSuggestionIndex } from './library-tag-filter-state.js';
+import { displayedSuggestions, keepSuggestionVisible, nextSuggestionIndex } from './library-tag-filter-state.js';
 
 const noSuggestions: Array<string> = [];
 
@@ -24,11 +24,19 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
   const activeOptionRef = useRef<HTMLButtonElement>(null);
   const normalizedInput = tagInput.trim();
   const suggestionsReady = !composing && normalizedInput.length > 0 && normalizedInput === debouncedTagInput;
+  const popupOpen = popoverOpen && !composing;
   const suggestionsQuery = useQuery({
     ...tagSuggestionsQueryOptions(serverOrigin, suggestionsReady ? debouncedTagInput : ''),
-    enabled: connected && Boolean(serverOrigin) && popoverOpen && suggestionsReady,
+    enabled: connected && Boolean(serverOrigin) && popupOpen && suggestionsReady,
   });
   const suggestions = suggestionsQuery.data ?? noSuggestions;
+  const visibleSuggestions = displayedSuggestions(
+    popupOpen,
+    suggestionsReady,
+    suggestionsQuery.isFetching,
+    suggestionsQuery.isError,
+    suggestions,
+  );
 
   useEffect(() => {
     if (composing || !normalizedInput) { return; }
@@ -42,36 +50,39 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
     if (list && option) { keepSuggestionVisible(list, option); }
   }, [activeSuggestion]);
 
+  const changePopoverOpen = (open: boolean) => {
+    setPopoverOpen(open);
+    if (!open) { setActiveSuggestion(-1); }
+  };
+
   const addTag = (value = tagInput) => {
     const tag = value.trim();
     if (tag) { addLibraryTagFilter(store, tag, tagMode); }
     setTagInput('');
     setDebouncedTagInput('');
-    setPopoverOpen(false);
+    changePopoverOpen(false);
     setActiveSuggestion(-1);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (isComposingEnter(event.key, composing || event.nativeEvent.isComposing, event.nativeEvent.keyCode)) { return; }
     if (composing || event.nativeEvent.isComposing) { return; }
-    if (event.key === 'ArrowDown' && suggestionsReady && suggestions.length) {
+    if (event.key === 'ArrowDown' && visibleSuggestions.length) {
       event.preventDefault();
       setPopoverOpen(true);
-      setActiveSuggestion((index) => nextSuggestionIndex(index, 'ArrowDown', suggestions.length));
-    } else if (event.key === 'ArrowUp' && suggestionsReady && suggestions.length) {
+      setActiveSuggestion((index) => nextSuggestionIndex(index, 'ArrowDown', visibleSuggestions.length));
+    } else if (event.key === 'ArrowUp' && visibleSuggestions.length) {
       event.preventDefault();
       setPopoverOpen(true);
-      setActiveSuggestion((index) => nextSuggestionIndex(index, 'ArrowUp', suggestions.length));
+      setActiveSuggestion((index) => nextSuggestionIndex(index, 'ArrowUp', visibleSuggestions.length));
     } else if (event.key === 'Escape') {
-      setPopoverOpen(false);
-      setActiveSuggestion(-1);
+      changePopoverOpen(false);
     } else if (event.key === 'Tab') {
-      setPopoverOpen(false);
-      setActiveSuggestion(-1);
+      changePopoverOpen(false);
     } else if (event.key === 'Enter') {
       event.preventDefault();
-      if (popoverOpen && activeSuggestion >= 0 && suggestions[activeSuggestion]) {
-        addTag(suggestions[activeSuggestion]);
+      if (visibleSuggestions[activeSuggestion]) {
+        addTag(visibleSuggestions[activeSuggestion]);
       } else {
         addTag();
       }
@@ -82,13 +93,13 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
     <select className="[font:inherit]" aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value === 'exclude' ? 'exclude' : 'include')}>
       <option value="include">Include all</option><option value="exclude">Exclude</option>
     </select>
-    <Popover open={popoverOpen && !composing} onOpenChange={setPopoverOpen}>
+    <Popover open={popupOpen} onOpenChange={changePopoverOpen}>
       <PopoverAnchor asChild>
         <Input className="min-w-[180px] flex-1" role="combobox" aria-autocomplete="list" aria-expanded={popoverOpen && !composing}
-          aria-controls={suggestionListId} aria-activedescendant={activeSuggestion >= 0 ? `${suggestionListId}-option-${activeSuggestion}` : undefined}
+          aria-controls={suggestionListId} aria-activedescendant={visibleSuggestions[activeSuggestion] ? `${suggestionListId}-option-${activeSuggestion}` : undefined}
           aria-label="Filter by tag" placeholder="Type a tag and press Enter" value={tagInput}
           onFocus={() => setPopoverOpen(true)}
-          onChange={(event) => { setTagInput(event.target.value); setActiveSuggestion(-1); if (event.target.value.trim()) { setPopoverOpen(true); } else { setPopoverOpen(false); setDebouncedTagInput(''); } }}
+          onChange={(event) => { setTagInput(event.target.value); setActiveSuggestion(-1); if (event.target.value.trim()) { setPopoverOpen(true); } else { changePopoverOpen(false); setDebouncedTagInput(''); } }}
           onCompositionStart={() => { setComposing(true); setActiveSuggestion(-1); setDebouncedTagInput(''); }}
           onCompositionEnd={(event) => { setTagInput(event.currentTarget.value); setComposing(false); setPopoverOpen(true); }}
           onKeyDown={handleKeyDown} />
@@ -98,7 +109,7 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
         {!normalizedInput ? <div className="px-3 py-2 text-sm text-muted-foreground">Type to search tags</div>
           : !suggestionsReady || suggestionsQuery.isFetching ? <div className="px-3 py-2 text-sm text-muted-foreground">Searching tags…</div>
             : suggestionsQuery.isError ? <div className="px-3 py-2 text-sm text-destructive">Could not load suggestions. Your typed tag can still be added.</div>
-              : suggestions.length ? suggestions.map((tag, index) => <button type="button" role="option" aria-selected={activeSuggestion === index}
+              : visibleSuggestions.length ? visibleSuggestions.map((tag, index) => <button type="button" role="option" aria-selected={activeSuggestion === index}
                 id={`${suggestionListId}-option-${index}`} key={tag} className={`block w-full rounded-sm px-3 py-2 text-left text-sm hover:bg-accent ${activeSuggestion === index ? 'bg-accent' : ''}`}
                 ref={activeSuggestion === index ? activeOptionRef : undefined}
                 onMouseDown={(event) => event.preventDefault()} onMouseEnter={() => setActiveSuggestion(index)} onClick={() => addTag(tag)}>{tag}</button>)
