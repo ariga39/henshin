@@ -26,7 +26,7 @@ void test('current library filters derive from browse state and update with it',
   assert.deepEqual(store.get(libraryCurrentFiltersAtom), {
     q: '猫', includeTags: ['artist:foo'], excludeTags: ['language:english'],
     rootId: 'root-1', status: 'missing', sort: 'title', order: 'desc', limit: 100, offset: 200,
-    ehBindSource: 'auto', unbound: true, hasIndexError: true,
+    ehBindSource: 'auto', hasIndexError: true,
   });
 
   store.set(libraryOffsetAtom, 0);

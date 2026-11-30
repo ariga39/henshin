@@ -5,7 +5,8 @@ import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAt
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { rootsQueryOptions, tagsQueryOptions } from '../domain/query-options.js';
-import { isComposingEnter } from '../domain/library-state.js';
+import { galleryBindingFilters, isComposingEnter } from '../domain/library-state.js';
+import type { GalleryBindingFilter } from '../domain/library-state.js';
 
 export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
   const queryClient = useQueryClient();
@@ -26,6 +27,13 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
   const [tagMode, setTagMode] = useState<'include' | 'exclude'>('include');
   const tagsQuery = useQuery({ ...tagsQueryOptions(serverOrigin), enabled: connected && Boolean(serverOrigin) });
   const rootsQuery = useQuery({ ...rootsQueryOptions(serverOrigin), enabled: connected && Boolean(serverOrigin) });
+
+  const applyGalleryBindingFilter = (selection: GalleryBindingFilter) => {
+    const next = galleryBindingFilters(selection);
+    setEhBindSource(next.ehBindSource);
+    setUnbound(next.unbound);
+    setOffset(0);
+  };
 
   useEffect(() => {
     if (composing) { return; }
@@ -77,10 +85,10 @@ export function LibrarySearchFilters({ serverOrigin, connected }: { serverOrigin
     <select className="[font:inherit]" aria-label="Status" value={status} onChange={(event) => { setStatus(event.target.value); setOffset(0); }}>
       <option value="active">Active</option><option value="missing">Missing</option>
     </select>
-    <select className="[font:inherit]" aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { setEhBindSource(event.target.value === 'auto' ? 'auto' : ''); setOffset(0); }}>
+    <select className="[font:inherit]" aria-label="Gallery binding source" value={ehBindSource} onChange={(event) => { applyGalleryBindingFilter(event.target.value === 'auto' ? 'auto' : 'all'); }}>
       <option value="">All gallery bindings</option><option value="auto">Auto-matched only</option>
     </select>
-    <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={unbound} onChange={(event) => { setUnbound(event.target.checked); setOffset(0); }} /> Unbound gallery</label>
+    <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={unbound} onChange={(event) => { applyGalleryBindingFilter(event.target.checked ? 'unbound' : 'all'); }} /> Unbound gallery</label>
     <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={hasIndexError} onChange={(event) => { setHasIndexError(event.target.checked); setOffset(0); }} /> Indexing errors</label>
     <select className="[font:inherit]" aria-label="Sort entries" value={sort} onChange={(event) => { setSort(event.target.value); setOffset(0); }}>
       <option value="added">Date added</option><option value="title">Title</option><option value="openCount">Open count</option><option value="lastOpened">Last opened</option>

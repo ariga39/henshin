@@ -6,12 +6,12 @@ import { Badge } from '../../components/ui/badge.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
-import { clampLibraryOffset, ehLookupBody, ehLookupMessage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
+import { clampLibraryOffset, ehLookupBody, ehLookupMessage, libraryPageSize, reconcileUnbindPage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
 import { batchSelectedIdsAtom, ehBatchProgressAtom } from '../library/library-batch-state.js';
 import { libraryCurrentFiltersAtom, libraryOffsetAtom } from '../library/library-browse-state.js';
 import { bookDetailGalleryMutationKeyAtom, bookDetailLookupQueryAtom, lookupSessionAtom, recordLookupFeedback } from './book-detail-state.js';
 import type { LookupCandidate } from './book-detail-state.js';
-import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { captureBookDetailAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { ehSettingsQueryOptions, entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, tagsQueryKey } from '../domain/query-options.js';
 import type { LibraryEntry } from '../domain/query-options.js';
 import { versionPath } from '../../shared/versions.js';
@@ -61,6 +61,44 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     client.invalidateQueries({ queryKey: entriesQueryPrefix(action.origin) }),
     client.invalidateQueries({ queryKey: tagsQueryKey(action.origin) }),
   ]);
+  const reconcileAutoFilterPage = async (
+    action: ReturnType<typeof captureBookDetailAction>,
+    nextBindSource: 'auto' | 'manual' | null | undefined,
+  ) => {
+    const filters = store.get(libraryCurrentFiltersAtom);
+    const query = entriesQueryOptions(action.origin, filters);
+    const page = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(query.queryKey);
+    const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
+      filters.ehBindSource ?? '', (page?.entries ?? []).map((entry) => entry.id), action.entryId,
+      versions, action.versionId ?? '', nextBindSource,
+    );
+    return continueBookDetailAction(store, action, invalidateGalleryFacts(action), () => {
+      if (store.get(libraryCurrentFiltersAtom) !== filters || !removedFromAutoFilter) { return false; }
+      setBatchIds((ids) => ids.filter((id) => id !== action.entryId));
+      const refreshedPage = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(query.queryKey);
+      if (refreshedPage) {
+        setOffset(clampLibraryOffset(store.get(libraryOffsetAtom), refreshedPage.total, libraryPageSize));
+      }
+      return true;
+    });
+  };
+  const reconcileUnboundPage = async (action: ReturnType<typeof captureBookDetailAction>) => {
+    const filters = store.get(libraryCurrentFiltersAtom);
+    const query = entriesQueryOptions(action.origin, filters);
+    return continueBookDetailAction(store, action, invalidateGalleryFacts(action), () => {
+      if (store.get(libraryCurrentFiltersAtom) !== filters) { return false; }
+      const refreshedPage = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(query.queryKey);
+      const reconciliation = reconcileUnbindPage(
+        filters.ehBindSource ?? '', store.get(libraryOffsetAtom), refreshedPage?.total ?? 0,
+        versions, action.versionId ?? '',
+      );
+      if (reconciliation.removedFromAutoFilter) {
+        setBatchIds((ids) => ids.filter((id) => id !== action.entryId));
+      }
+      if (refreshedPage) { setOffset(reconciliation.offset); }
+      return reconciliation.removedFromAutoFilter;
+    });
+  };
   const recordMessage = (action: ReturnType<typeof captureBookDetailAction>, message: string) => {
     setSession((current) => recordLookupFeedback(current, sessionScope(action), message));
   };
@@ -109,13 +147,9 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     },
     onSuccess: async (updated, variables) => {
       if (!isCurrentBookDetailAction(store, variables.action) || !await refreshDetail(variables.action)) { return; }
-      const filters = store.get(libraryCurrentFiltersAtom);
-      const page = client.getQueryData<{ entries: Array<LibraryEntry>; total: number }>(entriesQueryOptions(origin, filters).queryKey);
-      const removedFromAutoFilter = shouldRemoveVersionFromAutoFilter(
-        filters.ehBindSource ?? '', (page?.entries ?? []).map((entry) => entry.id), book.id,
-        versions, version.versionId, updated.ehBindSource,
-      );
       setBindUrl('');
+      const removedFromAutoFilter = await reconcileAutoFilterPage(variables.action, updated.ehBindSource);
+      if (!isCurrentBookDetailAction(store, variables.action)) { return; }
       setSession({
         scope: sessionScope(variables.action),
         pending: false,
@@ -124,11 +158,6 @@ export function BookDetailGallery({ origin, book, version, versions }: {
           ? 'Manual match saved; this entry no longer matches the auto-matched filter.'
           : 'Gallery binding saved.'),
       });
-      if (removedFromAutoFilter) {
-        setBatchIds((ids) => ids.filter((id) => id !== book.id));
-        setOffset(clampLibraryOffset(store.get(libraryOffsetAtom), Math.max(0, (page?.total ?? 0) - 1), 100));
-      }
-      await invalidateGalleryFacts(variables.action);
     },
     onError: (cause, variables) => {
       if (isCurrentBookDetailAction(store, variables.action)) { recordMessage(variables.action, errorMessage(cause)); }
@@ -142,8 +171,14 @@ export function BookDetailGallery({ origin, book, version, versions }: {
     },
     onSuccess: async (_result, action) => {
       if (!isCurrentBookDetailAction(store, action) || !await refreshDetail(action)) { return; }
-      setSession({ scope: sessionScope(action), pending: false, candidates: [], message: 'Gallery unbound.' });
-      await invalidateGalleryFacts(action);
+      const removedFromAutoFilter = await reconcileUnboundPage(action);
+      if (!isCurrentBookDetailAction(store, action)) { return; }
+      setSession({
+        scope: sessionScope(action), pending: false, candidates: [],
+        message: removedFromAutoFilter
+          ? 'Gallery unbound; this entry no longer matches the auto-matched filter.'
+          : 'Gallery unbound.',
+      });
     },
     onError: (cause, action) => { if (isCurrentBookDetailAction(store, action)) { recordMessage(action, errorMessage(cause)); } },
   });

@@ -86,6 +86,17 @@ export function isCurrentBookDetailAction(store: DetailStore, scope: BookDetailA
     ));
 }
 
+export async function continueBookDetailAction<T>(
+  store: DetailStore,
+  scope: BookDetailActionScope,
+  waitFor: Promise<unknown>,
+  apply: () => T,
+): Promise<T | undefined> {
+  await waitFor;
+  if (!isCurrentBookDetailAction(store, scope)) { return undefined; }
+  return apply();
+}
+
 export function confirmBookDetailDraftDiscard(store: DetailStore): boolean {
   return !store.get(entryDraftAtom)?.dirty || window.confirm('Discard unsaved personal changes?');
 }
