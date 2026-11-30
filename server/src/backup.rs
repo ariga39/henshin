@@ -117,10 +117,15 @@ pub fn restore(data_dir: &Path, input: &Path) -> io::Result<()> {
         return Err(invalid("backup input cannot be the live database"));
     }
 
-    let stage = data_dir.join(format!(".restore-{}.sqlite", uuid::Uuid::new_v4()));
-    fs::copy(&input, &stage)?;
+    let input_permissions = fs::metadata(&input)?.permissions();
+    let mut stage = tempfile::Builder::new()
+        .prefix(".restore-")
+        .suffix(".sqlite")
+        .tempfile_in(&data_dir)?;
+    let stage_path = stage.path().to_path_buf();
     let writable = (|| {
-        let mut permissions = fs::metadata(&stage)?.permissions();
+        io::copy(&mut fs::File::open(&input)?, stage.as_file_mut())?;
+        let mut permissions = input_permissions;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -128,15 +133,15 @@ pub fn restore(data_dir: &Path, input: &Path) -> io::Result<()> {
         }
         #[cfg(not(unix))]
         permissions.set_readonly(false);
-        fs::set_permissions(&stage, permissions)
+        fs::set_permissions(&stage_path, permissions)
     })();
     if let Err(error) = writable {
-        remove_staged(&stage);
+        remove_staged(&stage_path);
         return Err(error);
     }
-    let validation = validate_backup(&stage).and_then(|()| initialize_database(&stage));
+    let validation = validate_backup(&stage_path).and_then(|()| initialize_database(&stage_path));
     if let Err(error) = validation {
-        remove_staged(&stage);
+        remove_staged(&stage_path);
         return Err(error);
     }
 
@@ -170,10 +175,7 @@ pub fn restore(data_dir: &Path, input: &Path) -> io::Result<()> {
             }
         }
     }
-    fs::rename(&stage, &database).map_err(|error| {
-        remove_staged(&stage);
-        error
-    })?;
+    stage.persist(&database).map_err(|error| error.error)?;
     clear_covers(&data_dir.join("covers"))?;
     drop(lock);
     Ok(())

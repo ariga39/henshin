@@ -54,20 +54,23 @@ pub fn extract(
         .map_err(|e| format!("cover decode failed: {e}"))?;
     let thumb = image.resize(400, 400, FilterType::Lanczos3).to_rgb8();
     let key = format!("{entry_id}-{stamp}-{size}.jpg");
-    let temp = covers_dir.join(format!(".{key}.{}.tmp", uuid::Uuid::new_v4()));
     let final_path = covers_dir.join(&key);
-    let result = (|| -> Result<(), String> {
-        let mut output = fs::File::create(&temp).map_err(|e| e.to_string())?;
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut output, 82)
-            .encode_image(&image::DynamicImage::ImageRgb8(thumb))
-            .map_err(|e| e.to_string())?;
-        output.sync_all().map_err(|e| e.to_string())?;
-        fs::rename(&temp, &final_path).map_err(|e| e.to_string())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
+    let temp_prefix = format!(".{key}.");
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(&temp_prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
     }
-    result?;
+    let mut output = builder.tempfile_in(covers_dir).map_err(|e| e.to_string())?;
+    image::codecs::jpeg::JpegEncoder::new_with_quality(output.as_file_mut(), 82)
+        .encode_image(&image::DynamicImage::ImageRgb8(thumb))
+        .map_err(|e| e.to_string())?;
+    output.as_file().sync_all().map_err(|e| e.to_string())?;
+    output
+        .persist(&final_path)
+        .map_err(|e| e.error.to_string())?;
     Ok(Cover {
         pages: images.len(),
         sha1: digest,
@@ -232,6 +235,43 @@ mod tests {
         assert_eq!(raw_first_sha1(&archive_path).unwrap(), expected);
         let cover = extract(&archive_path, temp.path(), "ordered", 1, 1).unwrap();
         assert_eq!(cover.sha1, expected);
+    }
+
+    #[test]
+    fn extraction_replaces_existing_cover_and_failed_extraction_preserves_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive_path = temp.path().join("book.zip");
+        write_zip(&archive_path, &[("cover.png", [255, 0, 0])]);
+        let first = extract(&archive_path, temp.path(), "book", 1, 1).unwrap();
+        let final_path = temp.path().join(&first.key);
+        let original = fs::read(&final_path).unwrap();
+        assert!(
+            image::ImageReader::open(&final_path)
+                .unwrap()
+                .with_guessed_format()
+                .unwrap()
+                .decode()
+                .is_ok()
+        );
+
+        write_zip(&archive_path, &[("cover.png", [0, 0, 255])]);
+        let replaced = extract(&archive_path, temp.path(), "book", 1, 1).unwrap();
+        assert_eq!(replaced.key, first.key);
+        let replacement = fs::read(&final_path).unwrap();
+        assert_ne!(replacement, original);
+        assert!(
+            image::ImageReader::open(&final_path)
+                .unwrap()
+                .with_guessed_format()
+                .unwrap()
+                .decode()
+                .is_ok()
+        );
+
+        fs::write(&archive_path, b"invalid archive").unwrap();
+        assert!(extract(&archive_path, temp.path(), "book", 1, 1).is_err());
+        assert_eq!(fs::read(&final_path).unwrap(), replacement);
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 2);
     }
 
     #[test]

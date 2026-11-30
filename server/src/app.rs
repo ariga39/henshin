@@ -172,50 +172,16 @@ pub(crate) struct CoverGenerationTestHook {
     pub resume: std::sync::mpsc::Receiver<()>,
 }
 
-#[cfg(unix)]
-pub fn save_eh_settings(data_dir: &Path, settings: &EhSettings) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let path = data_dir.join("eh-settings.json");
-    let temp = data_dir.join(format!(".eh-settings-{}.tmp", uuid::Uuid::new_v4()));
-    let bytes = serde_json::to_vec(settings).map_err(std::io::Error::other)?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temp)?;
-    let result = (|| {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        fs::rename(&temp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
-}
-#[cfg(not(unix))]
 pub fn save_eh_settings(data_dir: &Path, settings: &EhSettings) -> std::io::Result<()> {
     use std::io::Write;
     let path = data_dir.join("eh-settings.json");
-    let temp = data_dir.join(format!(".eh-settings-{}.tmp", uuid::Uuid::new_v4()));
     let bytes = serde_json::to_vec(settings).map_err(std::io::Error::other)?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
-    let result = (|| {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        if path.exists() {
-            fs::remove_file(&path)?;
-        }
-        fs::rename(&temp, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
+    let mut temp = tempfile::Builder::new()
+        .prefix(".eh-settings-")
+        .tempfile_in(data_dir)?;
+    temp.as_file_mut().write_all(&bytes)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map(|_| ()).map_err(|error| error.error)
 }
 
 pub fn acquire_data_dir_lock(data_dir: &Path) -> std::io::Result<fs::File> {
@@ -240,6 +206,34 @@ mod tests {
         assert!(AppState::open(path.clone(), Some("secret".into())).is_err());
         drop(first);
         assert!(AppState::open(path, Some("secret".into())).is_ok());
+    }
+
+    #[test]
+    fn settings_replace_existing_file_and_clean_up_temporary_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("eh-settings.json");
+        let mut settings = EhSettings::default();
+        settings.site = "e-hentai.org".into();
+        save_eh_settings(temp.path(), &settings).unwrap();
+
+        settings.site = "exhentai.org".into();
+        save_eh_settings(temp.path(), &settings).unwrap();
+
+        let saved: EhSettings = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(saved.site, "exhentai.org");
+        assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(temp.path().join("eh-settings.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
     }
 }
 
