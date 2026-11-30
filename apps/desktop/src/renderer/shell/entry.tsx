@@ -6,7 +6,6 @@ import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, 
 import { errorAtom, noticeAtom } from './shell-state.js';
 import { ShellFeedback } from './shell-feedback.js';
 import { selectedEntryIdAtom } from '../detail/book-detail-state.js';
-import { batchNavigationLockAtom } from '../library/library-batch-state.js';
 import { desktopConfigAtom, desktopConfigStatusAtom, loadDesktopConfig } from './local-config-state.js';
 import { RootsScansPage } from '../roots-scans/roots-scans.js';
 import { LibraryScanRefresh } from '../library/library-scan-refresh.js';
@@ -46,7 +45,6 @@ function App() {
   const setConfig = useSetAtom(desktopConfigAtom);
   const setConfigStatus = useSetAtom(desktopConfigStatusAtom);
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
-  const batchNavigationLocked = useAtomValue(batchNavigationLockAtom);
   useEffect(() => {
     let active = true;
     void loadDesktopConfig().then((loaded) => {
@@ -81,7 +79,7 @@ function App() {
           <div className="text-[21px] font-bold tracking-[-.04em]">Henshin</div>
           <nav className="flex gap-[7px]">
             {views.map(({ label, path }) => (
-              <button type="button" key={label} aria-current={tab === label ? 'page' : undefined} className={`cursor-pointer rounded-lg border border-transparent px-[13px] py-[9px] text-base font-normal leading-[normal] [font-family:inherit] focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-50 ${tab === label ? 'bg-[#e9e5dd] text-[#23211f]' : 'bg-transparent text-[#69655f]'}`} disabled={batchNavigationLocked} onClick={() => navigateToTab(path)}>
+              <button type="button" key={label} aria-current={tab === label ? 'page' : undefined} className={`cursor-pointer rounded-lg border border-transparent px-[13px] py-[9px] text-base font-normal leading-[normal] [font-family:inherit] focus-visible:outline-2 focus-visible:outline-ring ${tab === label ? 'bg-[#e9e5dd] text-[#23211f]' : 'bg-transparent text-[#69655f]'}`} onClick={() => navigateToTab(path)}>
                 {label}
               </button>
             ))}
@@ -102,12 +100,9 @@ if (!root) {
 }
 
 const rootRoute = createRootRoute({ component: App });
-const guardLockedNavigation = () => shellStore.get(batchNavigationLockAtom)
-  ? redirect({ to: '/library' })
-  : undefined;
 const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: views[0].routePath, component: LibraryRoute });
-const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[1].routePath, beforeLoad: guardLockedNavigation, component: RootsScansRoute });
-const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[2].routePath, beforeLoad: guardLockedNavigation, component: SettingsPage });
+const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[1].routePath, component: RootsScansRoute });
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[2].routePath, component: SettingsPage });
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',

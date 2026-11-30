@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { attachVersionBody, attachVersionPath, batchEhLookup, defaultVersionId, mergeVersionDetails, versionOpenBody, versionPath } from './versions.js';
+import { attachVersionBody, attachVersionPath, defaultVersionId, versionOpenBody, versionPath } from './versions.js';
 
 void test('card opening defaults to an active version, or the first version when all are missing', () => {
   const versions = [
@@ -12,17 +12,6 @@ void test('card opening defaults to an active version, or the first version when
   assert.equal(defaultVersionId('book'), 'book');
 });
 
-void test('batch EH lookup targets the active version when an older version is missing', () => {
-  const lookup = batchEhLookup('book', [
-    { versionId: 'old-missing', status: 'missing' },
-    { versionId: 'new-active', status: 'active' },
-  ]);
-  assert.deepEqual(lookup, {
-    versionId: 'new-active',
-    path: '/api/versions/new-active/eh-lookup',
-  });
-});
-
 void test('selected file requests use the encoded version routes and open body', () => {
   assert.equal(versionPath('version/2'), '/api/versions/version%2F2');
   assert.equal(attachVersionPath('book/1'), '/api/entries/book%2F1/versions');
@@ -30,23 +19,4 @@ void test('selected file requests use the encoded version routes and open body',
   assert.deepEqual(versionOpenBody('v-2', 'event-1', 123), {
     eventId: 'event-1', openedAt: 123, versionId: 'v-2',
   });
-});
-
-void test('version updates preserve the book editor and other file versions', () => {
-  const book = {
-    id: 'book', customTitle: 'Personal title', note: 'Shared note', openCount: 4,
-    versions: [
-      { id: 'book', versionId: 'v1', title: 'Original', ehGid: undefined },
-      { id: 'book', versionId: 'v2', title: 'Second', ehGid: undefined },
-    ],
-  };
-
-  const updated = mergeVersionDetails(book, { title: 'Server returned title', ehGid: '42' }, 'v2');
-
-  assert.equal(updated.customTitle, 'Personal title');
-  assert.equal(updated.note, 'Shared note');
-  assert.equal(updated.openCount, 4);
-  assert.equal(updated.versions?.[0].title, 'Original');
-  assert.equal(updated.versions?.[1].title, 'Server returned title');
-  assert.equal(updated.versions?.[1].ehGid, '42');
 });

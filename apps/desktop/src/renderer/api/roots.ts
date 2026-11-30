@@ -68,5 +68,9 @@ export function useStartScan(origin: string) {
 
 export function useRefreshServer(origin: string) {
   const client = useQueryClient();
-  return () => client.refetchQueries({ queryKey: ['server', origin], type: 'active' });
+  return () => refreshActiveServerQueries(client, origin);
+}
+
+export function refreshActiveServerQueries(client: ReturnType<typeof useQueryClient>, origin: string) {
+  return client.refetchQueries({ queryKey: ['server', origin], type: 'active' });
 }

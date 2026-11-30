@@ -40,7 +40,7 @@ activateBookVersion(store, 'http://storybook.invalid', book.id, first.versionId)
 const meta = {
   title: 'Library/Book detail/Files and reader',
   component: BookDetailFiles,
-  args: { origin: 'http://storybook.invalid', book, version: first, versions: [first, second] },
+  args: { origin: 'http://storybook.invalid', connected: false, book, version: first, versions: [first, second] },
   decorators: [(Story: () => ReactNode) => (
     <QueryClientProvider client={queryClient}>
       <Provider store={store}><Story /></Provider>

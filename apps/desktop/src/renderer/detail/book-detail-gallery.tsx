@@ -5,7 +5,7 @@ import { Badge } from '../../components/ui/badge.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
-import { ehBatchProgressAtom } from '../library/library-batch-state.js';
+import { useEhJob } from '../api/eh-jobs.js';
 import { detailBusyAtom, detailBusyScope, bookDetailLookupQueryAtom, lookupSessionAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { useEhSettings, useGalleryRequests } from '../api/gallery.js';
@@ -13,14 +13,15 @@ import type { LibraryEntry } from '../api/queries.js';
 
 type Binding = { url: string } | { gid: string; token: string; domain: string };
 type Version = LibraryEntry & { versionId: string };
-export function BookDetailGallery({ origin, book, version, versions }: {
+export function BookDetailGallery({ origin, connected, book, version, versions }: {
   origin: string;
+  connected: boolean;
   book: LibraryEntry;
   version: Version;
   versions: Array<Version>;
 }) {
   const store = useStore();
-  const batchProgress = useAtomValue(ehBatchProgressAtom);
+  const jobQuery = useEhJob(origin, connected);
   const [lookupQuery, setLookupQuery] = useAtom(bookDetailLookupQueryAtom);
   const [session, setSession] = useAtom(lookupSessionAtom);
   const [site, setSite] = useState<'' | 'e-hentai.org' | 'exhentai.org'>('');
@@ -34,7 +35,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
   const settings = useEhSettings(origin);
 
   const { lookup, bind, unbind, refresh } = useGalleryRequests();
-  const busy = Boolean(batchProgress?.running) || (resultIsCurrent && session.pending) || galleryBusy;
+  const busy = jobQuery.data?.job?.status === 'running' || (resultIsCurrent && session.pending) || galleryBusy;
   const captureAction = () => {
     const action = captureBookDetailAction(store, origin, book.id, version.versionId);
     return { ...action, isCurrent: () => isCurrentBookDetailAction(store, action) };

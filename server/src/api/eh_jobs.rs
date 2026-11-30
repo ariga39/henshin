@@ -182,7 +182,7 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
             terminal = "cancelled";
             break;
         }
-        let (entry_id, version_id, title, result, block) = match item {
+        let (version_id, title, result, block) = match item {
             WorkItem::Lookup { entry_id } => {
                 set_current(&state, &id, entry_id, entry_id);
                 match representative_id(&state, entry_id) {
@@ -207,7 +207,6 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                                 record_result(
                                     &state,
                                     &id,
-                                    entry_id.clone(),
                                     EhJobResult {
                                         entry_id: entry_id.clone(),
                                         version_id: Some(version_id.clone()),
@@ -255,7 +254,6 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                         };
                         let block = message.as_deref().is_some_and(eh::is_explicit_block);
                         (
-                            entry_id.clone(),
                             Some(version_id),
                             display_title,
                             EhJobResult {
@@ -269,7 +267,6 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                         )
                     }
                     Err(message) => (
-                        entry_id.clone(),
                         None,
                         entry_id.clone(),
                         EhJobResult {
@@ -309,7 +306,6 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                 };
                 let block = message.as_deref().is_some_and(eh::is_explicit_block);
                 (
-                    entry_id.clone(),
                     Some(version_id.clone()),
                     title.clone(),
                     EhJobResult {
@@ -326,7 +322,7 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
         let mut result = result;
         result.version_id = version_id;
         result.title = title;
-        record_result(&state, &id, entry_id, result);
+        record_result(&state, &id, result);
         if block {
             terminal = "blocked";
             break;
@@ -388,12 +384,13 @@ fn set_current(state: &AppState, id: &str, entry_id: &str, title: &str) {
     }
 }
 
-fn record_result(state: &AppState, id: &str, entry_id: String, result: EhJobResult) {
+fn record_result(state: &AppState, id: &str, result: EhJobResult) {
     if let Ok(mut job) = state.eh_job.lock() {
         if let Some(job) = job.as_mut().filter(|job| job.id == id) {
             job.results.push(result);
             job.processed += 1;
-            job.current_entry_id = Some(entry_id);
+            job.current_entry_id = None;
+            job.current_title = None;
         }
     }
 }

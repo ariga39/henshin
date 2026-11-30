@@ -126,7 +126,6 @@ export function entryPath(entryId: string): string {
 }
 
 export type EhLookupBody = { mode: 'auto' | 'title' | 'cover'; autoBind?: false; query?: string; site?: string; includeExpunged?: boolean };
-export type EhBatchLookupBody = { mode: 'auto'; autoBind: true };
 export type TagOrigins = { eh: Array<string>; local: Array<string> };
 
 export function ehLookupBody(
@@ -150,10 +149,6 @@ export function ehLookupBody(
     body.includeExpunged = includeExpunged;
   }
   return body;
-}
-
-export function ehBatchLookupBody(): EhBatchLookupBody {
-  return { mode: 'auto', autoBind: true };
 }
 
 export type EhSettingsValues = {
@@ -302,140 +297,6 @@ export function canAttachSingleVersionSource(source: {
     && !source.note
     && !source.localTags?.length
     && !source.hiddenTags?.length;
-}
-
-export type EhBatchResponse = {
-  entry?: { ehError?: string | null; ehBindSource?: 'auto' | 'manual' | null };
-  candidates: Array<unknown>;
-  autoBound?: boolean;
-  refreshedBinding?: boolean;
-};
-
-export type EhBatchResult<T> = {
-  item: T;
-  kind: 'matched' | 'refreshed' | 'no-match' | 'failed';
-  message?: string;
-  response?: EhBatchResponse;
-  blocked: boolean;
-};
-
-export type EhBatchProgress = {
-  running: boolean;
-  total: number;
-  processed: number;
-  currentTitle?: string;
-  preparing?: boolean;
-  error?: string;
-  cancelled?: boolean;
-  cancelRequested?: boolean;
-  blocked?: boolean;
-  results: Array<{ id: string; title: string; kind: EhBatchResult<unknown>['kind']; message?: string }>;
-};
-
-export type EhBatchProgressAction =
-  | { type: 'start'; total: number }
-  | { type: 'cancel-requested' }
-  | { type: 'item-started'; title: string; index: number }
-  | { type: 'item-result'; result: { id: string; title: string; kind: EhBatchResult<unknown>['kind']; message?: string } }
-  | { type: 'finish'; cancelled: boolean; blocked: boolean }
-  | { type: 'error'; message: string }
-  | { type: 'reset' };
-
-export function reduceEhBatchProgress(
-  current: EhBatchProgress | null,
-  action: EhBatchProgressAction,
-): EhBatchProgress | null {
-  switch (action.type) {
-    case 'start':
-      return { running: true, total: action.total, processed: 0, preparing: true, results: [] };
-    case 'cancel-requested':
-      return current ? { ...current, cancelRequested: true } : current;
-    case 'item-started':
-      return current ? { ...current, preparing: false, currentTitle: action.title, processed: action.index } : current;
-    case 'item-result':
-      return current ? { ...current, processed: current.processed + 1, currentTitle: undefined, results: [...current.results, action.result] } : current;
-    case 'finish':
-      return current ? { ...current, running: false, currentTitle: undefined, cancelled: action.cancelled, blocked: action.blocked } : current;
-    case 'error':
-      return current ? { ...current, running: false, preparing: false, currentTitle: undefined, error: action.message } : current;
-    case 'reset':
-      return null;
-  }
-}
-
-export function isEhAccessOrRateBlock(message: string): boolean {
-  const text = message.toLowerCase();
-  return [
-    'temporarily banned', 'rate limiting', 'rate limit', 'access denied', 'login wall',
-    'non-html response', 'http 401', 'http 403', 'http 429', 'credentials are not configured',
-  ].some((marker) => text.includes(marker));
-}
-
-export function ehBatchResultMessage(result: EhBatchResult<unknown>): string {
-  switch (result.kind) {
-    case 'matched':
-      return result.message ? `Auto-matched; metadata error: ${result.message}` : 'Auto-matched';
-    case 'refreshed':
-      return result.message ? `Gallery remains bound; metadata refresh failed: ${result.message}` : 'Refreshed bound gallery';
-    case 'no-match':
-      return result.message ? `No match; metadata error: ${result.message}` : 'No match';
-    case 'failed':
-      return `Failed: ${result.message || 'Metadata lookup failed'}`;
-  }
-}
-
-export async function runEhLookupBatch<T>(
-  items: Array<T>,
-  intervalSeconds: number | (() => Promise<number>),
-  lookup: (item: T) => Promise<EhBatchResponse>,
-  wait: (milliseconds: number) => Promise<void>,
-  isCancelled: () => boolean,
-  onStart: (item: T, index: number) => void,
-  onResult: (result: EhBatchResult<T>) => void,
-): Promise<{ processed: number; cancelled: boolean; blocked: boolean }> {
-  const interval = typeof intervalSeconds === 'function' ? await intervalSeconds() : intervalSeconds;
-  let processed = 0;
-  let blocked = false;
-  for (let index = 0; index < items.length; index += 1) {
-    if (isCancelled()) {
-      break;
-    }
-    const item = items[index];
-    onStart(item, index);
-    let result: EhBatchResult<T>;
-    try {
-      const response = await lookup(item);
-      const message = response.entry?.ehError || undefined;
-      const isBlocked = message ? isEhAccessOrRateBlock(message) : false;
-      result = {
-        item,
-        kind: response.autoBound ? 'matched' : response.refreshedBinding ? 'refreshed' : response.candidates.length ? 'matched' : 'no-match',
-        response,
-        blocked: isBlocked,
-      };
-      if (message) {
-        result.message = message;
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const isBlocked = isEhAccessOrRateBlock(message);
-      result = { item, kind: 'failed', message, blocked: isBlocked };
-    }
-    onResult(result);
-    processed += 1;
-    if (result.blocked) {
-      blocked = true;
-      break;
-    }
-    if (isCancelled() || index === items.length - 1 || interval <= 0) {
-      continue;
-    }
-    await wait(interval * 1000);
-    if (isCancelled()) {
-      break;
-    }
-  }
-  return { processed, cancelled: isCancelled() && processed < items.length && !blocked, blocked };
 }
 
 const sameTags = (left: Array<string>, right: Array<string>) =>

@@ -26,7 +26,7 @@ store.set(entryDraftAtom, entryDraft(book));
 const meta = {
   title: 'Library/Book detail/Attachment',
   component: BookDetailAttachment,
-  args: { origin: 'http://storybook.invalid', book, version, allowed: true },
+  args: { origin: 'http://storybook.invalid', connected: false, book, version, allowed: true },
   decorators: [(Story: () => ReactNode) => (
     <QueryClientProvider client={new QueryClient()}>
       <Provider store={store}><Story /></Provider>

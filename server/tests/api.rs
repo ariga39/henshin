@@ -3244,17 +3244,19 @@ async fn cancelling_during_the_configured_interval_stops_promptly() {
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let job_id = started["job"]["id"].as_str().unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(3), async {
+    let waiting_job = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {
             let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
             if body["job"]["processed"] == 1 {
-                break;
+                break body["job"].clone();
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
     })
     .await
     .unwrap();
+    assert_eq!(waiting_job["currentEntryId"], Value::Null);
+    assert_eq!(waiting_job["currentTitle"], Value::Null);
     let started_cancel = std::time::Instant::now();
     let (status, _) = api(
         router(state.clone()),

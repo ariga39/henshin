@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { useAtom, useAtomValue, useStore } from 'jotai';
-import { batchSelectedIdsAtom, ehBatchProgressAtom } from './library-batch-state.js';
+import { batchSelectedIdsAtom } from './library-batch-state.js';
+import { useEhJob } from '../api/eh-jobs.js';
 import { bookDetailSessionAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { activateBookSelection, captureBookDetailOriginAction, confirmBookDetailDraftDiscard, isCurrentBookDetailAction } from '../detail/book-detail-actions.js';
 import { addLibraryTagFilter, libraryCurrentFiltersAtom, libraryOffsetAtom } from './library-browse-state.js';
@@ -58,7 +59,7 @@ export function LibraryBookCard({ entry, selected, active, disabled, opening, on
 export function LibraryResults({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
   const store = useStore();
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
-  const batchProgress = useAtomValue(ehBatchProgressAtom);
+  const jobQuery = useEhJob(serverOrigin, connected);
   const filters = useAtomValue(libraryCurrentFiltersAtom);
   const [offset, setOffset] = useAtom(libraryOffsetAtom);
   const entriesQuery = useEntries(serverOrigin, filters, connected, true);
@@ -76,7 +77,7 @@ export function LibraryResults({ serverOrigin, connected }: { serverOrigin: stri
   const toggleSelected = (entryId: string) => setSelectedIds(
     selectedIds.includes(entryId) ? selectedIds.filter((id) => id !== entryId) : [...selectedIds, entryId],
   );
-  const batchBusy = Boolean(batchProgress?.running);
+  const batchBusy = jobQuery.data?.job?.status === 'running';
   const opening = useOpenBook();
   const activeEntryId = useAtomValue(selectedEntryIdAtom);
   const selectEntry = (entry: LibraryListEntry) => {
