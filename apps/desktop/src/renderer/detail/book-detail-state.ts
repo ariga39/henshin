@@ -1,6 +1,6 @@
 import { atom } from 'jotai';
 import type { Store } from 'jotai/vanilla/store';
-import type { EntryDraft } from '../domain/library-state.js';
+import type { EntryPersonalFields } from '../domain/library-state.js';
 
 // Owned by the persistent book detail feature, hosted by the app shell.
 export const bookDetailSessionAtom = atom({
@@ -13,7 +13,15 @@ export const bookDetailSessionAtom = atom({
 export const selectedEntryIdAtom = atom((get) => get(bookDetailSessionAtom).entryId);
 export const selectedVersionIdAtom = atom((get) => get(bookDetailSessionAtom).versionId);
 export const bookDetailLookupQueryAtom = atom('');
-export const entryDraftAtom = atom<EntryDraft | null>(null);
+export type BookDetailPersonalField = keyof EntryPersonalFields;
+export type BookDetailPersonalDraft = {
+  origin: string;
+  entryId: string;
+  values: EntryPersonalFields;
+  dirtyFields: Array<BookDetailPersonalField>;
+};
+export const bookDetailPersonalDraftAtom = atom<BookDetailPersonalDraft | null>(null);
+export const bookDetailDirtyAtom = atom<{ origin: string; entryId: string; dirty: boolean } | null>(null);
 export type LookupCandidate = { gid: string; token: string; domain: string; url: string; title: string };
 export type LookupSession = {
   scope: { origin: string; entryId: string; versionId: string } | null;

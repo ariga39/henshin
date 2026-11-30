@@ -103,12 +103,6 @@ export type EntryPersonalFields = {
   hiddenTags: Array<string>;
 };
 
-export type EntryDraft = EntryPersonalFields & {
-  entryId: string;
-  baseline: EntryPersonalFields;
-  dirty: boolean;
-};
-
 export function sameServerOrigin(left: string, right: string): boolean {
   try {
     return new URL(left).origin === new URL(right).origin;
@@ -238,69 +232,6 @@ export function canAttachSingleVersionSource(source: {
     && !source.hiddenTags?.length;
 }
 
-const sameTags = (left: Array<string>, right: Array<string>) =>
-  left.length === right.length && left.every((tag, index) => tag === right[index]);
-
-export function updateEntryDraft(draft: EntryDraft, changes: Partial<EntryPersonalFields>): EntryDraft {
-  const updated = { ...draft, ...changes };
-  updated.dirty = updated.customTitle !== updated.baseline.customTitle
-    || updated.note !== updated.baseline.note
-    || !sameTags(updated.localTags, updated.baseline.localTags)
-    || !sameTags(updated.hiddenTags, updated.baseline.hiddenTags);
-  return updated;
-}
-
-export function entryPatch(draft: EntryDraft): Partial<EntryPersonalFields> {
-  const patch: Partial<EntryPersonalFields> = {};
-  if (draft.customTitle !== draft.baseline.customTitle) {
-    patch.customTitle = draft.customTitle;
-  }
-  if (draft.note !== draft.baseline.note) {
-    patch.note = draft.note;
-  }
-  if (!sameTags(draft.localTags, draft.baseline.localTags)) {
-    patch.localTags = draft.localTags;
-  }
-  if (!sameTags(draft.hiddenTags, draft.baseline.hiddenTags)) {
-    patch.hiddenTags = draft.hiddenTags;
-  }
-  return patch;
-}
-
-export function entryDraft(entry: {
-  id: string;
-  customTitle?: string;
-  note?: string;
-  localTags?: Array<string>;
-  hiddenTags?: Array<string>;
-}): EntryDraft {
-  const fields: EntryPersonalFields = {
-    customTitle: entry.customTitle ?? '',
-    note: entry.note ?? '',
-    localTags: [...(entry.localTags ?? [])],
-    hiddenTags: [...(entry.hiddenTags ?? [])],
-  };
-  return {
-    ...fields,
-    entryId: entry.id,
-    baseline: {
-      ...fields,
-      localTags: [...fields.localTags],
-      hiddenTags: [...fields.hiddenTags],
-    },
-    dirty: false,
-  };
-}
-
-export function refreshEntryDraft(
-  draft: EntryDraft | null,
-  refreshed: Parameters<typeof entryDraft>[0],
-): EntryDraft | null {
-  if (!draft || draft.entryId !== refreshed.id || draft.dirty) {
-    return draft;
-  }
-  return entryDraft(refreshed);
-}
 
 export function effectiveTitle(entry: {
   customTitle?: string;

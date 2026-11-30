@@ -4,10 +4,9 @@ import { attachVersionPath } from '../../shared/versions.js';
 import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey, attachTargetsQueryOptions, tagSuggestionsQueryOptions, tagsQueryKey } from './queries.js';
 import type { LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
-import { detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
+import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
+import type { EntryPersonalFields } from '../domain/library-state.js';
 import { activateBookSelection, activateBookVersion } from '../detail/book-detail-actions.js';
-import { entryDraftAtom } from '../detail/book-detail-state.js';
-import { entryDraft } from '../domain/library-state.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 
 export { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey } from './queries.js';
@@ -31,10 +30,10 @@ export function useAttachTargets(origin: string, query: string, status: 'active'
 export function useSavePersonalEntry() {
   const client = useQueryClient();
   const store = useStore();
-  type Variables = { action: { origin: string; entryId: string; isCurrent: () => boolean }; patch: unknown };
+  type Variables = { action: { origin: string; entryId: string; isCurrent: () => boolean }; patch: Partial<EntryPersonalFields> };
   return useMutation<LibraryEntry, Error, Variables>({
     onMutate: ({ action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId), 'save', true),
-    mutationFn: ({ action, patch }: { action: { origin: string; entryId: string; isCurrent: () => boolean }; patch: unknown }) => {
+    mutationFn: ({ action, patch }: Variables) => {
       if (!action.isCurrent()) { throw new Error('The selected book changed before its details were saved.'); }
       return window.henshin.request<LibraryEntry>(`/api/entries/${encodeURIComponent(action.entryId)}`, 'PATCH', patch);
     },
@@ -46,12 +45,29 @@ export function useSavePersonalEntry() {
       } else {
         await client.invalidateQueries({ queryKey: detailKey, exact: true });
       }
+      if (action.isCurrent()) {
+        const saved: EntryPersonalFields = {
+          customTitle: updated.customTitle ?? '',
+          note: updated.note ?? '',
+          localTags: [...(updated.localTags ?? [])],
+          hiddenTags: [...(updated.hiddenTags ?? [])],
+        };
+        store.set(bookDetailPersonalDraftAtom, {
+          origin: action.origin,
+          entryId: action.entryId,
+          values: saved,
+          dirtyFields: [],
+        });
+        const dirty = store.get(bookDetailDirtyAtom);
+        if (dirty?.origin === action.origin && dirty.entryId === action.entryId) {
+          store.set(bookDetailDirtyAtom, { ...dirty, dirty: false });
+        }
+      }
       await Promise.all([
         client.invalidateQueries({ queryKey: entriesQueryPrefix(action.origin) }),
         client.invalidateQueries({ queryKey: tagsQueryKey(action.origin) }),
       ]);
       if (!action.isCurrent()) { return; }
-      store.set(entryDraftAtom, entryDraft(updated));
       store.set(errorAtom, '');
       store.set(noticeAtom, 'Personal details saved.');
     },
@@ -84,7 +100,6 @@ export function useAttachEntry() {
       if (!variables.action.isCurrent() || !variables.action.versionId) { return; }
       activateBookSelection(store, variables.origin, updated.id);
       activateBookVersion(store, variables.origin, updated.id, variables.action.versionId);
-      store.set(entryDraftAtom, entryDraft(updated));
       store.set(errorAtom, '');
       store.set(noticeAtom, 'Version attached. Its file and gallery details are now on the existing book.');
     },

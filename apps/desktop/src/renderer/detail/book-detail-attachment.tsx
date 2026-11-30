@@ -4,8 +4,8 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { useEhJob } from '../api/eh-jobs.js';
-import { detailBusyAtom, detailBusyScope, entryDraftAtom } from './book-detail-state.js';
-import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { detailBusyAtom, detailBusyScope } from './book-detail-state.js';
+import { captureBookDetailAction, confirmBookDetailDraftDiscard, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTitle } from '../domain/library-state.js';
 import { useAttachTargets, useAttachEntry } from '../api/books.js';
 import type { LibraryEntry } from '../api/queries.js';
@@ -17,7 +17,6 @@ const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message 
 export function BookDetailAttachment({ origin, connected, book, version, allowed }: { origin: string; connected: boolean; book: LibraryEntry; version: Version; allowed: boolean }) {
   const store = useStore();
   const jobQuery = useEhJob(origin, connected);
-  const draft = useAtomValue(entryDraftAtom);
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
   const active = useAttachTargets(origin, submitted, 'active', allowed);
@@ -71,7 +70,7 @@ export function BookDetailAttachment({ origin, connected, book, version, allowed
             <strong>{candidate.title}</strong>
             <span className="text-xs text-muted-foreground">{candidate.status} · {candidate.relativePath}</span>
             <Button type="button" variant="outline" disabled={searching || locked} onClick={() => {
-              if (!draft?.dirty || window.confirm('Discard unsaved personal changes?')) {
+              if (confirmBookDetailDraftDiscard(store)) {
                 attach(candidate.id);
               }
             }}>Attach this version</Button>
