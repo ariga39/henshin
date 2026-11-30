@@ -116,6 +116,15 @@ export const tagsQueryOptions = (serverOrigin: string) => ({
   queryFn: async () => (await window.henshin.request<{ tags: Array<string> }>('/api/tags')).tags,
 });
 
+export const tagSuggestionsQueryOptions = (serverOrigin: string, query: string, limit = 50) => ({
+  queryKey: [...tagsQueryKey(serverOrigin), query.trim(), limit] as const,
+  queryFn: async () => {
+    const params = new URLSearchParams({ q: query.trim(), limit: String(limit) });
+    return (await window.henshin.request<{ tags: Array<string> }>(`/api/tags?${params}`)).tags;
+  },
+  enabled: Boolean(serverOrigin && query.trim()),
+});
+
 export const ehSettingsQueryOptions = (serverOrigin: string) => ({
   queryKey: ehSettingsQueryKey(serverOrigin),
   queryFn: (): Promise<EhSettings> => window.henshin.request<EhSettings>('/api/settings/eh'),
