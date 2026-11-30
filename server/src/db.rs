@@ -1,6 +1,8 @@
 use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags};
 use unicode_normalization::UnicodeNormalization;
 
+const SCHEMA_VERSION: i64 = 2;
+
 pub fn normalize_text(value: &str) -> String {
     value.nfkc().collect::<String>().to_lowercase()
 }
@@ -30,6 +32,10 @@ pub fn initialize(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;
         CREATE TABLE IF NOT EXISTS roots (id TEXT PRIMARY KEY, label TEXT NOT NULL, server_path TEXT NOT NULL UNIQUE, exclusions_json TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL);")?;
+    let user_version: i64 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if user_version >= SCHEMA_VERSION {
+        return Ok(());
+    }
     let entry_type: Option<String> = conn
         .query_row(
             "SELECT type FROM sqlite_master WHERE name='entries'",
@@ -41,13 +47,15 @@ pub fn initialize(conn: &Connection) -> rusqlite::Result<()> {
         Some("table") => migrate_legacy(conn)?,
         Some("view") => migrate_current(conn)?,
         None => {
-            create_current_schema(conn)?;
-            conn.execute_batch("PRAGMA user_version = 1;")?;
-            return Ok(());
+            let tx = conn.unchecked_transaction()?;
+            create_current_schema(&tx)?;
+            tx.execute_batch("PRAGMA user_version = 2;")?;
+            return tx.commit();
         }
         _ => return Err(rusqlite::Error::InvalidQuery),
     };
-    normalize_tags_once(conn)
+    normalize_tags_once(conn)?;
+    conn.execute_batch("PRAGMA user_version = 2;")
 }
 
 fn normalize_tags_once(conn: &Connection) -> rusqlite::Result<()> {
@@ -320,7 +328,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            1
+            2
         );
     }
 
@@ -344,7 +352,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            1
+            2
         );
     }
 
@@ -451,7 +459,8 @@ mod tests {
             ALTER TABLE versions DROP COLUMN index_error;
             CREATE VIEW entries AS
                 SELECT b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.cover_hash_version,v.eh_gid,v.eh_token,v.eh_domain,v.eh_bind_source,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at) AS updated_at
-                FROM books b JOIN versions v ON v.book_id=b.id;").unwrap();
+                FROM books b JOIN versions v ON v.book_id=b.id;
+            PRAGMA user_version = 1;").unwrap();
         conn.execute(
             "INSERT INTO roots VALUES('root','Library','/library','[]',0)",
             [],
@@ -509,5 +518,40 @@ mod tests {
             .unwrap();
         assert_eq!(relative_path, "active.zip");
         assert_eq!(status, "active");
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+    }
+
+    #[test]
+    fn current_schema_version_skips_schema_inspection_on_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("schema.db");
+        let first_schema_version = {
+            let conn = Connection::open(&path).unwrap();
+            initialize(&conn).unwrap();
+            assert_eq!(
+                conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                    .unwrap(),
+                SCHEMA_VERSION
+            );
+            conn.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+
+        let conn = Connection::open(path).unwrap();
+        initialize(&conn).unwrap();
+        assert_eq!(
+            conn.query_row("PRAGMA schema_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            first_schema_version
+        );
+        assert_eq!(
+            conn.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            SCHEMA_VERSION
+        );
     }
 }
