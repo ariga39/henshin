@@ -1,6 +1,6 @@
 import React, { useCallback, useSyncExternalStore } from 'react';
 import { useAtomValue } from 'jotai';
-import { useNavigate, useRouter } from '@tanstack/react-router';
+import { useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { BookDetail } from '../detail/book-detail.js';
 import { selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { LibraryBatchToolbar } from './library-batch-toolbar.js';
@@ -15,13 +15,14 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured, readers,
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   const navigate = useNavigate({ from: '/library' });
   const router = useRouter();
+  const locationKey = useRouterState({ select: (state) => state.location.state.key });
   const narrow = useSyncExternalStore(subscribeToNarrowWindow, isNarrowWindow, () => false);
   const changeSearch = useCallback((next: Partial<LibrarySearch>, replace = false) => {
     void navigate({ search: (previous) => ({ ...previous, ...next }), replace });
   }, [navigate]);
   return <main className="pt-6">
     <LibraryBatchToolbar serverOrigin={serverOrigin} connected={connected} tokenConfigured={tokenConfigured} search={search} />
-    <LibrarySearchFilters serverOrigin={serverOrigin} connected={connected} search={search} onChange={changeSearch} />
+    <LibrarySearchFilters serverOrigin={serverOrigin} connected={connected} search={search} locationKey={locationKey} onChange={changeSearch} />
     <div className={selectedEntryId ? 'grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.72fr)]' : undefined}>
       <div className={selectedEntryId ? 'min-w-0 lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100vh-2rem)]' : undefined}>
       <BookDetail serverOrigin={serverOrigin} connected={connected} narrow={narrow} readers={readers} onFilterTag={(tag) => changeSearch(addLibraryTagFilter(search, tag))} getSearch={() => validateLibrarySearch(router.state.location.search)} setOffset={(offset) => changeSearch({ offset })} />

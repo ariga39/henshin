@@ -7,12 +7,17 @@ import type { GalleryBindingFilter } from '../domain/library-state.js';
 import { LibraryTagFilter } from './library-tag-filter.js';
 import type { LibrarySearch } from './library-search.js';
 
-export function LibrarySearchFilters({ serverOrigin, connected, search, onChange }: {
-  serverOrigin: string; connected: boolean; search: LibrarySearch; onChange: (next: Partial<LibrarySearch>, replace?: boolean) => void;
+export function LibrarySearchFilters({ serverOrigin, connected, search, locationKey, onChange }: {
+  serverOrigin: string; connected: boolean; search: LibrarySearch; locationKey?: string; onChange: (next: Partial<LibrarySearch>, replace?: boolean) => void;
 }) {
-  const [draftSearch, setDraftSearch] = useState({ appliedQuery: search.q, value: search.q });
+  const [draftSearch, setDraftSearch] = useState({ appliedQuery: search.q, value: search.q, locationKey: locationKey ?? '' });
+  if (draftSearch.locationKey !== locationKey) {
+    setDraftSearch(draftSearch.appliedQuery === search.q
+      ? { ...draftSearch, locationKey: locationKey ?? '' }
+      : { appliedQuery: search.q, value: search.q, locationKey: locationKey ?? '' });
+  }
   const searchText = draftSearch.appliedQuery === search.q ? draftSearch.value : search.q;
-  const setSearchText = (value: string) => setDraftSearch({ appliedQuery: search.q, value });
+  const setSearchText = (value: string) => setDraftSearch({ appliedQuery: search.q, value, locationKey: locationKey ?? '' });
   const [composing, setComposing] = useState(false);
   const rootsQuery = useRoots(serverOrigin, connected);
   const refreshServer = useRefreshServer(serverOrigin);
