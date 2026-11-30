@@ -477,7 +477,7 @@ mod tests {
             )
             .unwrap();
         legacy.execute("INSERT INTO entries(id,root_id,relative_path,status,title,custom_title,note,open_count,last_opened_at,created_at,updated_at) VALUES('legacy-id','root','missing.zip','missing','Legacy title','Personal','Note',4,99,1,2)", []).unwrap();
-        legacy.execute("INSERT INTO entry_tags VALUES('legacy-id','artist:legacy','eh'),('legacy-id','local:keep','local')", []).unwrap();
+        legacy.execute("INSERT INTO entry_tags VALUES('legacy-id','Artist:Ｌegacy','eh'),('legacy-id','artist:legacy','eh'),('legacy-id','local:keep','local'),('legacy-id','Local:Ｋeep','hidden')", []).unwrap();
         legacy
             .execute(
                 "INSERT INTO open_events VALUES('legacy-event','legacy-id',99)",
@@ -528,11 +528,26 @@ mod tests {
         );
         assert_eq!(
             db.query_row(
+                "SELECT tag FROM version_tags WHERE version_id='legacy-id'",
+                [],
+                |row| row.get::<_, String>(0)
+            )
+            .unwrap(),
+            "artist:legacy"
+        );
+        assert_eq!(
+            db.query_row(
                 "SELECT count(*) FROM book_tags WHERE book_id='legacy-id'",
                 [],
                 |row| row.get::<_, i64>(0)
             )
             .unwrap(),
+            2
+        );
+        assert_eq!(db.query_row("SELECT group_concat(origin, ',') FROM (SELECT origin FROM book_tags WHERE book_id='legacy-id' AND tag='local:keep' ORDER BY origin)", [], |row| row.get::<_, String>(0)).unwrap(), "hidden,local");
+        assert_eq!(
+            db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
             1
         );
     }
