@@ -6,7 +6,7 @@ import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { errorAtom } from '../shell/shell-state.js';
-import { advanceRootEditDraft, newRootDraftAtom, rootEditDraftAtom, rootEditPatch, sameNewRootDraft, sameRootEditValues } from './root-state.js';
+import { advanceRootEditDraft, newRootDraftAtom, rootEditDraftAtom, rootEditPatch, sameRootFormValues } from './root-state.js';
 import type { NewRootDraft, RootEditDraft, RootEditPatch } from './root-state.js';
 import { useRootMutation, useRoots } from '../api/roots.js';
 import type { Root } from '../api/queries.js';
@@ -91,7 +91,7 @@ function AddRootForm({ onSubmit }: { onSubmit: (draft: NewRootDraft) => Promise<
     onSubmit: async ({ value }) => {
       try {
         await onSubmit(value);
-        if (sameNewRootDraft(store.get(newRootDraftAtom), value)) {
+        if (sameRootFormValues(store.get(newRootDraftAtom), value)) {
           store.set(newRootDraftAtom, emptyRootDraft);
           form.reset(emptyRootDraft);
         }
@@ -133,10 +133,10 @@ function EditRootForm({
   const form = useForm({
     defaultValues: draft.baseline,
     listeners: { onChange: ({ formApi }) => setDraft({ ...draft, values: formApi.state.values }) },
-    onSubmit: async ({ value }) => {
+    onSubmit: async ({ value, formApi }) => {
       const submitted = { ...draft, values: value };
       try {
-        await onSubmit(submitted, rootEditPatch(value, draft.baseline));
+        await onSubmit(submitted, rootEditPatch(value, formApi.state.fieldMeta));
         const current = store.get(rootEditDraftAtom);
         const advanced = advanceRootEditDraft(current, submitted);
         if (advanced !== current) { store.set(rootEditDraftAtom, advanced); }
@@ -150,7 +150,7 @@ function EditRootForm({
   const isDirty = useStore(form.store, (state) => state.isDirty);
 
   useLayoutEffect(() => {
-    if (!sameRootEditValues(appliedBaseline.current, draft.baseline)) {
+    if (!sameRootFormValues(appliedBaseline.current, draft.baseline)) {
       appliedBaseline.current = draft.baseline;
       form.reset(draft.baseline);
     }

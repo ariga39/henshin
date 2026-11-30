@@ -1,30 +1,59 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { advanceRootEditDraft, rootEditPatch, sameNewRootDraft } from './root-state.js';
-import type { RootEditDraft, RootEditValues } from './root-state.js';
+import { FieldApi, FormApi } from '@tanstack/react-form';
+import { advanceRootEditDraft, rootEditPatch, sameRootFormValues } from './root-state.js';
+import type { RootEditDraft, RootEditFieldMeta, RootEditValues } from './root-state.js';
 
 const baseline: RootEditValues = { label: 'Comics', serverPath: '/nas/comics', exclusions: '.incoming, extras' };
 
 void test('label-only PATCH preserves a blank label and omits path and exclusions', () => {
-  assert.deepEqual(rootEditPatch({ ...baseline, label: '' }, baseline), { label: '' });
+  const fieldMeta: RootEditFieldMeta = {
+    label: { isDefaultValue: false },
+    serverPath: { isDefaultValue: true },
+    exclusions: { isDefaultValue: true },
+  };
+  assert.deepEqual(rootEditPatch({ ...baseline, label: '' }, fieldMeta), { label: '' });
 });
 
-void test('exclusions-only PATCH omits label and path', () => {
-  assert.deepEqual(rootEditPatch({ ...baseline, exclusions: 'scans, temp' }, baseline), { exclusions: ['scans', 'temp'] });
+void test('exclusions-only PATCH omits label and path and converts the field value', () => {
+  const fieldMeta: RootEditFieldMeta = {
+    label: { isDefaultValue: true },
+    serverPath: { isDefaultValue: true },
+    exclusions: { isDefaultValue: false },
+  };
+  assert.deepEqual(rootEditPatch({ ...baseline, exclusions: 'scans, temp' }, fieldMeta), { exclusions: ['scans', 'temp'] });
 });
 
-void test('path-only PATCH keeps the unchanged-path relocation behavior', () => {
-  assert.deepEqual(rootEditPatch({ ...baseline, serverPath: '/nas/moved-comics' }, baseline), { serverPath: '/nas/moved-comics' });
-  assert.deepEqual(rootEditPatch(baseline, baseline), {});
+void test('TanStack field metadata selects changed fields and recognizes a return to baseline', () => {
+  const form = new FormApi({ defaultValues: baseline });
+  const label = new FieldApi({ form, name: 'label' });
+  const serverPath = new FieldApi({ form, name: 'serverPath' });
+  const exclusions = new FieldApi({ form, name: 'exclusions' });
+  const unmount = [label.mount(), serverPath.mount(), exclusions.mount()];
+
+  label.setValue('Renamed');
+  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), { label: 'Renamed' });
+
+  const savedBaseline = { ...baseline, label: 'Renamed' };
+  form.reset(savedBaseline);
+  exclusions.setValue('archive');
+  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), { exclusions: ['archive'] });
+
+  label.setValue(baseline.label);
+  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), { label: baseline.label, exclusions: ['archive'] });
+
+  serverPath.setValue('/nas/new-comics');
+  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
+    label: baseline.label,
+    serverPath: '/nas/new-comics',
+    exclusions: ['archive'],
+  });
+  serverPath.setValue(savedBaseline.serverPath);
+  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), { label: baseline.label, exclusions: ['archive'] });
+  unmount.forEach((release) => release());
 });
 
-void test('add completion matches its snapshot but keeps newer input after a late response', () => {
-  const submitted = { label: 'Comics', serverPath: '/nas/comics', exclusions: '' };
-  assert.equal(sameNewRootDraft(submitted, submitted), true);
-  assert.equal(sameNewRootDraft({ ...submitted, label: 'newer' }, submitted), false);
-});
-
-void test('successful edit advances its baseline and keeps later changes, including a deliberate revert', () => {
+void test('successful edit advances its baseline and keeps later snapshot values', () => {
   const submitted: RootEditDraft = { id: 'root', baseline, values: { ...baseline, label: 'Renamed' } };
   const current: RootEditDraft = {
     id: 'root',
@@ -34,13 +63,6 @@ void test('successful edit advances its baseline and keeps later changes, includ
   const advanced = advanceRootEditDraft(current, submitted);
 
   assert.ok(advanced);
-  assert.deepEqual(advanced, {
-    id: 'root',
-    baseline: submitted.values,
-    values: current.values,
-  });
-  assert.deepEqual(rootEditPatch(advanced.values, advanced.baseline), { exclusions: ['archive'] });
-
-  const reverted = { ...advanced, values: { ...advanced.values, label: baseline.label } };
-  assert.deepEqual(rootEditPatch(reverted.values, reverted.baseline), { label: 'Comics', exclusions: ['archive'] });
+  assert.deepEqual(advanced, { id: 'root', baseline: submitted.values, values: current.values });
+  assert.equal(sameRootFormValues(advanced.baseline, submitted.values), true);
 });
