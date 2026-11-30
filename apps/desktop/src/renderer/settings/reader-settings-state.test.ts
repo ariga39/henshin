@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError, reconcileReaderDraftAfterSave, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
+import { MutationObserver, QueryClient } from '@tanstack/react-query';
+import { applyExecutableSelection, applyReaderListDefaultSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerListMutationKey, readerValidationError, reconcileReaderDraftAfterSave, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
 import type { ReaderDraft } from './reader-settings-state.js';
 import { createStore } from 'jotai';
 
@@ -138,6 +139,51 @@ void test('deleting an unrelated reader preserves a dirty default toggle in the 
   const reconciled = store.get(readerDraftAtom);
   assert.equal(reconciled.reader.id, 'a');
   assert.equal(reconciled.reader.isDefault, true);
+});
+
+void test('Set default overrides the earlier toggle and a later toggle keeps priority', () => {
+  const previous = [
+    { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
+    { id: 'b', name: 'Reader B', mode: 'system' as const, args: [], isDefault: false },
+  ];
+  const edited: ReaderDraft = {
+    reader: { ...previous[0], name: 'Edited A', isDefault: false },
+    readerArgs: '--keep-this',
+    readerInitialized: true,
+  };
+  const explicitDefault = applyReaderListDefaultSelection(edited, 'a');
+  assert.equal(explicitDefault.reader.isDefault, true);
+  assert.equal(explicitDefault.reader.name, 'Edited A');
+  assert.equal(explicitDefault.readerArgs, '--keep-this');
+  assert.equal(applyReaderListDefaultSelection(edited, 'b'), edited);
+
+  const submitted = explicitDefault;
+  const laterToggle: ReaderDraft = {
+    ...explicitDefault,
+    reader: { ...explicitDefault.reader, isDefault: false },
+  };
+  const reconciled = reconcileReaderDraftAfterSave(laterToggle, submitted, previous, [previous[0], previous[1]]);
+  assert.equal(reconciled.reader.isDefault, false);
+  assert.equal(reconciled.reader.name, 'Edited A');
+  assert.equal(reconciled.readerArgs, '--keep-this');
+});
+
+void test('a pending reader-list mutation remains countable after its observer unmounts', async () => {
+  const queryClient = new QueryClient();
+  const response = createPickerResponse();
+  const observer = new MutationObserver<string, Error, void>(queryClient, {
+    mutationKey: readerListMutationKey,
+    mutationFn: () => response.promise.then(() => '/done'),
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  const pending = observer.mutate();
+  unsubscribe();
+  assert.equal(queryClient.isMutating({ mutationKey: readerListMutationKey }), 1);
+
+  response.resolve('/done');
+  assert.equal(await pending, '/done');
+  assert.equal(queryClient.isMutating({ mutationKey: readerListMutationKey }), 0);
+  queryClient.clear();
 });
 
 void test('a delayed picker merges its executable into edits to the selected reader', async () => {

@@ -1,5 +1,5 @@
 import { useForm, useStore } from '@tanstack/react-form';
-import { useMutation } from '@tanstack/react-query';
+import { useIsMutating, useMutation } from '@tanstack/react-query';
 import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { desktopConfigAtom } from '../shell/local-config-state.js';
-import { applyExecutableSelection, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError, reconcileReaderDraftAfterSave, upsertReaderProfile } from './reader-settings-state.js';
+import { applyExecutableSelection, applyReaderListDefaultSelection, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerListMutationKey, readerValidationError, reconcileReaderDraftAfterSave, upsertReaderProfile } from './reader-settings-state.js';
 import type { ReaderDraft } from './reader-settings-state.js';
 import { errorMessage, Field, Check } from './settings-common.js';
 
@@ -20,6 +20,7 @@ export function ReaderSettings({ className }: { className?: string }) {
   const [message, setMessage] = useState('');
   const config = useAtomValue(desktopConfigAtom);
   const setConfig = useSetAtom(desktopConfigAtom);
+  const isReaderWritePending = useIsMutating({ mutationKey: readerListMutationKey }) > 0;
   const form = useForm({
     defaultValues: draft,
     validators: {
@@ -48,6 +49,7 @@ export function ReaderSettings({ className }: { className?: string }) {
   const values = useStore(form.baseStore, (state) => state.values);
 
   const saveMutation = useMutation({
+    mutationKey: readerListMutationKey,
     mutationFn: ({ readers }: { readers: Array<ReaderProfile>; deletedReaderId?: string; submittedDraft: ReaderDraft; previousReaders: Array<ReaderProfile> }) => window.henshin.saveReaders(readers),
     onSuccess: (readers, variables) => {
       setConfig((current) => ({ ...current, readers }));
@@ -107,6 +109,16 @@ export function ReaderSettings({ className }: { className?: string }) {
     submittedDraft: { ...form.state.values, readerInitialized: true },
     previousReaders: config.readers,
   });
+  const setDefaultReader = (reader: ReaderProfile) => {
+    if (form.state.values.reader.id === reader.id) {
+      form.setFieldValue('reader.isDefault', true);
+    }
+    setDraft((current) => applyReaderListDefaultSelection(current, reader.id));
+    saveList(config.readers.map((candidate) => ({
+      ...candidate,
+      isDefault: candidate.id === reader.id,
+    })));
+  };
   const addReader = () => {
     const fresh = createInitialReaderDraft();
     const next = {
@@ -159,7 +171,7 @@ export function ReaderSettings({ className }: { className?: string }) {
           <Button
             variant="ghost"
             size="sm"
-            disabled={saveMutation.isPending}
+            disabled={isReaderWritePending}
             onClick={() => saveList(deleteReaderProfiles(config.readers, reader.id), reader.id)}
           >
             Delete
@@ -167,11 +179,8 @@ export function ReaderSettings({ className }: { className?: string }) {
           <Button
             variant="outline"
             size="sm"
-            disabled={saveMutation.isPending}
-            onClick={() => saveList(config.readers.map((candidate) => ({
-              ...candidate,
-              isDefault: candidate.id === reader.id,
-            })))}
+            disabled={isReaderWritePending}
+            onClick={() => setDefaultReader(reader)}
           >
             Set default
           </Button>
@@ -249,7 +258,7 @@ export function ReaderSettings({ className }: { className?: string }) {
         />}
       </form.Field>
       <div className="flex items-center gap-3">
-        <Button disabled={saveMutation.isPending} onClick={() => void form.handleSubmit()}>Save reader</Button>
+        <Button disabled={isReaderWritePending} onClick={() => void form.handleSubmit()}>Save reader</Button>
         {message && <span className={`text-sm ${message.startsWith('Enter ') || message.startsWith('Choose ') ? 'text-red-700' : 'text-stone-600'}`} role={message.startsWith('Enter ') || message.startsWith('Choose ') ? 'alert' : 'status'}>{message}</span>}
       </div>
     </CardContent>

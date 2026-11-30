@@ -7,6 +7,8 @@ export type ReaderDraft = {
   readerInitialized: boolean;
 };
 
+export const readerListMutationKey = ['desktop-config', 'reader-list'] as const;
+
 export function createInitialReaderDraft(): ReaderDraft {
   return {
     reader: { id: crypto.randomUUID(), name: '', mode: 'executable', executable: '', args: [], isDefault: true },
@@ -24,6 +26,14 @@ export function applyExecutableSelection(
   return {
     ...current,
     reader: { ...current.reader, executable },
+  };
+}
+
+export function applyReaderListDefaultSelection(current: ReaderDraft, readerId: string): ReaderDraft {
+  if (current.reader.id !== readerId || current.reader.isDefault) { return current; }
+  return {
+    ...current,
+    reader: { ...current.reader, isDefault: true },
   };
 }
 
