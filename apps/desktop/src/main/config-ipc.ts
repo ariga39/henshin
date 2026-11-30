@@ -1,10 +1,11 @@
 import { connectionForSave } from './config.js';
 import type { DesktopConfig } from './config.js';
-import type { DesktopConfigInput, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
+import type { ConnectionInput, DesktopConfigInput, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
 
 type ConfigIpcHandlers = {
   'config:get': (_event: unknown) => DesktopConfigView;
   'config:save': (_event: unknown, value: DesktopConfigInput) => Promise<DesktopConfigView>;
+  'connection:save': (_event: unknown, value: ConnectionInput) => Promise<DesktopConfigView>;
   'root:map': (_event: unknown, rootId: string, folder: string) => Promise<Record<string, string>>;
   'reader:save': (_event: unknown, readers: Array<ReaderProfile>) => Promise<Array<ReaderProfile>>;
 };
@@ -42,6 +43,13 @@ export function createConfigIpcHandlers(
         connection: connectionForSave(current.connection, { ...input.connection, token: input.connection.token ?? '' }),
         mappings: input.mappings,
         readers: input.readers,
+      }));
+      return configView();
+    },
+    'connection:save': async (_event, connection) => {
+      await update(current => ({
+        ...current,
+        connection: connectionForSave(current.connection, connection),
       }));
       return configView();
     },
