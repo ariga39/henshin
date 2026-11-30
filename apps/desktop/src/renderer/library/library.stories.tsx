@@ -24,12 +24,14 @@ const meta = {
     onToggle: () => undefined,
     onSelect: () => undefined,
     onTagClick: () => undefined,
+    onOpen: () => undefined,
   },
 } satisfies Meta<typeof LibraryBookCard>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Normal: Story = {};
+export const Opening: Story = { args: { opening: true } };
 export const ActiveDetail: Story = { args: { active: true } };
 export const ActiveDetailAndBatchSelected: Story = { args: { active: true, selected: true } };
 export const RepresentativeMultiVersionBookRow: Story = {
