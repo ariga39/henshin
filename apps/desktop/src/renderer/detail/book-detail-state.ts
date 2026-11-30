@@ -13,7 +13,13 @@ export const bookDetailSessionAtom = atom({
 export const selectedEntryIdAtom = atom((get) => get(bookDetailSessionAtom).entryId);
 export const selectedVersionIdAtom = atom((get) => get(bookDetailSessionAtom).versionId);
 export const bookDetailLookupQueryAtom = atom('');
-export type BookDetailPersonalDraft = { origin: string; entryId: string; values: EntryPersonalFields };
+export type BookDetailPersonalField = keyof EntryPersonalFields;
+export type BookDetailPersonalDraft = {
+  origin: string;
+  entryId: string;
+  values: EntryPersonalFields;
+  dirtyFields: Array<BookDetailPersonalField>;
+};
 export const bookDetailPersonalDraftAtom = atom<BookDetailPersonalDraft | null>(null);
 export const bookDetailDirtyAtom = atom<{ origin: string; entryId: string; dirty: boolean } | null>(null);
 export type LookupCandidate = { gid: string; token: string; domain: string; url: string; title: string };

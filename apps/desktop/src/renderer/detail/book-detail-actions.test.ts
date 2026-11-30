@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
 import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom } from './book-detail-state.js';
+import type { BookDetailPersonalDraft } from './book-detail-state.js';
 import { activateBookSelection, activateBookVersion, activateDetailOrigin, captureBookDetailAction, captureBookDetailOriginAction, continueBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
 
@@ -53,9 +54,9 @@ void test('delayed book-detail work skips shared writes after selection changes'
 void test('book selection owns draft clearing and preserves same-book edits', () => {
   const store = createStore();
   activateBookSelection(store, 'http://server-a', 'book-a');
-  const draft = { origin: 'http://server-a', entryId: 'book-a', values: {
+  const draft: BookDetailPersonalDraft = { origin: 'http://server-a', entryId: 'book-a', values: {
     customTitle: '', note: 'Keep this edit.', localTags: [], hiddenTags: [],
-  } };
+  }, dirtyFields: ['note'] };
   store.set(bookDetailPersonalDraftAtom, draft);
   store.set(bookDetailDirtyAtom, { origin: draft.origin, entryId: draft.entryId, dirty: true });
 

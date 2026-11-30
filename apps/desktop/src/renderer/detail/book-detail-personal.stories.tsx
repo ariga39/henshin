@@ -23,7 +23,7 @@ activateBookVersion(store, 'http://storybook.invalid', book.id, book.id);
 store.set(bookDetailPersonalDraftAtom, { origin: 'http://storybook.invalid', entryId: book.id, values: {
   customTitle: 'My reading title', note: 'Resume after the next volume.',
   localTags: ['reading:later'], hiddenTags: ['artist:sample'],
-} });
+}, dirtyFields: ['customTitle', 'note', 'localTags', 'hiddenTags'] });
 store.set(bookDetailDirtyAtom, { origin: 'http://storybook.invalid', entryId: book.id, dirty: true });
 
 const meta = {

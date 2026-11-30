@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createStore } from 'jotai';
 import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, lookupSessionAtom } from '../detail/book-detail-state.js';
+import type { BookDetailPersonalDraft } from '../detail/book-detail-state.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
 import { batchSelectedIdsAtom, ehBatchSummaryDismissedAtom, resetLibraryBatchState } from '../library/library-batch-state.js';
 import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom, resetLibraryBrowseState } from '../library/library-browse-state.js';
@@ -34,9 +35,9 @@ void test('server-bound feature resets clear only their own state', () => {
 
   store.set(batchSelectedIdsAtom, ['entry']);
   store.set(ehBatchSummaryDismissedAtom, true);
-  const bookDraft = { origin: 'http://previous.test', entryId: 'entry', values: {
+  const bookDraft: BookDetailPersonalDraft = { origin: 'http://previous.test', entryId: 'entry', values: {
     customTitle: 'draft', note: '', localTags: [], hiddenTags: [],
-  } };
+  }, dirtyFields: ['customTitle'] };
   store.set(bookDetailSessionAtom, {
     origin: 'http://previous.test', entryId: 'entry', versionId: 'version',
     selectionGeneration: 0, versionGeneration: 0,

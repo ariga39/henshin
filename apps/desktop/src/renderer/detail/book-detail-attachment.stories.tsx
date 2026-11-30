@@ -22,7 +22,7 @@ activateBookSelection(store, 'http://storybook.invalid', book.id);
 activateBookVersion(store, 'http://storybook.invalid', book.id, version.versionId);
 store.set(bookDetailPersonalDraftAtom, { origin: 'http://storybook.invalid', entryId: book.id, values: {
   customTitle: '', note: '', localTags: [], hiddenTags: [],
-} });
+}, dirtyFields: [] });
 
 const meta = {
   title: 'Library/Book detail/Attachment',
