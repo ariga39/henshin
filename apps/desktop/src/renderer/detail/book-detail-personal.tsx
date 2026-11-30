@@ -17,7 +17,13 @@ import type { LibraryEntry } from '../api/queries.js';
 export function BookDetailPersonal({ origin, book, version }: { origin: string; book: LibraryEntry; version: LibraryEntry }) {
   const store = useStore();
   const snapshot = store.get(bookDetailPersonalDraftAtom);
-  const initial = useMemo(() => personalValues(book), [book.customTitle, book.hiddenTags, book.localTags, book.note]);
+  const { customTitle, hiddenTags, localTags, note } = book;
+  const initial = useMemo(() => ({
+    customTitle: customTitle ?? '',
+    note: note ?? '',
+    localTags: [...(localTags ?? [])],
+    hiddenTags: [...(hiddenTags ?? [])],
+  }), [customTitle, hiddenTags, localTags, note]);
   const savedDraft = snapshot?.origin === origin && snapshot.entryId === book.id ? snapshot.values : null;
   const [tagInput, setTagInput] = useState('');
   const hydrated = useRef(false);
@@ -65,7 +71,7 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
       store.set(bookDetailPersonalDraftAtom, { ...scope, values: clonePersonalValues(form.state.values) });
       store.set(bookDetailDirtyAtom, { ...scope, dirty: true });
     }
-  }, [book.id, form, initial.customTitle, initial.hiddenTags, initial.localTags, initial.note, isDirty, origin, savedDraft, store]);
+  }, [book.id, form, initial, isDirty, origin, savedDraft, store]);
 
   async function save(submitted: EntryPersonalFields) {
     const patch: Partial<EntryPersonalFields> = {};
@@ -86,11 +92,16 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
     } catch {
       return;
     }
-    if (!isCurrentBookDetailAction(store, action) || !samePersonalValues(form.state.values, submittedCopy)) { return; }
+    if (!isCurrentBookDetailAction(store, action)) { return; }
+    const latest = clonePersonalValues(form.state.values);
     const next = personalValues(updated);
     form.reset(next);
-    store.set(bookDetailPersonalDraftAtom, { origin, entryId: book.id, values: clonePersonalValues(next) });
-    store.set(bookDetailDirtyAtom, { origin, entryId: book.id, dirty: false });
+    if (latest.customTitle !== submittedCopy.customTitle) { form.setFieldValue('customTitle', latest.customTitle); }
+    if (latest.note !== submittedCopy.note) { form.setFieldValue('note', latest.note); }
+    if (!sameTags(latest.localTags, submittedCopy.localTags)) { form.setFieldValue('localTags', latest.localTags); }
+    if (!sameTags(latest.hiddenTags, submittedCopy.hiddenTags)) { form.setFieldValue('hiddenTags', latest.hiddenTags); }
+    store.set(bookDetailPersonalDraftAtom, { origin, entryId: book.id, values: clonePersonalValues(form.state.values) });
+    store.set(bookDetailDirtyAtom, { origin, entryId: book.id, dirty: form.state.isDirty });
   }
 
   const addTag = (tag: string) => {
@@ -169,11 +180,6 @@ function personalValues(entry: Pick<LibraryEntry, 'customTitle' | 'note' | 'loca
 
 function clonePersonalValues(values: EntryPersonalFields): EntryPersonalFields {
   return { ...values, localTags: [...values.localTags], hiddenTags: [...values.hiddenTags] };
-}
-
-function samePersonalValues(left: EntryPersonalFields, right: EntryPersonalFields): boolean {
-  return left.customTitle === right.customTitle && left.note === right.note
-    && sameTags(left.localTags, right.localTags) && sameTags(left.hiddenTags, right.hiddenTags);
 }
 
 function sameTags(left: Array<string>, right: Array<string>): boolean {
