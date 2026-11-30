@@ -15,18 +15,6 @@ export function createInitialReaderDraft(): ReaderDraft {
   };
 }
 
-export function applyExecutableSelection(
-  current: ReaderDraft,
-  selectedReaderId: string,
-  executable: string,
-): ReaderDraft {
-  if (current.reader.id !== selectedReaderId) { return current; }
-  return {
-    ...current,
-    reader: { ...current.reader, executable },
-  };
-}
-
 export function readerValidationError(reader: ReaderProfile): string | undefined {
   if (!reader.name.trim()) { return 'Enter a reader name.'; }
   if (reader.mode === 'executable' && !reader.executable?.trim()) { return 'Choose an executable path.'; }
