@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GalleryRef {
@@ -169,12 +169,7 @@ impl EhClient {
             ));
         }
         if should_wait_after_matched_warning(&lower, !candidates.is_empty()) {
-            let jitter = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .subsec_nanos()
-                % 36;
-            tokio::time::sleep(Duration::from_secs(15 + jitter as u64)).await;
+            tokio::time::sleep(matched_warning_delay()).await;
         }
         Ok(candidates)
     }
@@ -314,6 +309,10 @@ fn lookup_cookie(
 
 fn should_wait_after_matched_warning(lower: &str, has_candidates: bool) -> bool {
     lower.contains("you are opening") && has_candidates
+}
+
+fn matched_warning_delay() -> Duration {
+    Duration::from_secs(rand::random_range(15..=50))
 }
 
 pub fn parse_gallery_url(raw: &str) -> Result<GalleryRef, String> {
@@ -1063,6 +1062,14 @@ mod tests {
             &html.to_ascii_lowercase(),
             !candidates.is_empty()
         ));
+    }
+
+    #[test]
+    fn matched_warning_delay_stays_in_the_established_range() {
+        for _ in 0..1_000 {
+            let delay = matched_warning_delay();
+            assert!((15..=50).contains(&delay.as_secs()));
+        }
     }
 
     #[test]

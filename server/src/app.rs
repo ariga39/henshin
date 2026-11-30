@@ -105,8 +105,9 @@ impl AppState {
         } else if token_path.exists() {
             fs::read_to_string(&token_path)?.trim_end().to_owned()
         } else {
-            let token =
-                uuid::Uuid::new_v4().to_string() + &uuid::Uuid::new_v4().simple().to_string();
+            let mut secret = [0; 32];
+            rand::fill(&mut secret);
+            let token = hex::encode(secret);
             write_private(&token_path, token.as_bytes())?;
             println!("Generated bearer token: {token}");
             token
@@ -262,6 +263,55 @@ mod tests {
             fs::read(state.covers_dir.join("notes.txt")).unwrap(),
             b"leave me"
         );
+    }
+
+    #[test]
+    fn generated_token_is_a_persisted_256_bit_hex_secret() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        let state = AppState::open(data_dir.clone(), None).unwrap();
+        let generated_token = state.token.clone();
+
+        assert_eq!(state.token.len(), 64);
+        assert!(
+            state
+                .token
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        );
+        assert_eq!(
+            fs::read_to_string(data_dir.join("token")).unwrap(),
+            state.token
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(data_dir.join("token"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        drop(state);
+
+        let restarted = AppState::open(data_dir, None).unwrap();
+        assert_eq!(restarted.token, generated_token);
+    }
+
+    #[test]
+    fn existing_arbitrary_token_is_reused_unchanged() {
+        let temp = tempfile::tempdir().unwrap();
+        let data_dir = temp.path().join("data");
+        fs::create_dir_all(&data_dir).unwrap();
+        let legacy_token = "legacy token / not hex";
+        fs::write(data_dir.join("token"), legacy_token).unwrap();
+
+        let state = AppState::open(data_dir, None).unwrap();
+
+        assert_eq!(state.token, legacy_token);
     }
 
     #[cfg(unix)]
