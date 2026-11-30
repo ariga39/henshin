@@ -1,0 +1,134 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { QueryClient } from '@tanstack/react-query';
+import { cancelEhJob, ehJobQueryKey, invalidateEhJobCachesOnce, startEhJob } from './eh-jobs.js';
+import { ehJobQueryOptions } from './eh-jobs.js';
+import { entriesQueryPrefix, entryDetailsQueryPrefix, tagsQueryKey } from './queries.js';
+import type { EhJob } from './eh-jobs.js';
+
+const job: EhJob = {
+  id: 'existing-job', kind: 'lookup', status: 'running', total: 2, processed: 0,
+  cancelRequested: false, startedAt: 1, results: [],
+};
+
+void test('starts one server job with exactly the selected book IDs', async () => {
+  const client = new QueryClient();
+  const calls: Array<[string, string?, unknown?]> = [];
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { henshin: {
+    request: async (path: string, method?: string, body?: unknown) => {
+      calls.push([path, method, body]);
+      return { job };
+    },
+  } } });
+  try {
+    assert.equal(await startEhJob(client, 'http://server-a', ['book-1', 'book-2']), job);
+    assert.deepEqual(calls, [['/api/eh/jobs', 'POST', { kind: 'lookup', entryIds: ['book-1', 'book-2'] }]]);
+    assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });
+    assert.notDeepEqual(ehJobQueryKey('http://server-a'), ehJobQueryKey('http://server-b'));
+  } finally {
+    if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
+    else { Reflect.deleteProperty(globalThis, 'window'); }
+    client.clear();
+  }
+});
+
+void test('a fresh renderer hydrates the running job with GET only', async () => {
+  const client = new QueryClient();
+  const calls: Array<string> = [];
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { henshin: {
+    request: async (path: string) => { calls.push(path); return { job }; },
+  } } });
+  try {
+    assert.deepEqual(await client.fetchQuery(ehJobQueryOptions('http://server-a')), { job });
+    assert.deepEqual(calls, ['/api/eh/jobs']);
+  } finally {
+    if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
+    else { Reflect.deleteProperty(globalThis, 'window'); }
+    client.clear();
+  }
+});
+
+void test('recovers from a status-stripped 409 by fetching and attaching to the current job', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const calls: Array<string> = [];
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { henshin: {
+    request: async (path: string, method?: string) => {
+      calls.push(`${method ?? 'GET'} ${path}`);
+      if (method === 'POST') { throw new Error('an E-Hentai job is already running'); }
+      return { job };
+    },
+  } } });
+  try {
+    assert.equal(await startEhJob(client, 'http://server-a', ['book-1']), job);
+    assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
+    assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });
+  } finally {
+    if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
+    else { Reflect.deleteProperty(globalThis, 'window'); }
+    client.clear();
+  }
+});
+
+void test('preserves a rejected start error when GET finds no active job', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const calls: Array<string> = [];
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { henshin: {
+    request: async (path: string, method?: string) => {
+      calls.push(`${method ?? 'GET'} ${path}`);
+      if (method === 'POST') { throw new Error('The server rejected the bearer token.'); }
+      return { job: null };
+    },
+  } } });
+  try {
+    await assert.rejects(startEhJob(client, 'http://server-a', ['book-1']), /The server rejected the bearer token/);
+    assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
+  } finally {
+    if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
+    else { Reflect.deleteProperty(globalThis, 'window'); }
+    client.clear();
+  }
+});
+
+void test('cancels by job ID and seeds that origin cache with the returned job', async () => {
+  const client = new QueryClient();
+  const calls: Array<[string, string?, unknown?]> = [];
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { henshin: {
+    request: async (path: string, method?: string, body?: unknown) => {
+      calls.push([path, method, body]);
+      return { job: { ...job, cancelRequested: true } };
+    },
+  } } });
+  try {
+    const cancelled = await cancelEhJob(client, 'http://server-a', job.id);
+    assert.equal(cancelled.cancelRequested, true);
+    assert.deepEqual(calls, [['/api/eh/jobs/existing-job/cancel', 'POST', {}]]);
+    assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job: cancelled });
+  } finally {
+    if (previousWindow) { Object.defineProperty(globalThis, 'window', previousWindow); }
+    else { Reflect.deleteProperty(globalThis, 'window'); }
+    client.clear();
+  }
+});
+
+void test('invalidates entries, detail, and tags once per terminal job and origin', async () => {
+  const client = new QueryClient();
+  const terminal = { ...job, id: 'terminal-cache-test', status: 'completed' };
+  const keys = [
+    [...entriesQueryPrefix('http://server-a'), { status: 'active' }],
+    [...entryDetailsQueryPrefix('http://server-a'), 'book-1'],
+    tagsQueryKey('http://server-a'),
+  ];
+  for (const queryKey of keys) { client.setQueryData(queryKey, {}); }
+  try {
+    await invalidateEhJobCachesOnce(client, 'http://server-a', terminal);
+    for (const queryKey of keys) { assert.equal(client.getQueryState(queryKey)?.isInvalidated, true); }
+    for (const queryKey of keys) { await client.resetQueries({ queryKey, exact: true }); }
+    await invalidateEhJobCachesOnce(client, 'http://server-a', terminal);
+    for (const queryKey of keys) { assert.equal(client.getQueryState(queryKey)?.isInvalidated, false); }
+  } finally { client.clear(); }
+});

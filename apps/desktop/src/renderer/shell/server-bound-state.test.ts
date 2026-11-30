@@ -4,8 +4,7 @@ import { createStore } from 'jotai';
 import { entryDraft, updateEntryDraft } from '../domain/library-state.js';
 import { bookDetailSessionAtom, entryDraftAtom, lookupSessionAtom } from '../detail/book-detail-state.js';
 import { confirmBookDetailDraftDiscard, resetBookDetailState } from '../detail/book-detail-actions.js';
-import { batchNavigationLockAtom, batchSelectedIdsAtom, ehBatchProgressAtom } from '../library/library-batch-state.js';
-import { resetEhLookupBatchForServerSwitch } from '../library/eh-batch-runner.js';
+import { batchSelectedIdsAtom, ehBatchSummaryDismissedAtom, resetLibraryBatchState } from '../library/library-batch-state.js';
 import { libraryEhBindSourceAtom, libraryExcludeTagsAtom, libraryHasIndexErrorAtom, libraryIncludeTagsAtom, libraryOffsetAtom, libraryOrderAtom, libraryQueryAtom, libraryRootIdAtom, librarySearchTextAtom, librarySortAtom, libraryStatusAtom, libraryUnboundAtom, resetLibraryBrowseState } from '../library/library-browse-state.js';
 import { newRootDraftAtom, resetRootState, rootEditDraftAtom } from '../roots-scans/root-state.js';
 
@@ -35,7 +34,7 @@ void test('server-bound feature resets clear only their own state', () => {
   store.set(libraryHasIndexErrorAtom, true);
 
   store.set(batchSelectedIdsAtom, ['entry']);
-  store.set(ehBatchProgressAtom, { type: 'start', total: 1 });
+  store.set(ehBatchSummaryDismissedAtom, true);
   const bookDraft = updateEntryDraft(entryDraft({ id: 'entry' }), { customTitle: 'draft' });
   store.set(bookDetailSessionAtom, {
     origin: 'http://previous.test', entryId: 'entry', versionId: 'version',
@@ -60,10 +59,9 @@ void test('server-bound feature resets clear only their own state', () => {
   assert.equal(store.get(entryDraftAtom), bookDraft);
   assert.equal(store.get(newRootDraftAtom), rootDraft);
 
-  assert.equal(store.get(batchNavigationLockAtom), true);
-  resetEhLookupBatchForServerSwitch(store);
+  resetLibraryBatchState(store);
   assert.deepEqual(store.get(batchSelectedIdsAtom), []);
-  assert.equal(store.get(batchNavigationLockAtom), false);
+  assert.equal(store.get(ehBatchSummaryDismissedAtom), false);
   assert.equal(store.get(entryDraftAtom), bookDraft);
   assert.equal(store.get(rootEditDraftAtom), rootEditDraft);
 

@@ -1,6 +1,6 @@
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import type { EhBatchProgress } from '../domain/library-state.js';
+import type { EhBatchProgress } from './library-batch-state.js';
 
 function progressMessage(progress: EhBatchProgress): string {
   if (progress.running && progress.preparing) {
@@ -22,7 +22,7 @@ function progressMessage(progress: EhBatchProgress): string {
   }
 
   if (progress.error) {
-    return `Batch could not start: ${progress.error}`;
+    return `Batch failed: ${progress.error}`;
   }
   if (progress.blocked) {
     return `Stopped after an upstream access or rate block (${progress.processed} of ${progress.total} books).`;
@@ -40,7 +40,7 @@ export function BatchSummary({ progress, onDismiss }: { progress: EhBatchProgres
         <p className="my-1">{progressMessage(progress)}</p>
         {!progress.running && <Button type="button" variant="outline" onClick={onDismiss}>Dismiss</Button>}
         {!!progress.results.length && (
-          <ul className="my-[7px] max-h-[150px] list-disc overflow-auto pl-5">{progress.results.map((result) => <li key={result.id}>{result.title} — {result.message}</li>)}</ul>
+          <ul className="my-[7px] max-h-[150px] list-disc overflow-auto pl-5">{progress.results.map((result) => <li key={result.id}>{result.title} — {result.message || result.kind}</li>)}</ul>
         )}
       </Card>
     </section>

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehBatchLookupBody, ehBatchResultMessage, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reconcileUnbindPage, reduceEhBatchProgress, refreshEntryDraft, runEhLookupBatch, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
+import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehLookupBody, ehLookupMessage, ehSettingsUpdateBody, entryDraft, entryPatch, galleryBindingFilters, isComposingEnter, libraryQuery, rebaseEhSettingsDraft, reconcileUnbindPage, refreshEntryDraft, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter, updateEntryDraft } from './library-state.js';
 import type { EhSettingsValues, LibraryFilters } from './library-state.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
@@ -83,10 +83,6 @@ void test('ordinary lookup uses server preferences and bound entries request alt
   assert.deepEqual(ehLookupBody('cover', '', 'exhentai.org', false, true), {
     mode: 'cover', site: 'exhentai.org',
   });
-});
-
-void test('batch requests auto-lookup and let the server refresh existing bindings', () => {
-  assert.deepEqual(ehBatchLookupBody(), { mode: 'auto', autoBind: true });
 });
 
 void test('EH settings saves send changed fields only and clear credentials separately', () => {
@@ -174,147 +170,6 @@ void test('attach guidance excludes saved source fields and tags but permits pre
   assert.equal(canAttachSingleVersionSource({ ...openedSource, versions: [{}, {}] }), false);
 });
 
-void test('batch lookup is sequential, waits after nonterminal failures, and skips the final wait', async () => {
-  const events: Array<string> = [];
-  const results: Array<{ kind: string; item: string }> = [];
-  let settingsReads = 0;
-  const summary = await runEhLookupBatch(
-    ['matched', 'failed', 'none'],
-    async () => { settingsReads += 1; return 2; },
-    async (item) => {
-      events.push(`lookup:${item}`);
-      if (item === 'failed') {
-        throw new Error('temporary connection failure');
-      }
-      return item === 'matched'
-        ? { candidates: [{ gid: '1' }], autoBound: true }
-        : { candidates: [] };
-    },
-    async (milliseconds) => { events.push(`wait:${milliseconds}`); },
-    () => false,
-    (item) => { events.push(`start:${item}`); },
-    (result) => { results.push({ item: result.item, kind: result.kind }); },
-  );
-
-  assert.deepEqual(events, [
-    'start:matched', 'lookup:matched', 'wait:2000',
-    'start:failed', 'lookup:failed', 'wait:2000',
-    'start:none', 'lookup:none',
-  ]);
-  assert.equal(settingsReads, 1);
-  assert.deepEqual(results, [
-    { item: 'matched', kind: 'matched' },
-    { item: 'failed', kind: 'failed' },
-    { item: 'none', kind: 'no-match' },
-  ]);
-  assert.deepEqual(summary, { processed: 3, cancelled: false, blocked: false });
-});
-
-void test('batch reports a new binding with metadata error and does not call it a refresh', async () => {
-  const results: Array<{ kind: string; message?: string }> = [];
-  await runEhLookupBatch(
-    ['new', 'existing'],
-    0,
-    async (item) => item === 'new'
-      ? { entry: { ehBindSource: 'auto', ehError: 'gdata unavailable' }, candidates: [], autoBound: true }
-      : { entry: { ehBindSource: 'manual', ehError: 'gdata unavailable' }, candidates: [], refreshedBinding: true },
-    async () => assert.fail('zero interval must not wait'),
-    () => false,
-    () => undefined,
-    (result) => results.push({ kind: result.kind, message: ehBatchResultMessage(result) }),
-  );
-  assert.deepEqual(results, [
-    { kind: 'matched', message: 'Auto-matched; metadata error: gdata unavailable' },
-    { kind: 'refreshed', message: 'Gallery remains bound; metadata refresh failed: gdata unavailable' },
-  ]);
-});
-
-void test('batch refreshes bound entries without changing their binding provenance', async () => {
-  const provenance: Array<[string, string | null | undefined]> = [];
-  await runEhLookupBatch(
-    [
-      { id: 'manual', source: 'manual' as const },
-      { id: 'auto', source: 'auto' as const },
-      { id: 'unbound', source: null },
-    ],
-    0,
-    async (item) => item.source
-      ? { entry: { ehBindSource: item.source }, candidates: [], refreshedBinding: true }
-      : { entry: { ehBindSource: 'auto' }, candidates: [{ gid: '1' }], autoBound: true },
-    async () => assert.fail('zero interval must not wait'),
-    () => false,
-    () => undefined,
-    (result) => provenance.push([result.item.id, result.response?.entry?.ehBindSource]),
-  );
-  assert.deepEqual(provenance, [['manual', 'manual'], ['auto', 'auto'], ['unbound', 'auto']]);
-});
-
-void test('batch cancel ends the wait and prevents future lookup calls', async () => {
-  const events: Array<string> = [];
-  let cancelled = false;
-  const summary = await runEhLookupBatch(
-    ['first', 'second'],
-    4,
-    async (item) => { events.push(`lookup:${item}`); return { candidates: [] }; },
-    async () => { events.push('wait'); cancelled = true; },
-    () => cancelled,
-    () => undefined,
-    (result) => { events.push(`result:${result.item}`); },
-  );
-  assert.deepEqual(events, ['lookup:first', 'result:first', 'wait']);
-  assert.deepEqual(summary, { processed: 1, cancelled: true, blocked: false });
-});
-
-void test('batch stops immediately on an explicit upstream access or rate block', async () => {
-  const events: Array<string> = [];
-  const results: Array<string> = [];
-  const summary = await runEhLookupBatch(
-    ['first', 'second'],
-    4,
-    async (item) => { events.push(`lookup:${item}`); throw new Error('E-Hentai temporarily banned this IP for excessive requests'); },
-    async () => { events.push('wait'); },
-    () => false,
-    () => undefined,
-    (result) => { results.push(`${result.kind}:${result.blocked}`); },
-  );
-  assert.deepEqual(events, ['lookup:first']);
-  assert.deepEqual(results, ['failed:true']);
-  assert.deepEqual(summary, { processed: 1, cancelled: false, blocked: true });
-});
-
-void test('batch stops when ExHentai credentials are not configured', async () => {
-  const calls: Array<string> = [];
-  const summary = await runEhLookupBatch(
-    ['first', 'second'],
-    4,
-    async (item) => {
-      calls.push(item);
-      throw new Error('ExHentai credentials are not configured. Configure login cookies before searching.');
-    },
-    async () => assert.fail('missing credentials must not wait'),
-    () => false,
-    () => undefined,
-    () => undefined,
-  );
-  assert.deepEqual(calls, ['first']);
-  assert.deepEqual(summary, { processed: 1, cancelled: false, blocked: true });
-});
-
-void test('batch stops when the desktop server rejects its bearer token', async () => {
-  const calls: Array<string> = [];
-  const summary = await runEhLookupBatch(
-    ['first', 'second'],
-    4,
-    async (item) => { calls.push(item); throw new Error('HTTP 401: The server rejected the bearer token.'); },
-    async () => assert.fail('unauthorized response must not wait'),
-    () => false,
-    () => undefined,
-    () => undefined,
-  );
-  assert.deepEqual(calls, ['first']);
-  assert.deepEqual(summary, { processed: 1, cancelled: false, blocked: true });
-});
-
 void test('entry draft starts isolated from subsequent server snapshots', () => {
   const draft = updateEntryDraft(
     entryDraft({ id: 'entry', customTitle: 'Personal', note: 'Note', localTags: ['local:x'] }),
@@ -381,23 +236,4 @@ void test('personal title precedence and effective tag origins are preserved', (
     localTags: ['personal:Visible'],
     hiddenTags: ['UPLOADER:mixedcase'],
   }), { eh: ['artist:Visible'], local: ['personal:Visible'] });
-});
-
-void test('batch progress reducer keeps navigation locked only while the serial run is active', () => {
-  const started = reduceEhBatchProgress(null, { type: 'start', total: 2 });
-  assert.deepEqual(started, { running: true, total: 2, processed: 0, preparing: true, results: [] });
-  const active = reduceEhBatchProgress(started, { type: 'item-started', index: 0, title: 'First book' });
-  assert.equal(active?.running, true);
-  assert.equal(active?.currentTitle, 'First book');
-  const result = reduceEhBatchProgress(active, {
-    type: 'item-result', result: { id: 'book-1', title: 'First book', kind: 'matched', message: 'Auto-matched' },
-  });
-  assert.equal(result?.processed, 1);
-  assert.equal(result?.results.length, 1);
-  const cancelled = reduceEhBatchProgress(result, { type: 'cancel-requested' });
-  assert.equal(cancelled?.cancelRequested, true);
-  const complete = reduceEhBatchProgress(cancelled, { type: 'finish', cancelled: true, blocked: false });
-  assert.equal(complete?.running, false);
-  assert.equal(complete?.cancelled, true);
-  assert.equal(reduceEhBatchProgress(complete, { type: 'reset' }), null);
 });

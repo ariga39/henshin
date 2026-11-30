@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
-import { ehBatchProgressAtom } from '../library/library-batch-state.js';
+import { useEhJob } from '../api/eh-jobs.js';
 import { detailBusyAtom, detailBusyScope, entryDraftAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTitle } from '../domain/library-state.js';
@@ -14,9 +14,9 @@ type Version = LibraryEntry & { versionId: string };
 type Candidate = Pick<LibraryEntry, 'id' | 'status' | 'relativePath'> & { title: string };
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-export function BookDetailAttachment({ origin, book, version, allowed }: { origin: string; book: LibraryEntry; version: Version; allowed: boolean }) {
+export function BookDetailAttachment({ origin, connected, book, version, allowed }: { origin: string; connected: boolean; book: LibraryEntry; version: Version; allowed: boolean }) {
   const store = useStore();
-  const batchProgress = useAtomValue(ehBatchProgressAtom);
+  const jobQuery = useEhJob(origin, connected);
   const draft = useAtomValue(entryDraftAtom);
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
@@ -31,7 +31,7 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
   const busyState = busyStates[detailBusyScope(origin, book.id)];
   const saving = Boolean(busyState?.save);
   const attaching = Boolean(busyState?.attach);
-  const galleryBusy = Boolean(batchProgress?.running) || Boolean(busyStates[detailBusyScope(origin, book.id, version.versionId)]?.gallery);
+  const galleryBusy = jobQuery.data?.job?.status === 'running' || Boolean(busyStates[detailBusyScope(origin, book.id, version.versionId)]?.gallery);
   const locked = saving || attaching || galleryBusy;
   const mutation = useAttachEntry();
   const attach = (targetId: string) => {

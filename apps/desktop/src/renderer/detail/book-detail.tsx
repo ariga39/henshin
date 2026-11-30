@@ -20,7 +20,7 @@ import { BookDetailAttachment } from './book-detail-attachment.js';
 import { coverUrl } from '../../shared/coverUrl.js';
 import { BookDetailFiles } from './book-detail-files.js';
 
-export function BookDetail({ serverOrigin, narrow }: { serverOrigin: string; narrow: boolean }) {
+export function BookDetail({ serverOrigin, connected, narrow }: { serverOrigin: string; connected: boolean; narrow: boolean }) {
   const store = useStore();
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   const panelHasBeenOpened = useRef(false);
@@ -37,11 +37,11 @@ export function BookDetail({ serverOrigin, narrow }: { serverOrigin: string; nar
 
   return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { close(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} entryId={selectedEntryId} onClose={close} narrow={narrow} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
+    {selectedEntryId && <SelectedBookDetail key={selectedEntryId} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={close} narrow={narrow} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
   </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; entryId: string; onClose: () => void; narrow: boolean; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
+function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; narrow: boolean; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
   const closeButton = useRef<HTMLButtonElement>(null);
   const setDraft = useSetAtom(entryDraftAtom);
@@ -97,10 +97,10 @@ function SelectedBookDetail({ serverOrigin, entryId, onClose, narrow, claimIniti
           </div>
           <div>
             {query.isError && <InlineNotice role="alert">Could not refresh book details: {errorMessage(query.error)}</InlineNotice>}
-            <BookDetailFiles origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
-            <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} book={book} version={selectedVersion} versions={versions} />
+            <BookDetailFiles origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} />
+            <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} />
             <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} />
-            {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} book={book} version={selectedVersion}
+            {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} connected={connected} book={book} version={selectedVersion}
               allowed={canAttachSingleVersionSource(book)} />}
           </div>
         </div>}

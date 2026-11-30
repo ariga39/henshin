@@ -14,7 +14,7 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured }: { serv
     <LibrarySearchFilters serverOrigin={serverOrigin} connected={connected} />
     <div className={selectedEntryId ? 'grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(360px,0.72fr)]' : undefined}>
       <div className={selectedEntryId ? 'min-w-0 lg:sticky lg:top-4 lg:col-start-2 lg:row-start-1 lg:max-h-[calc(100vh-2rem)]' : undefined}>
-        <BookDetail serverOrigin={serverOrigin} narrow={narrow} />
+      <BookDetail serverOrigin={serverOrigin} connected={connected} narrow={narrow} />
       </div>
       <div className="min-w-0 lg:col-start-1 lg:row-start-1"><LibraryResults serverOrigin={serverOrigin} connected={connected} /></div>
     </div>

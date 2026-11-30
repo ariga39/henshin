@@ -57,7 +57,7 @@ const meta = {
   title: 'Library/Book detail/Gallery',
   component: BookDetailGallery,
   parameters: { layout: 'padded' },
-  args: { origin, book, version, versions: [version] },
+  args: { origin, connected: false, book, version, versions: [version] },
   decorators: [(Story: () => ReactNode) => (
     <QueryClientProvider client={new QueryClient()}>
       <Provider store={store}><Story /></Provider>
