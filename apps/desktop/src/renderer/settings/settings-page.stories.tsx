@@ -7,7 +7,8 @@ import { ConnectionSettings } from './connection-settings.js';
 import { connectionDraftAtom } from './connection-settings-state.js';
 import { EhSettings } from './eh-settings.js';
 import { ehDraftAtom, ehDefaults } from './eh-settings-state.js';
-import { desktopConfigQueryKey, ehSettingsQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
+import { ehSettingsQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
+import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
 import type { EhSettings as EhSettingsData, Root } from '../domain/query-options.js';
 import { ReaderSettings } from './reader-settings.js';
 import { createInitialReaderDraft, readerDraftAtom } from './reader-settings-state.js';
@@ -78,7 +79,8 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       ? sampleEhSettings
       : ehDefaults;
 
-    queryClient.setQueryData(desktopConfigQueryKey, config);
+    store.set(desktopConfigAtom, config);
+    store.set(desktopConfigStatusAtom, 'ready');
     const rootsKey = rootsQueryOptions(origin).queryKey;
     const ehSettingsKey = ehSettingsQueryOptions(origin).queryKey;
     queryClient.setQueryData(rootsKey, scenario === 'Mapping empty' ? [] : [sampleRoot]);

@@ -4,7 +4,7 @@ import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
 import { BookDetailFiles } from './book-detail-files.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
-import { desktopConfigQueryOptions } from '../domain/query-options.js';
+import { desktopConfigAtom } from '../shell/local-config-state.js';
 import type { LibraryEntry } from '../domain/query-options.js';
 
 const book: LibraryEntry = {
@@ -28,12 +28,12 @@ const second = {
   indexError: 'Archive failed to open.',
 };
 const queryClient = new QueryClient();
-queryClient.setQueryData(desktopConfigQueryOptions().queryKey, {
+const store = createStore();
+store.set(desktopConfigAtom, {
   connection: { url: '', tokenConfigured: false },
   mappings: {},
-  readers: [{ id: 'reader-1', name: 'Sample reader' }],
+  readers: [{ id: 'reader-1', name: 'Sample reader', mode: 'system', args: [], isDefault: true }],
 });
-const store = createStore();
 activateBookSelection(store, 'http://storybook.invalid', book.id);
 activateBookVersion(store, 'http://storybook.invalid', book.id, first.versionId);
 

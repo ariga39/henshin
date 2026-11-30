@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useAtom, useSetAtom } from 'jotai';
+import { useMutation } from '@tanstack/react-query';
+import { useAtom, useAtomValue, useSetAtom } from 'jotai';
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -7,19 +7,17 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
-import { desktopConfigQueryOptions } from '../domain/query-options.js';
+import { desktopConfigAtom } from '../shell/local-config-state.js';
 import { applyExecutableSelection, clearDeletedReaderDraft, createInitialReaderDraft, deleteReaderProfiles, readerDraftAtom, readerValidationError, reconcileReaderDraftDefault, upsertReaderProfile } from './reader-settings-state.js';
-import { configQueryKey, emptyConfig, errorMessage, Field, Check } from './settings-common.js';
-import type { Config } from './settings-common.js';
+import { errorMessage, Field, Check } from './settings-common.js';
 
 export function ReaderSettings({ className }: { className?: string }) {
-  const queryClient = useQueryClient();
   const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);
   const [draft, setDraft] = useAtom(readerDraftAtom);
   const [message, setMessage] = useState('');
-  const configQuery = useQuery(desktopConfigQueryOptions());
-  const config = configQuery.data ?? emptyConfig;
+  const config = useAtomValue(desktopConfigAtom);
+  const setConfig = useSetAtom(desktopConfigAtom);
 
   useEffect(() => {
     if (!config.readers.length || draft.readerInitialized) { return; }
@@ -35,7 +33,7 @@ export function ReaderSettings({ className }: { className?: string }) {
   const saveMutation = useMutation({
     mutationFn: ({ readers }: { readers: Array<ReaderProfile>; deletedReaderId?: string }) => window.henshin.saveReaders(readers),
     onSuccess: (readers, variables) => {
-      queryClient.setQueryData<Config>(configQueryKey, (current) => ({ ...(current ?? config), readers }));
+      setConfig((current) => ({ ...current, readers }));
       const deletedReaderId = variables.deletedReaderId;
       setDraft((current) => reconcileReaderDraftDefault(
         deletedReaderId ? clearDeletedReaderDraft(current, deletedReaderId, readers.length > 0) : current,

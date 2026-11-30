@@ -1,11 +1,11 @@
-import { useIsMutating, useQuery } from '@tanstack/react-query';
+import { useIsMutating } from '@tanstack/react-query';
 import { useAtomValue, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Label } from '../../components/ui/label.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
-import { desktopConfigQueryOptions } from '../domain/query-options.js';
+import { desktopConfigAtom } from '../shell/local-config-state.js';
 import type { LibraryEntry } from '../domain/query-options.js';
 import { activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { bookDetailGalleryMutationKeyAtom, lookupSessionAtom } from './book-detail-state.js';
@@ -31,7 +31,7 @@ export function BookDetailFiles({
   const galleryMutationKey = useAtomValue(bookDetailGalleryMutationKeyAtom);
   const galleryMutations = useIsMutating({ mutationKey: galleryMutationKey });
   const galleryBusy = Boolean(batchProgress?.running) || galleryMutations > 0;
-  const config = useQuery(desktopConfigQueryOptions());
+  const config = useAtomValue(desktopConfigAtom);
   const opening = useOpenBook();
 
   const selectVersion = (id: string) => {
@@ -68,7 +68,7 @@ export function BookDetailFiles({
       <div className="flex flex-wrap items-center gap-2">
         <select className="[font:inherit]" aria-label="Reader" value={readerId} onChange={(event) => setReaderId(event.target.value)}>
           <option value="">Default reader</option>
-          {(config.data?.readers ?? []).map((reader) => <option key={reader.id} value={reader.id}>{reader.name}</option>)}
+          {config.readers.map((reader) => <option key={reader.id} value={reader.id}>{reader.name}</option>)}
         </select>
         <Button type="button" disabled={version.status !== 'active' || opening.isPending}
           onClick={() => {

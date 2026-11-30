@@ -1,18 +1,17 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSetAtom } from 'jotai';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import { useAtomValue, useSetAtom } from 'jotai';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import { desktopConfigQueryOptions, rootsQueryOptions } from '../domain/query-options.js';
-import { configQueryKey, emptyConfig, errorMessage } from './settings-common.js';
-import type { Config } from './settings-common.js';
+import { rootsQueryOptions } from '../domain/query-options.js';
+import { desktopConfigAtom } from '../shell/local-config-state.js';
+import { errorMessage } from './settings-common.js';
 
 export function RootMappings() {
-  const queryClient = useQueryClient();
   const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);
-  const configQuery = useQuery(desktopConfigQueryOptions());
-  const config = configQuery.data ?? emptyConfig;
+  const config = useAtomValue(desktopConfigAtom);
+  const setConfig = useSetAtom(desktopConfigAtom);
   const origin = getServerOrigin(config.connection.url);
   const connected = Boolean(origin && config.connection.tokenConfigured);
   const rootsQuery = useQuery({ ...rootsQueryOptions(origin), enabled: connected });
@@ -21,7 +20,7 @@ export function RootMappings() {
   const saveMapping = useMutation({
     mutationFn: ({ rootId, folder }: { rootId: string; folder: string }) => window.henshin.mapRoot(rootId, folder),
     onSuccess: (mappings) => {
-      queryClient.setQueryData<Config>(configQueryKey, (current) => ({ ...(current ?? config), mappings }));
+      setConfig((current) => ({ ...current, mappings }));
       setNotice('Local folder mapping saved on this device.');
     },
     onError: (cause) => setError(errorMessage(cause)),

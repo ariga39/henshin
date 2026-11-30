@@ -1,15 +1,8 @@
 import { Label } from '@/components/ui/label';
 import type { ReactNode } from 'react';
 import type { DesktopConfigView } from '../../shared/ipc.js';
-import { desktopConfigQueryKey } from '../domain/query-options.js';
 
 export type Config = DesktopConfigView;
-export const configQueryKey = desktopConfigQueryKey;
-export const emptyConfig: Config = {
-  connection: { url: '', tokenConfigured: false },
-  mappings: {},
-  readers: [],
-};
 
 export function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error);
