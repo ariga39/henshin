@@ -5,6 +5,10 @@ import { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entry
 import type { LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
 import { detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
+import { activateBookSelection, activateBookVersion } from '../detail/book-detail-actions.js';
+import { entryDraftAtom } from '../detail/book-detail-state.js';
+import { entryDraft } from '../domain/library-state.js';
+import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 
 export { entriesQueryOptions, entriesQueryPrefix, entryDetailQueryOptions, entryDetailQueryKey } from './queries.js';
 
@@ -46,6 +50,13 @@ export function useSavePersonalEntry() {
         client.invalidateQueries({ queryKey: entriesQueryPrefix(action.origin) }),
         client.invalidateQueries({ queryKey: tagsQueryKey(action.origin) }),
       ]);
+      if (!action.isCurrent()) { return; }
+      store.set(entryDraftAtom, entryDraft(updated));
+      store.set(errorAtom, '');
+      store.set(noticeAtom, 'Personal details saved.');
+    },
+    onError: (cause, { action }) => {
+      if (action.isCurrent()) { store.set(errorAtom, cause instanceof Error ? cause.message : String(cause)); }
     },
     onSettled: (_data, _error, { action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId), 'save', false),
   });
@@ -70,6 +81,15 @@ export function useAttachEntry() {
         client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.origin) }),
         client.invalidateQueries({ queryKey: tagsQueryKey(variables.origin) }),
       ]);
+      if (!variables.action.isCurrent() || !variables.action.versionId) { return; }
+      activateBookSelection(store, variables.origin, updated.id);
+      activateBookVersion(store, variables.origin, updated.id, variables.action.versionId);
+      store.set(entryDraftAtom, entryDraft(updated));
+      store.set(errorAtom, '');
+      store.set(noticeAtom, 'Version attached. Its file and gallery details are now on the existing book.');
+    },
+    onError: (cause, variables) => {
+      if (variables.action.isCurrent()) { store.set(errorAtom, cause instanceof Error ? cause.message : String(cause)); }
     },
     onSettled: (_data, _error, variables) => setDetailBusy(store, detailBusyScope(variables.origin, variables.action.entryId), 'attach', false),
   });

@@ -27,7 +27,7 @@ export function ScanProgressFeature({ serverOrigin }: { serverOrigin: string }) 
       {scansQuery.isError && <p role="alert" className="text-xs leading-[normal] text-destructive">Could not load scans: {errorMessage(scansQuery.error)}</p>}
       {roots.map((root) => <div className="flex flex-wrap items-center gap-[10px]" key={root.id}>
         <strong>{root.label}</strong>
-        <Button type="button" variant="outline" onClick={() => { setError(''); startMutation.mutate(root, { onError: (error) => setError(errorMessage(error)) }); }}>Scan now</Button>
+        <Button type="button" variant="outline" disabled={startMutation.isPending} onClick={() => { setError(''); startMutation.mutate(root); }}>Scan now</Button>
       </div>)}
       {Boolean(serverOrigin) && !scansQuery.isPending && !scansQuery.isError && scans.length === 0 ? <p className="text-xs leading-[normal] text-muted-foreground">No scans yet.</p> : scans.map((scan) => <div className="border-t border-[#eee] py-3" key={scan.id}>
         <strong>{roots.find((root) => root.id === scan.rootId)?.label ?? scan.rootId}</strong>{' '}

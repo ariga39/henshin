@@ -1,19 +1,18 @@
-import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useAtomValue, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { ehBatchProgressAtom } from '../library/library-batch-state.js';
-import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import { detailBusyAtom, detailBusyScope, entryDraftAtom } from './book-detail-state.js';
-import { activateBookSelection, activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
-import { effectiveTitle, entryDraft } from '../domain/library-state.js';
+import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { effectiveTitle } from '../domain/library-state.js';
 import { useAttachTargets, useAttachEntry } from '../api/books.js';
 import type { LibraryEntry } from '../api/queries.js';
 
-const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 type Version = LibraryEntry & { versionId: string };
 type Candidate = Pick<LibraryEntry, 'id' | 'status' | 'relativePath'> & { title: string };
+const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
 export function BookDetailAttachment({ origin, book, version, allowed }: { origin: string; book: LibraryEntry; version: Version; allowed: boolean }) {
   const store = useStore();
@@ -21,9 +20,6 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
   const draft = useAtomValue(entryDraftAtom);
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
-  const [, setDraft] = useAtom(entryDraftAtom);
-  const setError = useSetAtom(errorAtom);
-  const setNotice = useSetAtom(noticeAtom);
   const active = useAttachTargets(origin, submitted, 'active', allowed);
   const missing = useAttachTargets(origin, submitted, 'missing', allowed);
   const candidates: Array<Candidate> = [...(active.data ?? []), ...(missing.data ?? [])]
@@ -40,17 +36,7 @@ export function BookDetailAttachment({ origin, book, version, allowed }: { origi
   const mutation = useAttachEntry();
   const attach = (targetId: string) => {
     const action = captureBookDetailAction(store, origin, book.id, version.versionId);
-    mutation.mutate({ origin, action: { entryId: action.entryId, versionId: action.versionId, isCurrent: () => isCurrentBookDetailAction(store, action) }, targetId }, {
-      onSuccess: (updated) => {
-      if (!action.versionId || !isCurrentBookDetailAction(store, action)) { return; }
-      activateBookSelection(store, origin, updated.id);
-      activateBookVersion(store, origin, updated.id, action.versionId);
-      setDraft(entryDraft(updated));
-      setError('');
-      setNotice('Version attached. Its file and gallery details are now on the existing book.');
-      },
-      onError: (cause) => { if (isCurrentBookDetailAction(store, action)) { setError(errorMessage(cause)); } },
-    });
+    mutation.mutate({ origin, action: { entryId: action.entryId, versionId: action.versionId, isCurrent: () => isCurrentBookDetailAction(store, action) }, targetId });
   };
   const search = () => {
     const next = query.trim();

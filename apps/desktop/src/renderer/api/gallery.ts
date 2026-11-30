@@ -6,9 +6,14 @@ import type { LibraryFilters } from '../domain/library-state.js';
 import type { LibraryEntry } from './queries.js';
 import type { EhSettings } from './queries.js';
 import type { LookupCandidate } from '../detail/book-detail-state.js';
-import { clampLibraryOffset, ehLookupBody, libraryPageSize, reconcileUnbindPage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
+import { clampLibraryOffset, ehLookupBody, ehLookupMessage, libraryPageSize, reconcileUnbindPage, shouldRemoveVersionFromAutoFilter } from '../domain/library-state.js';
 import { libraryCurrentFiltersAtom, libraryOffsetAtom } from '../library/library-browse-state.js';
-import { detailBusyScope, setDetailBusy } from '../detail/book-detail-state.js';
+import { batchSelectedIdsAtom } from '../library/library-batch-state.js';
+import { detailBusyScope, lookupSessionAtom, recordLookupFeedback, setDetailBusy } from '../detail/book-detail-state.js';
+
+export function refreshEhSettingsAfterSave(client: ReturnType<typeof useQueryClient>, origin: string) {
+  return client.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey, exact: true });
+}
 
 export { ehSettingsQueryOptions } from './queries.js';
 
@@ -43,6 +48,50 @@ export function useGalleryRequests() {
   const currentPage = (origin: string, filters: LibraryFilters) => {
     const options = entriesQueryOptions(origin, filters);
     return client.getQueryData<Awaited<ReturnType<typeof options.queryFn>>>(options.queryKey);
+  };
+  const reportLookupError = (action: GalleryAction, cause: Error) => {
+    if (!action.isCurrent()) { return; }
+    store.set(lookupSessionAtom, (current) => recordLookupFeedback(current, {
+      origin: action.origin, entryId: action.entryId, versionId: action.versionId ?? '',
+    }, cause.message));
+  };
+  const reportLookupSuccess = (action: GalleryAction, result: LookupResult) => {
+    if (!action.isCurrent()) { return; }
+    store.set(lookupSessionAtom, {
+      scope: { origin: action.origin, entryId: action.entryId, versionId: action.versionId ?? '' },
+      pending: false,
+      candidates: result.candidates,
+      message: ehLookupMessage(result.autoBound, result.candidates.length),
+    });
+  };
+  const reportGalleryError = (action: GalleryAction, cause: Error) => reportLookupError(action, cause);
+  const applyBindingOutcome = (updated: LibraryEntry, action: GalleryAction, outcome: BindOutcome['outcome']) => {
+    if (!action.isCurrent()) { return; }
+    if (outcome.removedFromAutoFilter) {
+      store.set(batchSelectedIdsAtom, (ids) => ids.filter((id) => id !== action.entryId));
+    }
+    if (outcome.offset !== undefined) { store.set(libraryOffsetAtom, outcome.offset); }
+    store.set(lookupSessionAtom, {
+      scope: { origin: action.origin, entryId: action.entryId, versionId: action.versionId ?? '' },
+      pending: false,
+      candidates: [],
+      message: updated.ehError || (outcome.removedFromAutoFilter
+        ? 'Manual match saved; this entry no longer matches the auto-matched filter.' : 'Gallery binding saved.'),
+    });
+  };
+  const applyUnbindOutcome = (action: GalleryAction, outcome: UnbindOutcome['outcome']) => {
+    if (!action.isCurrent()) { return; }
+    if (outcome.removedFromAutoFilter) {
+      store.set(batchSelectedIdsAtom, (ids) => ids.filter((id) => id !== action.entryId));
+    }
+    if (outcome.offset !== undefined) { store.set(libraryOffsetAtom, outcome.offset); }
+    store.set(lookupSessionAtom, {
+      scope: { origin: action.origin, entryId: action.entryId, versionId: action.versionId ?? '' },
+      pending: false,
+      candidates: [],
+      message: outcome.removedFromAutoFilter
+        ? 'Gallery unbound; this entry no longer matches the auto-matched filter.' : 'Gallery unbound.',
+    });
   };
   const reconcileBind = async (action: GalleryAction, versions: Array<GalleryVersion>, nextBindSource: LibraryEntry['ehBindSource']) => {
     const filters = store.get(libraryCurrentFiltersAtom);
@@ -85,6 +134,8 @@ export function useGalleryRequests() {
       if (result.entry && await refreshDetail(action) && action.isCurrent()) { await invalidateFacts(action.origin); }
       return result;
     },
+    onSuccess: (result, { action }) => reportLookupSuccess(action, result),
+    onError: (cause, { action }) => reportLookupError(action, cause),
     onSettled: (_data, _error, { action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', false),
   });
   const bind = useMutation<BindOutcome, Error, BindVariables>({
@@ -95,6 +146,8 @@ export function useGalleryRequests() {
       if (!await refreshDetail(action) || !action.isCurrent()) { return { updated, outcome: { removedFromAutoFilter: false, offset: undefined } }; }
       return { updated, outcome: await reconcileBind(action, versions, updated.ehBindSource) };
     },
+    onSuccess: ({ updated, outcome }, { action }) => applyBindingOutcome(updated, action, outcome),
+    onError: (cause, { action }) => reportGalleryError(action, cause),
     onSettled: (_data, _error, { action }) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', false),
   });
   const unbind = useMutation<UnbindOutcome, Error, UnbindVariables>({
@@ -105,6 +158,8 @@ export function useGalleryRequests() {
       if (!await refreshDetail(action) || !action.isCurrent()) { return { outcome: { removedFromAutoFilter: false, offset: undefined } }; }
       return { outcome: await reconcileUnbind(action, action.versions) };
     },
+    onSuccess: ({ outcome }, action) => applyUnbindOutcome(action, outcome),
+    onError: (cause, action) => reportGalleryError(action, cause),
     onSettled: (_data, _error, action) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', false),
   });
   const refresh = useMutation<LibraryEntry, Error, GalleryAction>({
@@ -115,6 +170,13 @@ export function useGalleryRequests() {
       if (await refreshDetail(action) && action.isCurrent()) { await invalidateFacts(action.origin); }
       return updated;
     },
+    onSuccess: (updated, action) => {
+      if (!action.isCurrent()) { return; }
+      store.set(lookupSessionAtom, (current) => recordLookupFeedback(current, {
+        origin: action.origin, entryId: action.entryId, versionId: action.versionId ?? '',
+      }, updated.ehError || 'Metadata refreshed.'));
+    },
+    onError: (cause, action) => reportGalleryError(action, cause),
     onSettled: (_data, _error, action) => setDetailBusy(store, detailBusyScope(action.origin, action.entryId, action.versionId ?? ''), 'gallery', false),
   });
   return { lookup, bind, unbind, refresh };
@@ -124,9 +186,9 @@ export function useSaveEhSettings() {
   const client = useQueryClient();
   return useMutation<EhSettings, Error, { origin: string; body: unknown }>({
     mutationFn: (variables: { origin: string; body: unknown }) => window.henshin.request('/api/settings/eh', 'PUT', variables.body),
-    onSuccess: async (updated, { origin: requestOrigin, body }) => {
-      client.setQueryData(ehSettingsQueryOptions(requestOrigin).queryKey, updated);
-      if (body && typeof body === 'object' && 'preferOriginalTitle' in body) {
+    onSettled: async (_updated, error, { origin: requestOrigin, body }) => {
+      await refreshEhSettingsAfterSave(client, requestOrigin);
+      if (!error && body && typeof body === 'object' && 'preferOriginalTitle' in body) {
         await Promise.all([
           client.invalidateQueries({ queryKey: entriesQueryPrefix(requestOrigin) }),
           client.invalidateQueries({ queryKey: entryDetailsQueryPrefix(requestOrigin) }),

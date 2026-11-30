@@ -1,7 +1,8 @@
 import { atom } from 'jotai';
 import type { createStore } from 'jotai';
 
-export const newRootDraftAtom = atom({ label: '', serverPath: '', exclusions: '' });
+export type NewRootDraft = { label: string; serverPath: string; exclusions: string };
+export const newRootDraftAtom = atom<NewRootDraft>({ label: '', serverPath: '', exclusions: '' });
 export type RootEditDraft = {
   id: string;
   label: string;

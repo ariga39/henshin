@@ -1,11 +1,10 @@
-import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Textarea } from '../../components/ui/textarea.js';
-import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import { detailBusyAtom, detailBusyScope, entryDraftAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTagOrigins, entryDraft, entryPatch, updateEntryDraft, isComposingEnter } from '../domain/library-state.js';
@@ -13,13 +12,9 @@ import { useSavePersonalEntry } from '../api/books.js';
 import { addLibraryTagFilter } from '../library/library-browse-state.js';
 import type { LibraryEntry } from '../api/queries.js';
 
-const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
-
 export function BookDetailPersonal({ origin, book, version }: { origin: string; book: LibraryEntry; version: LibraryEntry }) {
   const store = useStore();
   const [draft, setDraft] = useAtom(entryDraftAtom);
-  const setError = useSetAtom(errorAtom);
-  const setNotice = useSetAtom(noticeAtom);
   const [tagInput, setTagInput] = useState('');
   const busyState = useAtomValue(detailBusyAtom)[detailBusyScope(origin, book.id)];
   const saving = Boolean(busyState?.save);
@@ -38,15 +33,7 @@ export function BookDetailPersonal({ origin, book, version }: { origin: string; 
     const patch = entryPatch(draft);
     if (Object.keys(patch).length) {
       const action = captureBookDetailAction(store, origin, book.id);
-      mutation.mutate({ action: { origin: action.origin, entryId: action.entryId, isCurrent: () => isCurrentBookDetailAction(store, action) }, patch }, {
-        onSuccess: (updated) => {
-          if (!isCurrentBookDetailAction(store, action)) { return; }
-          setDraft(entryDraft(updated));
-          setError('');
-          setNotice('Personal details saved.');
-        },
-        onError: (cause) => { if (isCurrentBookDetailAction(store, action)) { setError(errorMessage(cause)); } },
-      });
+      mutation.mutate({ action: { origin: action.origin, entryId: action.entryId, isCurrent: () => isCurrentBookDetailAction(store, action) }, patch });
     }
   };
 

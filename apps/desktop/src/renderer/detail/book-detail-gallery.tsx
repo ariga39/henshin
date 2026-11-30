@@ -1,28 +1,18 @@
-import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { useAtom, useAtomValue, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
-import { ehLookupMessage } from '../domain/library-state.js';
-import { batchSelectedIdsAtom, ehBatchProgressAtom } from '../library/library-batch-state.js';
-import { libraryOffsetAtom } from '../library/library-browse-state.js';
-import { detailBusyAtom, detailBusyScope, bookDetailLookupQueryAtom, lookupSessionAtom, recordLookupFeedback } from './book-detail-state.js';
-import type { LookupCandidate } from './book-detail-state.js';
+import { ehBatchProgressAtom } from '../library/library-batch-state.js';
+import { detailBusyAtom, detailBusyScope, bookDetailLookupQueryAtom, lookupSessionAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { useEhSettings, useGalleryRequests } from '../api/gallery.js';
 import type { LibraryEntry } from '../api/queries.js';
 
 type Binding = { url: string } | { gid: string; token: string; domain: string };
 type Version = LibraryEntry & { versionId: string };
-const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
-const sessionScope = (action: ReturnType<typeof captureBookDetailAction>) => ({
-  origin: action.origin,
-  entryId: action.entryId,
-  versionId: action.versionId ?? '',
-});
-
 export function BookDetailGallery({ origin, book, version, versions }: {
   origin: string;
   book: LibraryEntry;
@@ -31,8 +21,6 @@ export function BookDetailGallery({ origin, book, version, versions }: {
 }) {
   const store = useStore();
   const batchProgress = useAtomValue(ehBatchProgressAtom);
-  const setBatchIds = useSetAtom(batchSelectedIdsAtom);
-  const setOffset = useSetAtom(libraryOffsetAtom);
   const [lookupQuery, setLookupQuery] = useAtom(bookDetailLookupQueryAtom);
   const [session, setSession] = useAtom(lookupSessionAtom);
   const [site, setSite] = useState<'' | 'e-hentai.org' | 'exhentai.org'>('');
@@ -45,37 +33,11 @@ export function BookDetailGallery({ origin, book, version, versions }: {
   const message = resultIsCurrent ? session.message : '';
   const settings = useEhSettings(origin);
 
-  const recordMessage = (action: ReturnType<typeof captureBookDetailAction>, message: string) => {
-    setSession((current) => recordLookupFeedback(current, sessionScope(action), message));
-  };
   const { lookup, bind, unbind, refresh } = useGalleryRequests();
   const busy = Boolean(batchProgress?.running) || (resultIsCurrent && session.pending) || galleryBusy;
   const captureAction = () => {
     const action = captureBookDetailAction(store, origin, book.id, version.versionId);
     return { ...action, isCurrent: () => isCurrentBookDetailAction(store, action) };
-  };
-  const lookupSucceeded = (result: { entry?: LibraryEntry; candidates: Array<LookupCandidate>; autoBound?: boolean }, action: ReturnType<typeof captureBookDetailAction>) => {
-    if (!isCurrentBookDetailAction(store, action)) { return; }
-    setSession({ scope: sessionScope(action), pending: false, candidates: result.candidates, message: ehLookupMessage(result.autoBound, result.candidates.length) });
-  };
-  const bindingSucceeded = (result: { updated: LibraryEntry; outcome: { removedFromAutoFilter: boolean; offset?: number } }, action: ReturnType<typeof captureBookDetailAction>) => {
-    if (!isCurrentBookDetailAction(store, action)) { return; }
-    setBindUrl('');
-    if (result.outcome.removedFromAutoFilter) { setBatchIds((ids) => ids.filter((id) => id !== action.entryId)); }
-    if (result.outcome.offset !== undefined) { setOffset(result.outcome.offset); }
-    setSession({ scope: sessionScope(action), pending: false, candidates: [], message: result.updated.ehError || (result.outcome.removedFromAutoFilter
-      ? 'Manual match saved; this entry no longer matches the auto-matched filter.' : 'Gallery binding saved.') });
-  };
-  const unbindingSucceeded = (result: { outcome: { removedFromAutoFilter: boolean; offset?: number } }, action: ReturnType<typeof captureBookDetailAction>) => {
-    if (!isCurrentBookDetailAction(store, action)) { return; }
-    if (result.outcome.removedFromAutoFilter) { setBatchIds((ids) => ids.filter((id) => id !== action.entryId)); }
-    if (result.outcome.offset !== undefined) { setOffset(result.outcome.offset); }
-    setSession({ scope: sessionScope(action), pending: false, candidates: [], message: result.outcome.removedFromAutoFilter
-      ? 'Gallery unbound; this entry no longer matches the auto-matched filter.' : 'Gallery unbound.' });
-  };
-  const refreshSucceeded = (updated: LibraryEntry, action: ReturnType<typeof captureBookDetailAction>) => {
-    if (!isCurrentBookDetailAction(store, action)) { return; }
-    recordMessage(action, updated.ehError || 'Metadata refreshed.');
   };
   const search = (mode: 'auto' | 'title' | 'cover') => {
     setSession({ scope, pending: true, candidates: [], message: '' });
@@ -86,22 +48,12 @@ export function BookDetailGallery({ origin, book, version, versions }: {
       query: lookupQuery,
       requestedSite: site,
       hasBinding: Boolean(version.ehGid && version.ehToken),
-    }, {
-      onSuccess: (result) => { void lookupSucceeded(result, action); },
-      onError: (cause) => {
-        if (isCurrentBookDetailAction(store, action)) {
-          setSession({ scope: sessionScope(action), pending: false, candidates: [], message: errorMessage(cause) });
-        }
-      },
     });
     setSite('');
   };
   const bindAction = (value: Binding) => {
     const action = captureAction();
-    bind.mutate({ action, binding: value, versions }, {
-      onSuccess: (updated) => { void bindingSucceeded(updated, action); },
-      onError: (cause) => { if (isCurrentBookDetailAction(store, action)) { recordMessage(action, errorMessage(cause)); } },
-    });
+    bind.mutate({ action, binding: value, versions }, { onSuccess: () => setBindUrl('') });
   };
   const confirmCurrentMatch = () => {
     const gid = version.ehGid;
@@ -134,10 +86,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
         <Button type="button" variant="outline" disabled={busy}
           onClick={() => {
             const action = captureAction();
-            refresh.mutate(action, {
-              onSuccess: (updated) => { void refreshSucceeded(updated, action); },
-              onError: (cause) => { if (isCurrentBookDetailAction(store, action)) { recordMessage(action, errorMessage(cause)); } },
-            });
+            refresh.mutate(action);
           }}>
           Refresh metadata
         </Button>
@@ -145,10 +94,7 @@ export function BookDetailGallery({ origin, book, version, versions }: {
           onClick={() => {
             if (window.confirm('Unbind the gallery from this file version and remove its imported tags?')) {
               const action = captureAction();
-              unbind.mutate({ ...action, versions }, {
-                onSuccess: (result) => { unbindingSucceeded(result, action); },
-                onError: (cause) => { if (isCurrentBookDetailAction(store, action)) { recordMessage(action, errorMessage(cause)); } },
-              });
+              unbind.mutate({ ...action, versions });
             }
           }}>
           Unbind gallery
