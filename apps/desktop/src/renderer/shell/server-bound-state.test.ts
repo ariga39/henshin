@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createElement, useContext } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createStore, Provider, useStore } from 'jotai';
-import { activateBookSelection, captureBookDetailAction, continueBookDetailAction } from '../detail/book-detail-actions.js';
+import { activateBookSelection, activateDetailOrigin, captureBookDetailAction, continueBookDetailAction, isCurrentBookDetailAction } from '../detail/book-detail-actions.js';
 import { bookDetailPersonalDraftAtom, bookDetailSessionAtom } from '../detail/book-detail-state.js';
 import { libraryQueryAtom } from '../library/library-browse-state.js';
 import { connectionDraftAtom } from '../settings/connection-settings-state.js';
@@ -56,13 +56,15 @@ void test('server-origin stores isolate late library updates while device drafts
   assert.equal(deviceStore.get(readerDraftAtom), readerDraft);
   assert.equal(serverOriginFromUrl('http://old.test/one'), serverOriginFromUrl('http://old.test/two'));
 
+  activateDetailOrigin(oldServerStore, '');
+  assert.equal(isCurrentBookDetailAction(oldServerStore, action), false);
   let finishReply!: () => void;
   const reply = new Promise<void>((resolve) => { finishReply = resolve; });
   const lateUpdate = continueBookDetailAction(oldServerStore, action, reply, () => {
     oldServerStore.set(libraryQueryAtom, 'late old-server search');
   });
   finishReply();
-  await lateUpdate;
-  assert.equal(oldServerStore.get(libraryQueryAtom), 'late old-server search');
+  assert.equal(await lateUpdate, undefined);
+  assert.equal(oldServerStore.get(libraryQueryAtom), 'old search');
   assert.equal(nextServerStore.get(libraryQueryAtom), '');
 });
