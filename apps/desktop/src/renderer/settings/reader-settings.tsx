@@ -10,7 +10,7 @@ import type { ReaderProfile } from '../../shared/ipc.js';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
 import { useAtomValue, useSetAtom } from 'jotai';
-import { applyExecutableSelection, applyReaderListDefaultSelection, createInitialReaderValues, createNewReaderValues, deleteReaderProfiles, readerFormValuesForProfile, readerValidationError, reconcileReaderFormAfterListWrite, upsertReaderProfile } from './reader-settings-state.js';
+import { applyExecutableSelection, createInitialReaderValues, createNewReaderValues, deleteReaderProfiles, readerFormValuesForProfile, readerValidationError, reconcileReaderFormAfterListWrite, upsertReaderProfile } from './reader-settings-state.js';
 import type { ReaderFormValues, ReaderListWrite } from './reader-settings-state.js';
 import { errorMessage, Field, Check } from './settings-common.js';
 
@@ -50,7 +50,7 @@ export function ReaderSettingsProvider({ children }: PropsWithChildren) {
   const config = useAtomValue(desktopConfigAtom);
   const configStatus = useAtomValue(desktopConfigStatusAtom);
   const setConfig = useSetAtom(desktopConfigAtom);
-  const [formDefaultValues, setFormDefaultValues] = useState(() => createInitialReaderValues());
+  const [formDefaultValues, setFormDefaultValues] = useState(() => createNewReaderValues(false));
   const [message, setMessage] = useState('');
   const initialized = useRef(false);
   const submitReader = useRef<(value: ReaderFormValues) => Promise<void>>(async () => {});
@@ -100,6 +100,7 @@ export function ReaderSettingsProvider({ children }: PropsWithChildren) {
     submitReader.current = async (value) => {
       const saved = {
         ...value.reader,
+        isDefault: config.readers.length === 0 || value.reader.isDefault,
         args: value.reader.mode === 'system' ? [] : value.readerArgs.split('\n').filter(Boolean),
       };
       setMessage('');
@@ -145,10 +146,6 @@ export function ReaderSettingsProvider({ children }: PropsWithChildren) {
   const editReader = (reader: ReaderProfile) => resetForm(readerFormValuesForProfile(reader));
 
   const setDefaultReader = (reader: ReaderProfile) => {
-    const next = applyReaderListDefaultSelection(form.state.values, reader.id);
-    if (next.reader.isDefault !== form.state.values.reader.isDefault) {
-      form.setFieldValue('reader.isDefault', next.reader.isDefault);
-    }
     saveList(config.readers.map((candidate) => ({
       ...candidate,
       isDefault: candidate.id === reader.id,
@@ -162,7 +159,7 @@ export function ReaderSettingsProvider({ children }: PropsWithChildren) {
   return <ReaderSettingsContext.Provider value={{
     form,
     readers: config.readers,
-    pending: saveMutation.isPending,
+    pending: saveMutation.isPending || configStatus !== 'ready',
     message,
     addReader,
     editReader,
@@ -197,7 +194,7 @@ export function ReaderSettings({ className }: { className?: string }) {
           <CardTitle>External readers</CardTitle>
           <CardDescription>Save device-specific apps used to open comic files.</CardDescription>
         </div>
-        <Button variant="outline" onClick={addReader}>Add reader</Button>
+        <Button variant="outline" disabled={pending} onClick={addReader}>Add reader</Button>
       </div>
     </CardHeader>
     <CardContent className="grid gap-4">
