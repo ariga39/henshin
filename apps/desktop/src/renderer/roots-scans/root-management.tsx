@@ -1,12 +1,12 @@
 import { useForm, useStore } from '@tanstack/react-form';
 import { useAtom, useStore as useJotaiStore } from 'jotai';
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { errorAtom } from '../shell/shell-state.js';
-import { newRootDraftAtom, rootEditDraftAtom, rootEditPatch, sameNewRootDraft, sameRootEditDraft } from './root-state.js';
+import { advanceRootEditDraft, newRootDraftAtom, rootEditDraftAtom, rootEditPatch, sameNewRootDraft, sameRootEditValues } from './root-state.js';
 import type { NewRootDraft, RootEditDraft, RootEditPatch } from './root-state.js';
 import { useRootMutation, useRoots } from '../api/roots.js';
 import type { Root } from '../api/queries.js';
@@ -129,7 +129,7 @@ function EditRootForm({
 }) {
   const [, setDraft] = useAtom(rootEditDraftAtom);
   const store = useJotaiStore();
-  const initialDraft = useRef(draft);
+  const appliedBaseline = useRef(draft.baseline);
   const form = useForm({
     defaultValues: draft.baseline,
     listeners: { onChange: ({ formApi }) => setDraft({ ...draft, values: formApi.state.values }) },
@@ -137,21 +137,27 @@ function EditRootForm({
       const submitted = { ...draft, values: value };
       try {
         await onSubmit(submitted, rootEditPatch(value, draft.baseline));
-        if (sameRootEditDraft(store.get(rootEditDraftAtom), submitted)) { store.set(rootEditDraftAtom, null); }
+        const current = store.get(rootEditDraftAtom);
+        const advanced = advanceRootEditDraft(current, submitted);
+        if (advanced !== current) { store.set(rootEditDraftAtom, advanced); }
       } catch {
         // The mutation error handler shows the server message and keeps the draft available.
       }
     },
   });
+  const values = useStore(form.baseStore, (state) => state.values);
   const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
   const isDirty = useStore(form.store, (state) => state.isDirty);
 
-  useEffect(() => {
-    const { baseline, values } = initialDraft.current;
-    if (values.label !== baseline.label) { form.setFieldValue('label', values.label); }
-    if (values.serverPath !== baseline.serverPath) { form.setFieldValue('serverPath', values.serverPath); }
-    if (values.exclusions !== baseline.exclusions) { form.setFieldValue('exclusions', values.exclusions); }
-  }, [form]);
+  useLayoutEffect(() => {
+    if (!sameRootEditValues(appliedBaseline.current, draft.baseline)) {
+      appliedBaseline.current = draft.baseline;
+      form.reset(draft.baseline);
+    }
+    if (form.state.values.label !== draft.values.label) { form.setFieldValue('label', draft.values.label); }
+    if (form.state.values.serverPath !== draft.values.serverPath) { form.setFieldValue('serverPath', draft.values.serverPath); }
+    if (form.state.values.exclusions !== draft.values.exclusions) { form.setFieldValue('exclusions', draft.values.exclusions); }
+  }, [draft, form, values]);
 
   return <form className="flex flex-wrap gap-3" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); void form.handleSubmit(); }}>
     <form.Field name="label">

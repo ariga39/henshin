@@ -28,14 +28,14 @@ export function sameNewRootDraft(current: NewRootDraft, submitted: NewRootDraft)
   return current.label === submitted.label && current.serverPath === submitted.serverPath && current.exclusions === submitted.exclusions;
 }
 
-export function sameRootEditDraft(current: RootEditDraft | null, submitted: RootEditDraft): boolean {
-  return current?.id === submitted.id
-    && current.baseline.label === submitted.baseline.label
-    && current.baseline.serverPath === submitted.baseline.serverPath
-    && current.baseline.exclusions === submitted.baseline.exclusions
-    && current.values.label === submitted.values.label
-    && current.values.serverPath === submitted.values.serverPath
-    && current.values.exclusions === submitted.values.exclusions;
+export function sameRootEditValues(left: RootEditValues, right: RootEditValues): boolean {
+  return left.label === right.label && left.serverPath === right.serverPath && left.exclusions === right.exclusions;
+}
+
+export function advanceRootEditDraft(current: RootEditDraft | null, submitted: RootEditDraft): RootEditDraft | null {
+  if (!current || current.id !== submitted.id || !sameRootEditValues(current.baseline, submitted.baseline)) { return current; }
+  if (sameRootEditValues(current.values, submitted.values)) { return null; }
+  return { ...current, baseline: submitted.values };
 }
 
 export function resetRootState(store: ReturnType<typeof createStore>): void {

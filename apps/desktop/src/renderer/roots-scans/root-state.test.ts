@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { rootEditPatch, sameNewRootDraft, sameRootEditDraft } from './root-state.js';
+import { advanceRootEditDraft, rootEditPatch, sameNewRootDraft } from './root-state.js';
 import type { RootEditDraft, RootEditValues } from './root-state.js';
 
 const baseline: RootEditValues = { label: 'Comics', serverPath: '/nas/comics', exclusions: '.incoming, extras' };
@@ -18,10 +18,29 @@ void test('path-only PATCH keeps the unchanged-path relocation behavior', () => 
   assert.deepEqual(rootEditPatch(baseline, baseline), {});
 });
 
-void test('root draft comparisons preserve newer edits after a late response', () => {
-  const submitted: RootEditDraft = { id: 'root', baseline, values: { ...baseline, label: 'Edited' } };
-  assert.equal(sameRootEditDraft(submitted, submitted), true);
-  assert.equal(sameRootEditDraft({ ...submitted, values: { ...submitted.values, exclusions: 'newer' } }, submitted), false);
-  assert.equal(sameRootEditDraft(null, submitted), false);
-  assert.equal(sameNewRootDraft({ label: 'newer', serverPath: '', exclusions: '' }, { label: '', serverPath: '', exclusions: '' }), false);
+void test('add completion matches its snapshot but keeps newer input after a late response', () => {
+  const submitted = { label: 'Comics', serverPath: '/nas/comics', exclusions: '' };
+  assert.equal(sameNewRootDraft(submitted, submitted), true);
+  assert.equal(sameNewRootDraft({ ...submitted, label: 'newer' }, submitted), false);
+});
+
+void test('successful edit advances its baseline and keeps later changes, including a deliberate revert', () => {
+  const submitted: RootEditDraft = { id: 'root', baseline, values: { ...baseline, label: 'Renamed' } };
+  const current: RootEditDraft = {
+    id: 'root',
+    baseline,
+    values: { ...submitted.values, exclusions: 'archive' },
+  };
+  const advanced = advanceRootEditDraft(current, submitted);
+
+  assert.ok(advanced);
+  assert.deepEqual(advanced, {
+    id: 'root',
+    baseline: submitted.values,
+    values: current.values,
+  });
+  assert.deepEqual(rootEditPatch(advanced.values, advanced.baseline), { exclusions: ['archive'] });
+
+  const reverted = { ...advanced, values: { ...advanced.values, label: baseline.label } };
+  assert.deepEqual(rootEditPatch(reverted.values, reverted.baseline), { label: 'Comics', exclusions: ['archive'] });
 });
