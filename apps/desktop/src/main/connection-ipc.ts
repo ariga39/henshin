@@ -1,7 +1,21 @@
 import { connectionForSave } from './config.js';
 import type { DesktopConfig } from './config.js';
 import type { ConnectionInput } from '../shared/ipc.js';
-import { request } from './api.js';
+import { ApiError, request } from './api.js';
+
+type HealthResponse = { serverId: string; version: string };
+
+function isHealthResponse(value: unknown): value is HealthResponse {
+  return typeof value === 'object'
+    && value !== null
+    && !Array.isArray(value)
+    && 'serverId' in value
+    && typeof value.serverId === 'string'
+    && value.serverId.trim().length > 0
+    && 'version' in value
+    && typeof value.version === 'string'
+    && value.version.trim().length > 0;
+}
 
 export function createConnectionIpcHandler(getConfig: () => DesktopConfig) {
   return async (_event: unknown, candidate: ConnectionInput) => {
@@ -9,7 +23,11 @@ export function createConnectionIpcHandler(getConfig: () => DesktopConfig) {
       url: candidate.url,
       token: candidate.token,
     });
-    return request<{ serverId: string; version: string }>(connection, '/api/health');
+    const health: unknown = await request(connection, '/api/health');
+    if (!isHealthResponse(health)) {
+      throw new ApiError('The server returned an invalid health response. Check the server URL.');
+    }
+    return health;
   };
 }
 

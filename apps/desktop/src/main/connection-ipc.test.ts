@@ -34,6 +34,7 @@ void test('connection health completes before connection:save preserves concurre
     }, () => config);
     assert.ok(testConnection);
     let responseStatus = 401;
+    let responseOverride: Response | undefined;
     let holdSuccessfulHealth = false;
     const healthCallbacks: HealthCallbacks = {};
     const healthStarted = new Promise<void>(resolve => { healthCallbacks.markStarted = resolve; });
@@ -45,6 +46,7 @@ void test('connection health completes before connection:save preserves concurre
         healthCallbacks.markStarted?.();
         await healthGate;
       }
+      if (responseOverride) { return responseOverride; }
       return responseStatus === 200
         ? Response.json({ serverId: 'candidate', version: '1.2.3' })
         : Response.json({ error: 'Candidate rejected the bearer token.' }, { status: responseStatus });
@@ -56,6 +58,17 @@ void test('connection health completes before connection:save preserves concurre
     );
     assert.deepEqual(config, initial);
     assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'desktop-config.json'), 'utf8')), initial);
+
+    for (const malformedResponse of [new Response(null, { status: 204 }), Response.json({})]) {
+      responseOverride = malformedResponse;
+      await assert.rejects(
+        testConnection({}, { url: 'http://new.local', token: 'candidate-token' }),
+        /invalid health response/,
+      );
+      assert.deepEqual(config, initial);
+      assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'desktop-config.json'), 'utf8')), initial);
+    }
+    responseOverride = undefined;
 
     responseStatus = 200;
     await assert.rejects(
