@@ -65,7 +65,12 @@ fn is_cover_temp_name(name: &str) -> bool {
     let Some((stem, suffix)) = name.rsplit_once(".jpg.") else {
         return false;
     };
-    if suffix.len() != 6 || !suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+    let is_temp_suffix = (suffix.len() == 6
+        && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric()))
+        || suffix.strip_suffix(".tmp").is_some_and(|uuid| {
+            uuid::Uuid::parse_str(uuid).is_ok_and(|parsed| parsed.to_string() == uuid)
+        });
+    if !is_temp_suffix {
         return false;
     }
     let Some((stem, size)) = stem.rsplit_once('-') else {
@@ -281,10 +286,17 @@ mod tests {
     fn cover_temp_name_shape() {
         assert!(is_cover_temp_name(".book-123-456.jpg.A1b2C3"));
         assert!(is_cover_temp_name(".book--123-456.jpg.A1b2C3"));
+        assert!(is_cover_temp_name(
+            ".book-123-456.jpg.550e8400-e29b-41d4-a716-446655440000.tmp"
+        ));
         assert!(!is_cover_temp_name("book-123-456.jpg.A1b2C3"));
         assert!(!is_cover_temp_name(".book-123-456.jpg"));
         assert!(!is_cover_temp_name(".book-123-456.jpg.A1b2C"));
         assert!(!is_cover_temp_name(".book-123-456.jpg.A1b2C!"));
+        assert!(!is_cover_temp_name(".book-123-456.jpg.not-a-uuid.tmp"));
+        assert!(!is_cover_temp_name(
+            ".book-123-456.jpg.550E8400-E29B-41D4-A716-446655440000.tmp"
+        ));
         assert!(!is_cover_temp_name(".-123-456.jpg.A1b2C3"));
         assert!(!is_cover_temp_name(".book-nope-456.jpg.A1b2C3"));
         assert!(!is_cover_temp_name(".book-123-nope.jpg.A1b2C3"));
@@ -313,6 +325,17 @@ mod tests {
         abandoned.as_file().sync_all().unwrap();
         let (_file, abandoned_path) = abandoned.keep().unwrap();
 
+        let legacy_path = covers_dir.join(format!(
+            ".{}.550e8400-e29b-41d4-a716-446655440000.tmp",
+            cover.key
+        ));
+        let mut legacy = fs::File::create(&legacy_path).unwrap();
+        legacy.write_all(&jpeg_bytes).unwrap();
+        legacy.sync_all().unwrap();
+
+        let unrelated_tmp_path = covers_dir.join(format!(".{}.not-a-uuid.tmp", cover.key));
+        fs::write(&unrelated_tmp_path, b"leave unrelated tmp").unwrap();
+
         let sentinel_path = covers_dir.join("sentinel.jpg");
         fs::write(&sentinel_path, &jpeg_bytes).unwrap();
         fs::write(covers_dir.join("notes.txt"), b"leave me").unwrap();
@@ -332,6 +355,11 @@ mod tests {
         clean_stale_cover_temps(&covers_dir);
 
         assert!(!abandoned_path.exists());
+        assert!(!legacy_path.exists());
+        assert_eq!(
+            fs::read(unrelated_tmp_path).unwrap(),
+            b"leave unrelated tmp"
+        );
         for path in [&final_path, &sentinel_path, &orphan_path] {
             assert!(
                 image::ImageReader::open(path)
