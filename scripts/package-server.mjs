@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 
 const root = path.resolve(import.meta.dirname, '..');
 const manifest = await readFile(path.join(root, 'server/Cargo.toml'), 'utf8');
@@ -96,7 +97,7 @@ async function smoke(executable, cwd) {
       if (proc.exitCode !== null) {
         throw new Error(`Extracted server exited early. ${diagnostics()}`);
       }
-      address ??= stdout.match(/(?:^|\r?\n)[^\r\n]*server listening address=(127\.0\.0\.1:\d+)\r?\n/)?.[1];
+      address ??= stripVTControlCharacters(stdout).match(/(?:^|\r?\n)[^\r\n]*server listening address=(127\.0\.0\.1:\d+)\r?\n/)?.[1];
       if (!address) {
         await new Promise(resolve => { setTimeout(resolve, 50); });
         continue;
