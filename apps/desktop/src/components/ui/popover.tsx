@@ -11,7 +11,7 @@ function PopoverContent({ className, align = 'start', sideOffset = 4, ...props }
       data-slot="popover-content"
       align={align}
       sideOffset={sideOffset}
-      className={cn('z-50 max-h-72 overflow-y-auto rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none', className)}
+      className={cn('z-50 max-h-72 overflow-y-auto rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-md outline-none', className)}
       {...props}
     />
   </PopoverPrimitive.Portal>;

@@ -13,8 +13,12 @@
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
   --color-destructive: var(--destructive);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-border: var(--border);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-muted: var(--muted);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-muted-foreground: var(--muted-foreground);
@@ -30,8 +34,12 @@
   --secondary: #eeeae2;
   --secondary-foreground: #23211f;
   --destructive: #a32f28;
+  --popover: #fff;
+  --popover-foreground: #23211f;
+  --border: #d8d4cd;
   --accent: #eeeae2;
   --accent-foreground: #23211f;
+  --muted: #eeeae2;
   --input: #d8d4cd;
   --ring: #8a8378;
   --muted-foreground: #79746d;

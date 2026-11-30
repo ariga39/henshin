@@ -100,7 +100,7 @@ export function LibraryTagFilter({ serverOrigin, connected }: { serverOrigin: st
           onCompositionEnd={(event) => { setTagInput(event.currentTarget.value); setComposing(false); setPopoverOpen(true); }}
           onKeyDown={handleKeyDown} />
       </PopoverAnchor>
-      <PopoverContent role="listbox" id={suggestionListId} aria-label="Tag suggestions" className="w-[var(--radix-popover-trigger-width)] min-w-[240px] bg-card text-card-foreground"
+      <PopoverContent role="listbox" id={suggestionListId} aria-label="Tag suggestions" className="w-[var(--radix-popover-trigger-width)] min-w-[240px]"
         ref={suggestionListRef} onOpenAutoFocus={(event) => event.preventDefault()} onCloseAutoFocus={(event) => event.preventDefault()}>
         {!normalizedInput ? <div className="px-3 py-2 text-sm text-muted-foreground">Type to search tags</div>
           : !suggestionsReady || suggestionsQuery.isFetching ? <div className="px-3 py-2 text-sm text-muted-foreground">Searching tags…</div>
