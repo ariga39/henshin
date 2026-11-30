@@ -42,11 +42,11 @@ export function EhSettings() {
     (field) => form.getFieldMeta(field)?.isDirty === true,
   ), [form]);
 
-  const restoreServerSettings = useCallback((server: EhSettingsValues, dirty: Partial<EhSettingsValues>, resultOrigin: string) => {
+  const restoreServerSettings = useCallback((server: EhSettingsValues, dirty: Partial<EhSettingsValues>, resultOrigin: string, preserveEqualDirty = false) => {
     form.reset(server);
     for (const field of ehSettingFields) {
       const value = dirty[field];
-      if (value !== undefined && value !== server[field]) {
+      if (value !== undefined && (preserveEqualDirty || value !== server[field])) {
         form.setFieldValue(field, value);
       }
     }
@@ -74,8 +74,8 @@ export function EhSettings() {
       ? { ...draftRef.current.ehDirty }
       : {};
     Object.assign(dirty, dirtyValuesFromForm());
-    restoreServerSettings(ehValues(loadedSettings), dirty, origin);
-  }, [dirtyValuesFromForm, origin, restoreServerSettings, settingsQuery.data]);
+    restoreServerSettings(ehValues(loadedSettings), dirty, origin, form.state.isSubmitting);
+  }, [dirtyValuesFromForm, form, origin, restoreServerSettings, settingsQuery.data]);
 
   const change = (field: keyof EhSettingsValues, value: EhSettingsValues[keyof EhSettingsValues], updateForm: () => void) => {
     const baseline = draftRef.current.ehOrigin === origin
