@@ -42,15 +42,21 @@ function SearchFiltersStory() {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false } } }));
   const [requestLog, setRequestLog] = useState<Array<string>>([...requests]);
   const [search, setSearch] = useState<LibrarySearch>({ ...defaultLibrarySearch, offset: 30 });
-  const [filtersKey, setFiltersKey] = useState(0);
+  const [locationKey, setLocationKey] = useState('initial-location');
+  const [historyTraversalKey, setHistoryTraversalKey] = useState<string>();
   useEffect(() => {
     const update = () => setRequestLog([...requests]);
     window.addEventListener('tag-request', update);
     return () => window.removeEventListener('tag-request', update);
   }, []);
   return <QueryClientProvider client={queryClient}>
-      <button type="button" onClick={() => { setSearch(restoredSearch); setFiltersKey((key) => key + 1); }}>Restore saved search</button>
-      <LibrarySearchFilters key={filtersKey} serverOrigin="http://storybook.invalid" connected search={search} onChange={(next) => setSearch((current) => ({ ...current, ...next }))} />
+      <button type="button" onClick={() => {
+        const nextLocationKey = 'restored-location';
+        setSearch(restoredSearch);
+        setLocationKey(nextLocationKey);
+        setHistoryTraversalKey(nextLocationKey);
+      }}>Restore saved search</button>
+      <LibrarySearchFilters serverOrigin="http://storybook.invalid" connected search={search} locationKey={locationKey} historyTraversalKey={historyTraversalKey} onChange={(next) => setSearch((current) => ({ ...current, ...next }))} />
       <pre aria-label="Search values">{JSON.stringify(search)}</pre>
       <pre aria-label="Request log">{requestLog.length ? requestLog.join('\n') : 'No requests'}</pre>
   </QueryClientProvider>;
@@ -115,7 +121,6 @@ export const SelectFiltersUpdateAndRestoreValues: Story = {
     await choose('Sort order', 'Default order');
     await choose('Tag filter mode', 'Exclude');
     await expect(canvas.getByRole('combobox', { name: 'Tag filter mode' })).toHaveTextContent('Exclude');
-    await choose('Tag filter mode', 'Include all');
     await expect(values).toHaveTextContent('"rootId":"","status":"active","sort":"added","order":"","offset":0,"ehBindSource":"","unbound":false');
 
     await userEvent.click(canvas.getByRole('button', { name: 'Restore saved search' }));
@@ -125,7 +130,7 @@ export const SelectFiltersUpdateAndRestoreValues: Story = {
     await expect(canvas.getByRole('combobox', { name: 'Gallery binding source' })).toHaveTextContent('Auto-matched only');
     await expect(canvas.getByRole('combobox', { name: 'Sort entries' })).toHaveTextContent('Last opened');
     await expect(canvas.getByRole('combobox', { name: 'Sort order' })).toHaveTextContent('Descending');
-    await expect(canvas.getByRole('combobox', { name: 'Tag filter mode' })).toHaveTextContent('Include all');
+    await expect(canvas.getByRole('combobox', { name: 'Tag filter mode' })).toHaveTextContent('Exclude');
     await expect(canvas.getByRole('button', { name: '＋ artist:alice ×' })).toBeVisible();
     await expect(canvas.getByRole('button', { name: '− language:japanese ×' })).toBeVisible();
     await expect(values).toHaveTextContent('"offset":60');
