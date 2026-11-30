@@ -1166,7 +1166,6 @@ mod tests {
                 title_jpn: None,
                 tags: vec!["Artist:Ａlice".into(), "uploader:MixedCase".into()],
             }),
-            true,
         )
         .unwrap();
         let conn = state.db.lock().unwrap();

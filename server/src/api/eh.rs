@@ -209,7 +209,7 @@ async fn eh_lookup_with_settings(
                 .into_iter()
                 .next()
                 .unwrap_or_else(|| Err("No metadata returned".into()));
-            if let Err(error) = save_eh_result_data(&s, &id, &gallery, result, true) {
+            if let Err(error) = save_eh_result_data(&s, &id, &gallery, result) {
                 return err(StatusCode::INTERNAL_SERVER_ERROR, error);
             }
             let entry = match entry_value(&s, &id) {
@@ -389,7 +389,7 @@ async fn eh_lookup_with_settings(
                         .into_iter()
                         .next()
                         .unwrap_or_else(|| Err("No metadata returned".into()));
-                    if let Err(error) = save_eh_result_data(&s, &id, &gallery, result, true) {
+                    if let Err(error) = save_eh_result_data(&s, &id, &gallery, result) {
                         return err(StatusCode::INTERNAL_SERVER_ERROR, error);
                     }
                     let entry = match entry_value(&s, &id) {
@@ -565,7 +565,7 @@ pub(super) async fn eh_bind(
             .into_iter()
             .next()
             .unwrap_or_else(|| Err("No metadata returned".into()));
-    save_eh_result(&s, &id, &gallery, result, false)
+    save_eh_result(&s, &id, &gallery, result)
 }
 
 pub(super) async fn eh_unbind(State(s): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
@@ -627,7 +627,7 @@ pub(super) async fn eh_refresh(State(s): State<Arc<AppState>>, Path(id): Path<St
             .into_iter()
             .next()
             .unwrap_or_else(|| Err("No metadata returned".into()));
-    save_eh_result(&s, &id, &gallery, result, true)
+    save_eh_result(&s, &id, &gallery, result)
 }
 
 pub(super) async fn refresh_bound_version(
@@ -642,7 +642,7 @@ pub(super) async fn refresh_bound_version(
             .into_iter()
             .next()
             .unwrap_or_else(|| Err("No metadata returned".into()));
-    save_eh_result_data(s, id, gallery, result, true).map(|result| result.map_or(Ok(()), Err))
+    save_eh_result_data(s, id, gallery, result).map(|result| result.map_or(Ok(()), Err))
 }
 
 pub(super) fn selected_refresh_versions(
@@ -738,12 +738,7 @@ fn cached_lookup_cover_sha1(
         Ok(metadata) => metadata,
         Err(_) => return CoverHashLookup::Unavailable,
     };
-    let current_mtime = match metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|duration| duration.as_secs() as i64)
-    {
+    let current_mtime = match crate::metadata_mtime(&metadata) {
         Some(mtime) => mtime,
         None => return CoverHashLookup::Unavailable,
     };
@@ -794,9 +789,8 @@ fn save_eh_result(
     id: &str,
     gallery: &GalleryRef,
     result: Result<eh_client::Metadata, String>,
-    preserve_on_error: bool,
 ) -> Response {
-    match save_eh_result_data(s, id, gallery, result, preserve_on_error) {
+    match save_eh_result_data(s, id, gallery, result) {
         Ok(_) => get_entry_response(s, id),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e),
     }
@@ -807,7 +801,6 @@ pub(super) fn save_eh_result_data(
     id: &str,
     gallery: &GalleryRef,
     result: Result<eh_client::Metadata, String>,
-    preserve_on_error: bool,
 ) -> Result<Option<String>, String> {
     let mut conn =
         s.db.lock()
@@ -831,11 +824,7 @@ pub(super) fn save_eh_result_data(
             Ok(None)
         }
         Err(message) => {
-            if preserve_on_error {
-                tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
-            } else {
-                tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
-            }
+            tx.execute("UPDATE versions SET eh_error=?5,updated_at=?6 WHERE id=?1 AND eh_gid=?2 AND eh_token=?3 AND eh_domain=?4",params![id,gallery.gid,gallery.token,gallery.domain,message,now()]).map_err(|e|e.to_string())?;
             tx.commit().map_err(|e| e.to_string())?;
             Ok(Some(message))
         }

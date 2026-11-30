@@ -90,12 +90,7 @@ pub(super) async fn get_cover(State(s): State<Arc<AppState>>, Path(key): Path<St
                 Ok(metadata) => metadata,
                 Err(_) => return err(StatusCode::NOT_FOUND, "cover source is unavailable"),
             };
-            let modified = metadata
-                .modified()
-                .unwrap_or(std::time::UNIX_EPOCH)
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs() as i64;
+            let modified = crate::metadata_mtime(&metadata).unwrap_or(0);
             if Some(metadata.len()) != size || Some(modified) != stamp {
                 return err(
                     StatusCode::NOT_FOUND,

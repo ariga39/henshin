@@ -8,10 +8,7 @@ use axum::{
     routing::get,
 };
 use serde_json::{Value, json};
-use std::{
-    sync::Arc,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::sync::Arc;
 mod covers;
 mod eh;
 pub(crate) mod eh_jobs;
@@ -111,12 +108,7 @@ async fn auth(State(state): State<Arc<AppState>>, request: Request, next: Next) 
 pub(super) fn err(status: StatusCode, message: impl Into<String>) -> Response {
     (status, Json(json!({"error":message.into()}))).into_response()
 }
-pub(super) fn now() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64
-}
+pub(super) use crate::unix_now as now;
 async fn health(State(s): State<Arc<AppState>>) -> Json<Value> {
     Json(json!({"serverId":s.server_id,"version":env!("CARGO_PKG_VERSION")}))
 }
