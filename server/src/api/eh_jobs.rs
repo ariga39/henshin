@@ -182,7 +182,7 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
             terminal = "cancelled";
             break;
         }
-        let (entry_id, version_id, title, result, block, job_failure) = match item {
+        let (entry_id, version_id, title, result, block) = match item {
             WorkItem::Lookup { entry_id } => {
                 set_current(&state, &id, entry_id, entry_id);
                 match representative_id(&state, entry_id) {
@@ -190,17 +190,36 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                         let title = displayed_title_for_version(&state, &version_id)
                             .unwrap_or_else(|| entry_id.clone());
                         set_current(&state, &id, entry_id, &title);
-                        let (response, cancelled) = eh::eh_lookup_job(
+                        let outcome = eh::eh_lookup_job(
                             state.clone(),
                             version_id.clone(),
                             settings.clone(),
                             id.clone(),
                         )
                         .await;
-                        if cancelled {
-                            terminal = "cancelled";
-                            break;
-                        }
+                        let response = match outcome {
+                            eh::EhLookupJobOutcome::Completed(response) => response,
+                            eh::EhLookupJobOutcome::Cancelled => {
+                                terminal = "cancelled";
+                                break;
+                            }
+                            eh::EhLookupJobOutcome::CommittedMatch => {
+                                record_result(
+                                    &state,
+                                    &id,
+                                    entry_id.clone(),
+                                    EhJobResult {
+                                        entry_id: entry_id.clone(),
+                                        version_id: Some(version_id.clone()),
+                                        title: title.clone(),
+                                        kind: "matched".into(),
+                                        message: None,
+                                    },
+                                );
+                                terminal = "cancelled";
+                                break;
+                            }
+                        };
                         let status = response.status().as_u16();
                         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
                             .await
@@ -247,7 +266,6 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                                 message,
                             },
                             block,
-                            status == 500,
                         )
                     }
                     Err(message) => (
@@ -262,7 +280,6 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                             message: Some(message),
                         },
                         false,
-                        false,
                     ),
                 }
             }
@@ -274,6 +291,10 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                 let title = displayed_title_for_version(&state, version_id)
                     .unwrap_or_else(|| entry_id.clone());
                 set_current(&state, &id, entry_id, &title);
+                if cancel_requested(&state, &id) {
+                    terminal = "cancelled";
+                    break;
+                }
                 let result = eh::refresh_bound_version(
                     &state,
                     version_id,
@@ -281,10 +302,10 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                     settings.additional_tags,
                 )
                 .await;
-                let (kind, message, job_failure) = match result {
-                    Ok(Ok(())) => ("refreshed", None, false),
-                    Ok(Err(message)) => ("failed", Some(message), false),
-                    Err(message) => ("failed", Some(message), true),
+                let (kind, message) = match result {
+                    Ok(Ok(())) => ("refreshed", None),
+                    Ok(Err(message)) => ("failed", Some(message)),
+                    Err(message) => ("failed", Some(message)),
                 };
                 let block = message.as_deref().is_some_and(eh::is_explicit_block);
                 (
@@ -299,7 +320,6 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
                         message,
                     },
                     block,
-                    job_failure,
                 )
             }
         };
@@ -309,10 +329,6 @@ async fn run_job(state: Arc<AppState>, id: String, work: Vec<WorkItem>, settings
         record_result(&state, &id, entry_id, result);
         if block {
             terminal = "blocked";
-            break;
-        }
-        if job_failure {
-            terminal = "failed";
             break;
         }
         if cancel_requested(&state, &id) {

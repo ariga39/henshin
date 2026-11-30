@@ -2529,6 +2529,63 @@ async fn batch_refresh_visits_each_active_bound_version_of_a_book() {
 }
 
 #[tokio::test]
+async fn refresh_job_continues_after_a_single_entry_write_is_rejected() {
+    let temp = tempfile::tempdir().unwrap();
+    let api_base = mock_eh(vec![
+        r#"{"gmetadata":[{"gid":1,"token":"aa","title":"Rejected A","tags":[]}]}"#.into(),
+        r#"{"gmetadata":[{"gid":2,"token":"bb","title":"Updated B","tags":[]}]}"#.into(),
+    ])
+    .await;
+    let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+    state.eh = EhClient::new("https://e-hentai.org", &api_base).unwrap();
+    state.eh_settings.lock().unwrap().interval = 0;
+    {
+        let conn = state.db.lock().unwrap();
+        conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+            .unwrap();
+        seed_entry(&conn, "a", "root", "a.zip", "A");
+        seed_entry(&conn, "b", "root", "b.zip", "B");
+        conn.execute("UPDATE versions SET eh_gid='1',eh_token='aa',eh_domain='e-hentai.org',eh_bind_source='manual' WHERE id='a'", []).unwrap();
+        conn.execute("UPDATE versions SET eh_gid='2',eh_token='bb',eh_domain='e-hentai.org',eh_bind_source='manual' WHERE id='b'", []).unwrap();
+        conn.execute_batch("CREATE TRIGGER reject_a_metadata BEFORE UPDATE OF eh_title ON versions WHEN OLD.id='a' BEGIN SELECT RAISE(ABORT,'metadata write rejected for A'); END;").unwrap();
+    }
+    let state = Arc::new(state);
+    let (status, _) = api(
+        router(state.clone()),
+        "POST",
+        "/api/eh/jobs",
+        Some(r#"{"kind":"refresh","entryIds":["a","b"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let job = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
+            if body["job"]["status"] != "running" {
+                break body["job"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(job["status"], "completed");
+    assert_eq!(job["processed"], 2);
+    assert_eq!(job["results"][0]["entryId"], "a");
+    assert_eq!(job["results"][0]["kind"], "failed");
+    assert!(
+        job["results"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("metadata write rejected for A")
+    );
+    assert_eq!(job["results"][1]["entryId"], "b");
+    assert_eq!(job["results"][1]["kind"], "refreshed");
+    let (_, entry) = api(router(state), "GET", "/api/entries/b", None).await;
+    assert_eq!(entry["ehTitle"], "Updated B");
+}
+
+#[tokio::test]
 async fn lookup_job_reuses_auto_binding_and_refreshes_existing_bindings() {
     let temp = tempfile::tempdir().unwrap();
     let metadata = r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Found gallery","tags":["artist:fixture"]}]}"#;
@@ -2923,6 +2980,102 @@ async fn lookup_job_cancellation_during_search_prevents_metadata_fetch() {
         !second_request,
         "cancelled lookup must not fetch metadata for the candidate"
     );
+}
+
+#[tokio::test]
+async fn lookup_job_keeps_committed_match_when_cancelled_during_metadata_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (metadata_started_tx, metadata_started_rx) = tokio::sync::oneshot::channel();
+    let (release_metadata_tx, release_metadata_rx) = tokio::sync::oneshot::channel();
+    let mock = tokio::spawn(async move {
+        let mut metadata_started_tx = Some(metadata_started_tx);
+        let mut release_metadata_rx = Some(release_metadata_rx);
+        let mut requests = Vec::new();
+        for index in 0..2 {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let request = read_mock_request(&mut stream).await;
+            if index == 1 {
+                metadata_started_tx.take().unwrap().send(()).unwrap();
+                release_metadata_rx.take().unwrap().await.unwrap();
+            }
+            let (content_type, body) = if index == 0 {
+                (
+                    "text/html",
+                    "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Found gallery</div></a></div>".to_owned(),
+                )
+            } else {
+                (
+                    "application/json",
+                    r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Found gallery","tags":[]}]}"#.to_owned(),
+                )
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            requests.push(request);
+        }
+        requests
+    });
+    let temp = tempfile::tempdir().unwrap();
+    let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+    state.eh = EhClient::new(&base, &base).unwrap();
+    state.eh_settings.lock().unwrap().interval = 0;
+    {
+        let conn = state.db.lock().unwrap();
+        conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+            .unwrap();
+        seed_entry(&conn, "cancel-after-bind", "root", "book.zip", "Book title");
+    }
+    let state = Arc::new(state);
+    let (status, started) = api(
+        router(state.clone()),
+        "POST",
+        "/api/eh/jobs",
+        Some(r#"{"kind":"lookup","entryIds":["cancel-after-bind"]}"#),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let job_id = started["job"]["id"].as_str().unwrap();
+    metadata_started_rx.await.unwrap();
+    let binding = state
+        .db
+        .lock()
+        .unwrap()
+        .query_row(
+            "SELECT eh_gid FROM versions WHERE book_id='cancel-after-bind'",
+            [],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .unwrap();
+    assert_eq!(binding.as_deref(), Some("9"));
+    let (cancel_status, _) = api(
+        router(state.clone()),
+        "POST",
+        &format!("/api/eh/jobs/{job_id}/cancel"),
+        None,
+    )
+    .await;
+    assert_eq!(cancel_status, StatusCode::ACCEPTED);
+    release_metadata_tx.send(()).unwrap();
+    let job = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
+            if body["job"]["status"] != "running" {
+                break body["job"].clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(job["status"], "cancelled");
+    assert_eq!(job["processed"], 1);
+    assert_eq!(job["results"][0]["kind"], "matched");
+    assert_eq!(job["results"][0]["entryId"], "cancel-after-bind");
+    assert_eq!(mock.await.unwrap().len(), 2);
 }
 
 #[tokio::test]

@@ -52,11 +52,12 @@ pub(super) async fn eh_lookup_job(
     version_id: String,
     settings: EhSettings,
     job_id: String,
-) -> (Response, bool) {
+) -> EhLookupJobOutcome {
     let mut job = EhLookupJobContext {
         state: state.clone(),
         id: job_id,
         cancelled: false,
+        binding_committed: false,
     };
     let response = eh_lookup_with_settings(
         state,
@@ -72,13 +73,28 @@ pub(super) async fn eh_lookup_job(
         Some(&mut job),
     )
     .await;
-    (response, job.cancelled)
+    if job.cancelled {
+        if job.binding_committed {
+            EhLookupJobOutcome::CommittedMatch
+        } else {
+            EhLookupJobOutcome::Cancelled
+        }
+    } else {
+        EhLookupJobOutcome::Completed(response)
+    }
+}
+
+pub(super) enum EhLookupJobOutcome {
+    Completed(Response),
+    Cancelled,
+    CommittedMatch,
 }
 
 struct EhLookupJobContext {
     state: Arc<AppState>,
     id: String,
     cancelled: bool,
+    binding_committed: bool,
 }
 
 impl EhLookupJobContext {
@@ -203,7 +219,7 @@ async fn eh_lookup_with_settings(
             return Json(json!({"mode":"auto","entry":entry,"candidates":[],"autoBound":false,"refreshedBinding":true})).into_response();
         }
     }
-    if site == "exhentai.org" && cookie.is_none() {
+    if job.is_none() && site == "exhentai.org" && cookie.is_none() {
         return err(
             StatusCode::BAD_REQUEST,
             "ExHentai credentials are not configured. Configure login cookies before searching.",
@@ -335,8 +351,19 @@ async fn eh_lookup_with_settings(
                                 return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
                             }
                         }
+                        if job
+                            .as_deref_mut()
+                            .is_some_and(|job| !job.before_upstream_request())
+                        {
+                            return err(StatusCode::CONFLICT, "job cancelled");
+                        }
                         if let Err(error) = tx.commit() {
                             return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+                        }
+                        if changed > 0 {
+                            if let Some(job) = job.as_deref_mut() {
+                                job.binding_committed = true;
+                            }
                         }
                         changed
                     };
