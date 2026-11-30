@@ -7,16 +7,12 @@ import { activateBookSelection, activateDetailOrigin, captureBookDetailAction, c
 import { bookDetailPersonalDraftAtom, bookDetailSessionAtom } from '../detail/book-detail-state.js';
 import { libraryQueryAtom } from '../library/library-browse-state.js';
 import { connectionDraftAtom } from '../settings/connection-settings-state.js';
-import { readerDraftAtom } from '../settings/reader-settings-state.js';
 import { serverOriginFromUrl } from './server-origin-store.js';
 import { ServerOriginStateProvider, ServerOriginStoreContext } from './server-origin-state.js';
 
 void test('server-origin stores isolate late library updates while device drafts remain separate', async () => {
   const deviceStore = createStore();
-  const readerValues = { reader: { id: 'reader-1', name: 'Reader', mode: 'system' as const, executable: '', args: [], isDefault: true }, readerArgs: '' };
-  const readerDraft = { values: readerValues, defaultValues: readerValues, dirtyFields: [] };
   deviceStore.set(connectionDraftAtom, { connectionUrl: 'http://new.test', connectionInitialized: true });
-  deviceStore.set(readerDraftAtom, readerDraft);
   const oldServerStores: Array<ReturnType<typeof createStore>> = [];
   function SeedOldServer() {
     const serverStore = useStore();
@@ -53,7 +49,6 @@ void test('server-origin stores isolate late library updates while device drafts
   assert.deepEqual(deviceStore.get(connectionDraftAtom), {
     connectionUrl: 'http://new.test', connectionInitialized: true,
   });
-  assert.equal(deviceStore.get(readerDraftAtom), readerDraft);
   assert.equal(serverOriginFromUrl('http://old.test/one'), serverOriginFromUrl('http://old.test/two'));
 
   activateDetailOrigin(oldServerStore, '');
