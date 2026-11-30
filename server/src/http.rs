@@ -711,12 +711,6 @@ fn attach_tags(conn: &rusqlite::Connection, entry: &mut Entry) -> rusqlite::Resu
         .collect();
     entry.tags.sort();
     entry.tags.dedup();
-    entry.effective_title = entry
-        .custom_title
-        .as_deref()
-        .filter(|v| !v.is_empty())
-        .unwrap_or(&entry.title)
-        .to_owned();
     Ok(())
 }
 
@@ -732,8 +726,8 @@ fn attach_tags_batch(conn: &rusqlite::Connection, entries: &mut [Entry]) -> rusq
         .map(|entry| entry.id.clone())
         .collect::<Vec<_>>();
     let representative_sql = format!(
-        "SELECT e.id,(SELECT rv.id FROM versions rv WHERE rv.book_id=e.id ORDER BY (rv.status='active') DESC,rv.created_at,rv.id LIMIT 1) \
-         FROM entries e WHERE e.id IN ({placeholders})"
+        "SELECT b.id,(SELECT rv.id FROM versions rv WHERE rv.book_id=b.id ORDER BY (rv.status='active') DESC,rv.created_at,rv.id LIMIT 1) \
+         FROM books b WHERE b.id IN ({placeholders})"
     );
     let selected_versions = conn
         .prepare(&representative_sql)?
@@ -810,12 +804,6 @@ fn attach_tags_batch(conn: &rusqlite::Connection, entries: &mut [Entry]) -> rusq
             .collect();
         entry.tags.sort();
         entry.tags.dedup();
-        entry.effective_title = entry
-            .custom_title
-            .as_deref()
-            .filter(|value| !value.is_empty())
-            .unwrap_or(&entry.title)
-            .to_owned();
     }
     Ok(())
 }
@@ -2519,6 +2507,91 @@ mod tests {
         )
         .unwrap();
         conn.execute("INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at) VALUES(?1,?1,?2,?3,'active',?4,0,0)", rusqlite::params![id,root,path,title]).unwrap();
+    }
+
+    #[tokio::test]
+    async fn batch_tags_use_books_for_representatives_and_preserve_list_results() {
+        let temp = tempfile::tempdir().unwrap();
+        let state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
+        state.eh_settings.lock().unwrap().prefer_original_title = true;
+        {
+            let conn = state.db.lock().unwrap();
+            conn.execute("INSERT INTO roots VALUES('root','root','/root','[]',0)", [])
+                .unwrap();
+            seed_entry(&conn, "book-custom", "root", "custom.zip", "Custom book");
+            conn.execute(
+                "UPDATE books SET custom_title='Personal title' WHERE id='book-custom'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "UPDATE versions SET eh_title='EH title',eh_title_jpn='原題' WHERE id='book-custom'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO versions(id,book_id,root_id,relative_path,status,title,created_at,updated_at) VALUES('missing-sibling','book-custom','root','old.zip','missing','Old title',0,0)",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO version_tags(version_id,tag) VALUES('book-custom','Artist:Historical'),('book-custom','artist:tag'),('missing-sibling','artist:missing-sibling')",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO book_tags(book_id,tag,origin) VALUES('book-custom','artist:historical','hidden'),('book-custom','series:personal','local')",
+                [],
+            )
+            .unwrap();
+
+            seed_entry(
+                &conn,
+                "book-preferred",
+                "root",
+                "preferred.zip",
+                "Preferred book",
+            );
+            conn.execute(
+                "UPDATE versions SET eh_title='English title',eh_title_jpn='日本語タイトル' WHERE id='book-preferred'",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO version_tags(version_id,tag) VALUES('book-preferred','artist:preferred')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let app = router(Arc::new(state));
+        let (status, page) = api(app.clone(), "GET", "/api/entries?limit=2", None).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["total"], 2);
+        assert_eq!(page["entries"].as_array().unwrap().len(), 2);
+        let entries = page["entries"].as_array().unwrap();
+        let by_id = |id: &str| entries.iter().find(|entry| entry["id"] == id).unwrap();
+        let custom = by_id("book-custom");
+        assert_eq!(custom["effectiveTitle"], "Personal title");
+        assert_eq!(custom["ehDisplayTitle"], "原題");
+        assert_eq!(custom["ehTags"], json!(["Artist:Historical", "artist:tag"]));
+        assert_eq!(custom["hiddenTags"], json!(["artist:historical"]));
+        assert_eq!(custom["localTags"], json!(["series:personal"]));
+        assert_eq!(custom["tags"], json!(["artist:tag", "series:personal"]));
+        assert!(
+            !custom["ehTags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tag| tag == "artist:missing-sibling")
+        );
+        assert_eq!(by_id("book-preferred")["effectiveTitle"], "日本語タイトル");
+
+        let (status, detail) = api(app, "GET", "/api/entries/book-custom", None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(detail["effectiveTitle"], "Personal title");
+        assert_eq!(detail["ehTags"], custom["ehTags"]);
+        assert_eq!(detail["hiddenTags"], custom["hiddenTags"]);
     }
 
     #[tokio::test]
