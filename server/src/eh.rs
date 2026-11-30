@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -245,37 +245,27 @@ impl EhClient {
                     continue;
                 }
             };
-            if let Some(error) = value.get("error").and_then(Value::as_str) {
+            let envelope = deserialize_envelope(value);
+            if let Some(error) = envelope.error {
                 output.extend((0..chunk.len()).map(|_| Err(error.to_owned())));
                 continue;
             }
-            let records = value
-                .get("gmetadata")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
+            let records = envelope.gmetadata;
             for gallery in chunk {
                 let expected_gid = normalize_gid(&gallery.gid);
-                let same_gid = |record: &&Value| {
-                    record
-                        .get("gid")
-                        .and_then(Value::as_u64)
-                        .map(|n| n.to_string())
-                        .as_deref()
-                        == expected_gid.as_deref()
-                };
+                let expected_gid = expected_gid.and_then(|gid| gid.parse::<u64>().ok());
                 let success = records.iter().find(|record| {
-                    same_gid(record)
+                    record.gid == expected_gid
                         && record
-                            .get("token")
-                            .and_then(Value::as_str)
+                            .token
+                            .as_deref()
                             .is_some_and(|token| token.eq_ignore_ascii_case(&gallery.token))
                 });
                 let result = success.or_else(|| {
                     records.iter().find(|record| {
-                        same_gid(record)
-                            && record.get("token").and_then(Value::as_str).is_none()
-                            && record.get("error").and_then(Value::as_str).is_some()
+                        record.gid == expected_gid
+                            && record.token.is_none()
+                            && record.error.is_some()
                     })
                 });
                 output.push(
@@ -452,6 +442,93 @@ pub(crate) fn normalize_gid(raw: &str) -> Option<String> {
     (id > 0).then(|| id.to_string())
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GdataEnvelope {
+    #[serde(deserialize_with = "deserialize_optional")]
+    error: Option<String>,
+    #[serde(deserialize_with = "deserialize_records")]
+    gmetadata: Vec<GdataRecord>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct GdataRecord {
+    #[serde(deserialize_with = "deserialize_optional")]
+    gid: Option<u64>,
+    #[serde(deserialize_with = "deserialize_optional")]
+    token: Option<String>,
+    #[serde(deserialize_with = "deserialize_optional")]
+    error: Option<String>,
+    #[serde(deserialize_with = "deserialize_optional")]
+    title: Option<String>,
+    #[serde(deserialize_with = "deserialize_optional")]
+    title_jpn: Option<String>,
+    #[serde(deserialize_with = "deserialize_optional")]
+    category: Option<String>,
+    #[serde(deserialize_with = "deserialize_tags")]
+    tags: Vec<String>,
+    #[serde(deserialize_with = "deserialize_optional")]
+    uploader: Option<String>,
+    #[serde(deserialize_with = "deserialize_posted")]
+    posted: Option<String>,
+}
+
+fn deserialize_envelope(value: Value) -> GdataEnvelope {
+    if !value.is_object() {
+        return GdataEnvelope::default();
+    }
+    serde_json::from_value(value).unwrap_or_default()
+}
+
+fn deserialize_optional<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
+}
+
+fn deserialize_tags<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect())
+}
+
+fn deserialize_posted<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| value.as_i64().map(|n| n.to_string())))
+}
+
+fn deserialize_records<'de, D>(deserializer: D) -> Result<Vec<GdataRecord>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let Value::Array(records) = Value::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(records
+        .into_iter()
+        .filter(|record| record.is_object())
+        .filter_map(|record| serde_json::from_value(record).ok())
+        .collect())
+}
+
 pub(crate) fn first_numeric_bracket(title: &str) -> Option<String> {
     let mut rest = title;
     while let Some((_, after_open)) = rest.split_once('[') {
@@ -464,46 +541,35 @@ pub(crate) fn first_numeric_bracket(title: &str) -> Option<String> {
     None
 }
 
-fn parse_metadata(record: &Value, additional_tags: bool) -> Result<Metadata, String> {
-    if let Some(error) = record.get("error").and_then(Value::as_str) {
+fn parse_metadata(record: &GdataRecord, additional_tags: bool) -> Result<Metadata, String> {
+    if let Some(error) = record.error.as_deref() {
         return Err(error.to_owned());
     }
     let title_en = record
-        .get("title")
-        .and_then(Value::as_str)
+        .title
+        .as_deref()
         .map(html_escape::decode_html_entities)
         .map(|s| s.into_owned());
     let title_jpn = record
-        .get("title_jpn")
-        .and_then(Value::as_str)
+        .title_jpn
+        .as_deref()
         .map(html_escape::decode_html_entities)
         .map(|s| s.into_owned());
     let title = title_en;
     let mut tags: Vec<String> = record
-        .get("tags")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
+        .tags
+        .iter()
+        .map(String::as_str)
         .map(str::to_ascii_lowercase)
         .collect();
-    if let Some(category) = record.get("category").and_then(Value::as_str) {
+    if let Some(category) = record.category.as_deref() {
         tags.push(format!("category:{}", category.to_ascii_lowercase()));
     }
     if additional_tags {
-        if let Some(uploader) = record
-            .get("uploader")
-            .and_then(Value::as_str)
-            .filter(|v| !v.is_empty())
-        {
+        if let Some(uploader) = record.uploader.as_deref().filter(|v| !v.is_empty()) {
             tags.push(format!("uploader:{}", uploader.to_lowercase()));
         }
-        if let Some(posted) = record.get("posted").and_then(|value| {
-            value
-                .as_str()
-                .map(str::to_owned)
-                .or_else(|| value.as_i64().map(|n| n.to_string()))
-        }) {
+        if let Some(posted) = &record.posted {
             tags.push(format!("timestamp:{posted}"));
         }
     }
@@ -648,16 +714,72 @@ mod tests {
             .unwrap()
             .is_empty()
         );
-        let metadata = parse_metadata(&json!({"title":"A &amp; B", "title_jpn":"猫&#039;本", "category":"Non-H", "tags":["artist:Foo"]}), false).unwrap();
+        let record = serde_json::from_value(json!({"title":"A &amp; B", "title_jpn":"猫&#039;本", "category":"Non-H", "tags":["artist:Foo"]})).unwrap();
+        let metadata = parse_metadata(&record, false).unwrap();
         assert_eq!(metadata.title.as_deref(), Some("A & B"));
         assert_eq!(metadata.title_jpn.as_deref(), Some("猫'本"));
         assert!(metadata.tags.contains(&"category:non-h".into()));
         assert!(metadata.tags.contains(&"artist:foo".into()));
-        let extra = parse_metadata(&json!({"title":"English","title_jpn":"日本語","uploader":"UploaderCase","posted":"1615623691","tags":[]}),true).unwrap();
+        let record = serde_json::from_value(json!({"title":"English","title_jpn":"日本語","uploader":"UploaderCase","posted":"1615623691","tags":[]})).unwrap();
+        let extra = parse_metadata(&record, true).unwrap();
         assert_eq!(extra.title.as_deref(), Some("English"));
         assert_eq!(extra.title_jpn.as_deref(), Some("日本語"));
         assert!(extra.tags.contains(&"uploader:uploadercase".into()));
         assert!(extra.tags.contains(&"timestamp:1615623691".into()));
+    }
+
+    #[test]
+    fn gdata_deserialization_ignores_wrong_types_without_losing_valid_metadata() {
+        let envelope: GdataEnvelope = serde_json::from_value(json!({
+            "gmetadata": [
+                null,
+                1,
+                {"gid":"1", "token":"abc123", "title":"Wrong gid type"},
+                {"gid":1, "token":42, "title":"Wrong token type"},
+                {"gid":1, "token":"ABC123", "title":"A &amp; B", "title_jpn":false,
+                 "category":{}, "tags":["Artist:One", 42, null, "GROUP:Two"],
+                 "uploader":9, "posted":123},
+                {"gid":1, "error":"Gallery unavailable"}
+            ]
+        }))
+        .unwrap();
+
+        assert_eq!(envelope.gmetadata.len(), 4);
+        let matching = envelope
+            .gmetadata
+            .iter()
+            .find(|record| {
+                record.gid == Some(1)
+                    && record
+                        .token
+                        .as_deref()
+                        .is_some_and(|token| token.eq_ignore_ascii_case("abc123"))
+            })
+            .unwrap();
+        let metadata = parse_metadata(matching, true).unwrap();
+        assert_eq!(metadata.title.as_deref(), Some("A & B"));
+        assert_eq!(metadata.title_jpn, None);
+        assert_eq!(metadata.tags, ["artist:one", "group:two", "timestamp:123"]);
+        assert_eq!(
+            parse_metadata(envelope.gmetadata.last().unwrap(), false)
+                .err()
+                .as_deref(),
+            Some("Gallery unavailable")
+        );
+
+        let string_posted: GdataRecord = serde_json::from_value(json!({"posted":"123"})).unwrap();
+        let invalid_posted: GdataRecord = serde_json::from_value(json!({"posted":false})).unwrap();
+        assert_eq!(string_posted.posted.as_deref(), Some("123"));
+        assert_eq!(invalid_posted.posted, None);
+
+        for body in [json!({}), json!({"gmetadata":"fixture"}), json!([])] {
+            let envelope = serde_json::from_value::<GdataEnvelope>(body).unwrap_or_default();
+            assert!(envelope.error.is_none());
+            assert!(envelope.gmetadata.is_empty());
+        }
+        let global_error: GdataEnvelope =
+            serde_json::from_value(json!({"error":"upstream failure", "gmetadata":[]})).unwrap();
+        assert_eq!(global_error.error.as_deref(), Some("upstream failure"));
     }
 
     #[tokio::test]
@@ -795,6 +917,28 @@ mod tests {
         assert_eq!(metadata.title_jpn.as_deref(), Some("猫'本"));
         assert!(metadata.tags.contains(&"category:non-h".into()));
         assert_eq!(results[1].as_ref().unwrap_err(), "gallery unavailable");
+    }
+
+    #[tokio::test]
+    async fn gdata_ignores_positional_record_and_envelope_arrays() {
+        for body in [
+            r#"{"gmetadata":[[1,"abc123"]]}"#,
+            r#"[null,[{"gid":1,"token":"abc123","title":"Wrong envelope"}]]"#,
+        ] {
+            let base = mock_response("200 OK", "application/json", body).await;
+            let client = EhClient::new(&base, &base).unwrap();
+            let result = client
+                .gdata(&[GalleryRef {
+                    gid: "1".into(),
+                    token: "abc123".into(),
+                    domain: "e-hentai.org".into(),
+                }])
+                .await;
+            assert_eq!(
+                result[0].as_ref().err().map(String::as_str),
+                Some("E-Hentai omitted this gallery")
+            );
+        }
     }
 
     #[tokio::test]
