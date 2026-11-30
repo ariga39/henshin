@@ -1,17 +1,18 @@
-import React, { useEffect, useRef } from 'react';
-import { useStore } from 'jotai';
+import React, { useContext, useEffect, useRef } from 'react';
 import { useRouterState } from '@tanstack/react-router';
 import { bookDetailSessionAtom } from '../detail/book-detail-state.js';
 import { activateDetailOrigin } from '../detail/book-detail-actions.js';
 import { libraryCurrentFiltersAtom } from './library-browse-state.js';
 import { scanObservation, shouldRefreshSelectedOnTabChange } from '../domain/library-state.js';
 import type { View } from '../domain/library-state.js';
+import { ServerOriginStoreContext } from '../shell/server-origin-state.js';
 
 const emptyScans: Array<{ id: string; status: string; indexed: number }> = [];
 import { useScanRefresh, useScans } from '../api/scans.js';
 
 export function LibraryScanRefresh({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
-  const store = useStore();
+  const store = useContext(ServerOriginStoreContext);
+  if (!store) { throw new Error('Library scan refresh must be rendered inside the server-origin provider.'); }
   const refresh = useScanRefresh(serverOrigin);
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const tab: View = pathname === '/roots' ? 'Roots & Scans' : pathname === '/settings' ? 'Settings' : 'Library';

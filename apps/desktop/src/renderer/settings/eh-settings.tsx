@@ -1,7 +1,7 @@
 import { useForm, useStore } from '@tanstack/react-form';
 import { useIsMutating } from '@tanstack/react-query';
 import { ehSettingsSaveMutationKey, useSaveEhSettings, useEhSettings } from '../api/gallery.js';
-import { useAtom, useAtomValue } from 'jotai';
+import { useAtom } from 'jotai';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,13 +10,10 @@ import type { EhSettingsValues } from '../domain/library-state.js';
 import type { EhSettings as EhSettingsData } from '../api/queries.js';
 import { ehDefaults, ehDirtyValues, ehDraftAtom, ehSettingFields, resetEhDraftForOrigin, shouldResetEhSettingField } from './eh-settings-state.js';
 import type { EhDraft } from './eh-settings-state.js';
-import { desktopConfigAtom } from '../shell/local-config-state.js';
 import { errorMessage, Field, Check } from './settings-common.js';
 
-export function EhSettings() {
-  const config = useAtomValue(desktopConfigAtom);
-  const origin = getServerOrigin(config.connection.url);
-  const connected = Boolean(origin && config.connection.tokenConfigured);
+export function EhSettings({ serverOrigin, connected }: { serverOrigin: string; connected: boolean }) {
+  const origin = serverOrigin;
   const settingsQuery = useEhSettings(origin, connected);
   const pendingCookie = useRef<string | null>(null);
   const saveSettings = useSaveEhSettings(origin, pendingCookie);
@@ -215,10 +212,6 @@ export function EhSettings() {
       </div>
     </CardContent>
   </Card>;
-}
-
-function getServerOrigin(url: string): string {
-  try { return new URL(url).origin; } catch { return ''; }
 }
 
 function ehValues(settings: EhSettingsData): EhSettingsValues {

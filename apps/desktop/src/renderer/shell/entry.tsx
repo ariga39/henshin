@@ -11,7 +11,7 @@ import { selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { desktopConfigAtom, desktopConfigStatusAtom, loadDesktopConfig } from './local-config-state.js';
 import { RootsScansPage } from '../roots-scans/roots-scans.js';
 import { LibraryScanRefresh } from '../library/library-scan-refresh.js';
-import type { DesktopBridge } from '../../shared/ipc.js';
+import type { DesktopBridge, ReaderProfile } from '../../shared/ipc.js';
 import { SettingsPage } from '../settings/settings-page.js';
 import { ReaderSettingsProvider } from '../settings/reader-settings.js';
 import { LibraryPage } from '../library/library.js';
@@ -21,8 +21,8 @@ declare global {
   }
 }
 
-type ServerConnection = { serverOrigin: string; connected: boolean; tokenConfigured: boolean };
-const ServerConnectionContext = React.createContext<ServerConnection>({ serverOrigin: '', connected: false, tokenConfigured: false });
+type ServerConnection = { serverOrigin: string; connected: boolean; tokenConfigured: boolean; readers: Array<ReaderProfile> };
+const ServerConnectionContext = React.createContext<ServerConnection>({ serverOrigin: '', connected: false, tokenConfigured: false, readers: [] });
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -46,7 +46,6 @@ function App() {
   const config = useAtomValue(desktopConfigAtom);
   const setConfig = useSetAtom(desktopConfigAtom);
   const setConfigStatus = useSetAtom(desktopConfigStatusAtom);
-  const selectedEntryId = useAtomValue(selectedEntryIdAtom);
   useEffect(() => {
     let active = true;
     void loadDesktopConfig().then((loaded) => {
@@ -65,6 +64,7 @@ function App() {
     serverOrigin,
     connected: Boolean(serverOrigin && config.connection.tokenConfigured),
     tokenConfigured: Boolean(config.connection.tokenConfigured),
+    readers: config.readers,
   };
   const navigateToTab = (nextPath: typeof views[number]['path']) => {
     void router.navigate({ to: nextPath });
@@ -73,7 +73,6 @@ function App() {
   return (
     <ServerConnectionContext.Provider value={connection}>
       <div className="mx-auto max-w-[1440px] px-8 py-6 [@media(max-width:720px)]:p-4">
-        <LibraryScanRefresh serverOrigin={serverOrigin} connected={connection.connected} />
         <header className="flex items-center justify-between border-b border-[#e3dfd8] pb-[18px]">
           <div className="text-[21px] font-bold tracking-[-.04em]">Henshin</div>
           <nav className="flex gap-[7px]">
@@ -85,9 +84,11 @@ function App() {
           </nav>
         </header>
 
-        {(error || notice) && !(tab === 'Library' && selectedEntryId) && <ShellFeedback />}
+        {(error || notice) && <ShellFeedback />}
 
         <ServerOriginStateProvider key={serverOrigin}>
+          <ServerOriginFeedback />
+          <LibraryScanRefresh serverOrigin={serverOrigin} connected={connection.connected} />
           <Outlet />
         </ServerOriginStateProvider>
       </div>
@@ -103,7 +104,7 @@ if (!root) {
 const rootRoute = createRootRoute({ component: App });
 const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: views[0].routePath, component: LibraryRoute });
 const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[1].routePath, component: RootsScansRoute });
-const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[2].routePath, component: SettingsPage });
+const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[2].routePath, component: SettingsRoute });
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
@@ -134,4 +135,18 @@ function RootsScansRoute() {
 function LibraryRoute() {
   const connection = useContext(ServerConnectionContext);
   return <LibraryPage {...connection} />;
+}
+
+function SettingsRoute() {
+  const { serverOrigin, connected } = useContext(ServerConnectionContext);
+  return <SettingsPage serverOrigin={serverOrigin} connected={connected} />;
+}
+
+function ServerOriginFeedback() {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const selectedEntryId = useAtomValue(selectedEntryIdAtom);
+  const notice = useAtomValue(noticeAtom);
+  const error = useAtomValue(errorAtom);
+  if (!(error || notice) || (pathname === '/library' && selectedEntryId)) { return null; }
+  return <ShellFeedback />;
 }

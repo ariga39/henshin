@@ -4,8 +4,8 @@ import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Label } from '../../components/ui/label.js';
 import { useEhJob } from '../api/eh-jobs.js';
-import { desktopConfigAtom } from '../shell/local-config-state.js';
 import type { LibraryEntry } from '../api/queries.js';
+import type { ReaderProfile } from '../../shared/ipc.js';
 import { activateBookVersion, captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { detailBusyAtom, detailBusyScope, lookupSessionAtom } from './book-detail-state.js';
 import { useOpenBook } from './use-open-book.js';
@@ -18,12 +18,14 @@ export function BookDetailFiles({
   book,
   version,
   versions,
+  readers,
 }: {
   origin: string;
   connected: boolean;
   book: LibraryEntry;
   version: Version;
   versions: Array<Version>;
+  readers: Array<ReaderProfile>;
 }) {
   const store = useStore();
   const jobQuery = useEhJob(origin, connected);
@@ -31,7 +33,6 @@ export function BookDetailFiles({
   const lookup = useAtomValue(lookupSessionAtom);
   const detailBusy = useAtomValue(detailBusyAtom);
   const galleryBusy = jobQuery.data?.job?.status === 'running' || Boolean(detailBusy[detailBusyScope(origin, book.id, version.versionId)]?.gallery);
-  const config = useAtomValue(desktopConfigAtom);
   const opening = useOpenBook();
 
   const selectVersion = (id: string) => {
@@ -68,7 +69,7 @@ export function BookDetailFiles({
       <div className="flex flex-wrap items-center gap-2">
         <select className="[font:inherit]" aria-label="Reader" value={readerId} onChange={(event) => setReaderId(event.target.value)}>
           <option value="">Default reader</option>
-          {config.readers.map((reader) => <option key={reader.id} value={reader.id}>{reader.name}</option>)}
+          {readers.map((reader) => <option key={reader.id} value={reader.id}>{reader.name}</option>)}
         </select>
         <Button type="button" disabled={version.status !== 'active' || opening.isPending}
           onClick={() => {

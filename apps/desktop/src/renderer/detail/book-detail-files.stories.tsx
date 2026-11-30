@@ -4,8 +4,8 @@ import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
 import { BookDetailFiles } from './book-detail-files.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
-import { desktopConfigAtom } from '../shell/local-config-state.js';
 import type { LibraryEntry } from '../api/queries.js';
+import type { ReaderProfile } from '../../shared/ipc.js';
 
 const book: LibraryEntry = {
   id: 'book-1',
@@ -29,18 +29,14 @@ const second = {
 };
 const queryClient = new QueryClient();
 const store = createStore();
-store.set(desktopConfigAtom, {
-  connection: { url: '', tokenConfigured: false },
-  mappings: {},
-  readers: [{ id: 'reader-1', name: 'Sample reader', mode: 'system', args: [], isDefault: true }],
-});
+const readers: Array<ReaderProfile> = [{ id: 'reader-1', name: 'Sample reader', mode: 'system', args: [], isDefault: true }];
 activateBookSelection(store, 'http://storybook.invalid', book.id);
 activateBookVersion(store, 'http://storybook.invalid', book.id, first.versionId);
 
 const meta = {
   title: 'Library/Book detail/Files and reader',
   component: BookDetailFiles,
-  args: { origin: 'http://storybook.invalid', connected: false, book, version: first, versions: [first, second] },
+  args: { origin: 'http://storybook.invalid', connected: false, book, version: first, versions: [first, second], readers },
   decorators: [(Story: () => ReactNode) => (
     <QueryClientProvider client={queryClient}>
       <Provider store={store}><Story /></Provider>
