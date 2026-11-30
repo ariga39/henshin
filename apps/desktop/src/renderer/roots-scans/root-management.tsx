@@ -1,37 +1,36 @@
-import { useAtom } from 'jotai';
+import { useForm, useStore } from '@tanstack/react-form';
+import { useIsMutating } from '@tanstack/react-query';
+import { useAtom, useStore as useJotaiStore } from 'jotai';
+import { useLayoutEffect, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { errorAtom } from '../shell/shell-state.js';
-import { newRootDraftAtom, rootEditDraftAtom, rootEditPatch } from './root-state.js';
-import { useRootMutation, useRoots } from '../api/roots.js';
+import { advanceRootEditDraft, newRootDraftAtom, rootEditDraftAtom, rootEditPatch, sameRootFormValues } from './root-state.js';
+import type { NewRootDraft, RootEditDraft, RootEditPatch } from './root-state.js';
+import { rootsMutationKey, useRootMutation, useRoots } from '../api/roots.js';
 import type { Root } from '../api/queries.js';
 
 const splitExclusions = (value: string) => value.split(',').map((item) => item.trim()).filter(Boolean);
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
+const emptyRootDraft: NewRootDraft = { label: '', serverPath: '', exclusions: '' };
 
 export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }) {
-  const [newRoot, setNewRoot] = useAtom(newRootDraftAtom);
   const [rootEdit, setRootEdit] = useAtom(rootEditDraftAtom);
   const [, setError] = useAtom(errorAtom);
   const rootsQuery = useRoots(serverOrigin);
   const roots = rootsQuery.data ?? [];
   const rootMutation = useRootMutation(serverOrigin);
-  const addRoot = () => rootMutation.mutate({
-    method: 'POST',
-    completion: { kind: 'add', draft: newRoot },
-    body: {
-      label: newRoot.label,
-      serverPath: newRoot.serverPath,
-      exclusions: splitExclusions(newRoot.exclusions),
-    },
-  });
-  const editRoot = () => {
-    if (!rootEdit) { return; }
-    rootMutation.mutate({ id: rootEdit.id, method: 'PATCH', body: rootEditPatch(rootEdit), completion: { kind: 'edit', draft: rootEdit } });
+  const rootWritePending = useIsMutating({ mutationKey: rootsMutationKey(serverOrigin), exact: true }) > 0;
+
+  const removeRoot = (root: Root) => {
+    if (!rootWritePending) { rootMutation.mutate({ id: root.id, method: 'DELETE', completion: { kind: 'remove' } }); }
   };
-  const removeRoot = (root: Root) => rootMutation.mutate({ id: root.id, method: 'DELETE', completion: { kind: 'remove' } });
+  const startEditing = (root: Root) => {
+    const baseline = { label: root.label, serverPath: root.serverPath, exclusions: root.exclusions.join(', ') };
+    setRootEdit({ id: root.id, baseline, values: baseline });
+  };
 
   return <>
     <Card className="mb-[18px]">
@@ -45,45 +44,149 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
           <div className="flex flex-wrap items-center gap-[10px]">
             <strong>{root.label}</strong>
             <span className="text-xs leading-[normal] text-muted-foreground">{root.serverPath}</span>
-            <Button type="button" variant="outline" disabled={rootMutation.isPending} onClick={() => setRootEdit({ id: root.id, label: root.label, serverPath: root.serverPath, originalServerPath: root.serverPath, exclusions: root.exclusions.join(', ') })}>Edit</Button>
+            <Button type="button" variant="outline" disabled={rootWritePending} onClick={() => startEditing(root)}>Edit</Button>
             <Button type="button" variant="destructive" onClick={() => {
               if (confirm(`Remove root “${root.label}” from Henshin? Files are not changed.`)) {
                 setError('');
                 removeRoot(root);
               }
-            }} disabled={rootMutation.isPending}>Remove</Button>
+            }} disabled={rootWritePending}>Remove</Button>
           </div>
           <div className="text-xs leading-[normal] text-muted-foreground">Exclusions: {root.exclusions.join(', ') || 'None'}</div>
-          {rootEdit?.id === root.id && <div className="flex flex-wrap gap-3">
-            <Field label="Label" value={rootEdit.label} set={(label) => setRootEdit({ ...rootEdit, label })} disabled={rootMutation.isPending} />
-            <Field label="Server path" value={rootEdit.serverPath} set={(serverPath) => setRootEdit({ ...rootEdit, serverPath })} disabled={rootMutation.isPending} />
-            <Field label="Excluded folders (comma separated)" value={rootEdit.exclusions} set={(exclusions) => setRootEdit({ ...rootEdit, exclusions })} disabled={rootMutation.isPending} />
-            <p className="w-full text-xs leading-[normal] text-muted-foreground">Change this only when the same collection moves to a new path. To use a different collection, add it as a new root.</p>
-            <div className="flex flex-wrap items-center gap-[10px]">
-              <Button type="button" disabled={rootMutation.isPending} onClick={() => { setError(''); editRoot(); }}>Save changes</Button>
-              <Button type="button" variant="outline" onClick={() => setRootEdit(null)}>Cancel</Button>
-            </div>
-          </div>}
+          {rootEdit?.id === root.id && <EditRootForm
+            key={rootEdit.id}
+            draft={rootEdit}
+            rootWritePending={rootWritePending}
+            onCancel={() => setRootEdit(null)}
+            onSubmit={async (draft, body) => {
+              setError('');
+              await rootMutation.mutateAsync({
+                id: draft.id,
+                method: 'PATCH',
+                body,
+                completion: { kind: 'edit', draft },
+              });
+            }}
+          />}
         </div>)}
       </CardContent>
     </Card>
     <Card>
       <CardHeader><CardTitle>Add a server root</CardTitle></CardHeader>
       <CardContent>
-        <div className="flex flex-wrap gap-3">
-          <Field label="Label" value={newRoot.label} set={(label) => setNewRoot({ ...newRoot, label })} disabled={rootMutation.isPending} />
-          <Field label="Server path" value={newRoot.serverPath} set={(serverPath) => setNewRoot({ ...newRoot, serverPath })} disabled={rootMutation.isPending} />
-          <Field label="Excluded folders (comma separated)" value={newRoot.exclusions} set={(exclusions) => setNewRoot({ ...newRoot, exclusions })} disabled={rootMutation.isPending} />
-        </div>
-        <Button type="button" disabled={rootMutation.isPending} onClick={() => { setError(''); addRoot(); }}>Add root</Button>
+        <AddRootForm rootWritePending={rootWritePending} onSubmit={async (draft) => {
+          setError('');
+          await rootMutation.mutateAsync({
+            method: 'POST',
+            completion: { kind: 'add', draft },
+            body: { label: draft.label, serverPath: draft.serverPath, exclusions: splitExclusions(draft.exclusions) },
+          });
+        }} />
       </CardContent>
     </Card>
   </>;
 }
 
-function Field({ label, value, set, disabled }: { label: string; value: string; set: (value: string) => void; disabled: boolean }) {
+function AddRootForm({ rootWritePending, onSubmit }: { rootWritePending: boolean; onSubmit: (draft: NewRootDraft) => Promise<void> }) {
+  const [draft, setDraft] = useAtom(newRootDraftAtom);
+  const store = useJotaiStore();
+  const form = useForm({
+    defaultValues: draft,
+    listeners: { onChange: ({ formApi }) => setDraft(formApi.state.values) },
+    onSubmit: async ({ value }) => {
+      try {
+        await onSubmit(value);
+        if (sameRootFormValues(store.get(newRootDraftAtom), value)) {
+          store.set(newRootDraftAtom, emptyRootDraft);
+          form.reset(emptyRootDraft);
+        }
+      } catch {
+        // The mutation error handler shows the server message and keeps the draft available.
+      }
+    },
+  });
+  const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
+
+  return <form onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); if (!rootWritePending) { void form.handleSubmit(); } }}>
+    <div className="flex flex-wrap gap-3">
+      <form.Field name="label">
+        {(field) => <Field label="Label" value={field.state.value} set={field.handleChange} />}
+      </form.Field>
+      <form.Field name="serverPath">
+        {(field) => <Field label="Server path" value={field.state.value} set={field.handleChange} />}
+      </form.Field>
+      <form.Field name="exclusions">
+        {(field) => <Field label="Excluded folders (comma separated)" value={field.state.value} set={field.handleChange} />}
+      </form.Field>
+    </div>
+    <Button type="submit" disabled={isSubmitting || rootWritePending}>Add root</Button>
+  </form>;
+}
+
+function EditRootForm({
+  draft,
+  rootWritePending,
+  onCancel,
+  onSubmit,
+}: {
+  draft: RootEditDraft;
+  rootWritePending: boolean;
+  onCancel: () => void;
+  onSubmit: (draft: RootEditDraft, body: RootEditPatch) => Promise<void>;
+}) {
+  const [, setDraft] = useAtom(rootEditDraftAtom);
+  const store = useJotaiStore();
+  const appliedBaseline = useRef(draft.baseline);
+  const form = useForm({
+    defaultValues: draft.baseline,
+    listeners: { onChange: ({ formApi }) => setDraft({ ...draft, values: formApi.state.values }) },
+    onSubmit: async ({ value, formApi }) => {
+      const submitted = { ...draft, values: value };
+      try {
+        await onSubmit(submitted, rootEditPatch(value, formApi.state.fieldMeta));
+        const current = store.get(rootEditDraftAtom);
+        const advanced = advanceRootEditDraft(current, submitted);
+        if (advanced !== current) { store.set(rootEditDraftAtom, advanced); }
+      } catch {
+        // The mutation error handler shows the server message and keeps the draft available.
+      }
+    },
+  });
+  const values = useStore(form.baseStore, (state) => state.values);
+  const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
+  const isDirty = useStore(form.store, (state) => state.isDirty);
+
+  useLayoutEffect(() => {
+    if (!sameRootFormValues(appliedBaseline.current, draft.baseline)) {
+      appliedBaseline.current = draft.baseline;
+      form.reset(draft.baseline);
+    }
+    if (form.state.values.label !== draft.values.label) { form.setFieldValue('label', draft.values.label); }
+    if (form.state.values.serverPath !== draft.values.serverPath) { form.setFieldValue('serverPath', draft.values.serverPath); }
+    if (form.state.values.exclusions !== draft.values.exclusions) { form.setFieldValue('exclusions', draft.values.exclusions); }
+  }, [draft, form, values]);
+
+  return <form className="flex flex-wrap gap-3" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); if (!rootWritePending) { void form.handleSubmit(); } }}>
+    <form.Field name="label">
+      {(field) => <Field label="Label" value={field.state.value} set={field.handleChange} />}
+    </form.Field>
+    <form.Field name="serverPath">
+      {(field) => <Field label="Server path" value={field.state.value} set={field.handleChange} />}
+    </form.Field>
+    <form.Field name="exclusions">
+      {(field) => <Field label="Excluded folders (comma separated)" value={field.state.value} set={field.handleChange} />}
+    </form.Field>
+    <p className="w-full text-xs leading-[normal] text-muted-foreground">Change this only when the same collection moves to a new path. To use a different collection, add it as a new root.</p>
+    <div className="flex flex-wrap items-center gap-[10px]">
+      <Button type="submit" disabled={isSubmitting || rootWritePending || !isDirty}>Save changes</Button>
+      <Button type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+    </div>
+  </form>;
+}
+
+function Field({ label, value, set }: { label: string; value: string; set: (value: string) => void }) {
   return <Label className="my-3 flex min-w-[200px] flex-1 flex-col gap-1.5">
     <span>{label}</span>
-    <Input className="rounded-lg bg-white px-[10px] py-[10px]" type="text" value={value} disabled={disabled} onChange={(event) => set(event.target.value)} />
+    <Input className="rounded-lg bg-white px-[10px] py-[10px]" type="text" value={value} onChange={(event) => set(event.target.value)} />
   </Label>;
 }

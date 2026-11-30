@@ -40,7 +40,11 @@ function QueryFixture({ children, scenario }: PropsWithChildren<{ scenario: stri
     const store = createStore();
     store.set(newRootDraftAtom, { label: '', serverPath: '', exclusions: '' });
     store.set(rootEditDraftAtom, scenario === 'Editing offline root'
-      ? { id: sampleRoot.id, label: 'Comics at home', serverPath: sampleRoot.serverPath, originalServerPath: sampleRoot.serverPath, exclusions: '.incoming, extras' }
+      ? {
+        id: sampleRoot.id,
+        baseline: { label: sampleRoot.label, serverPath: sampleRoot.serverPath, exclusions: '.incoming, extras' },
+        values: { label: 'Comics at home', serverPath: sampleRoot.serverPath, exclusions: '.incoming, extras' },
+      }
       : null);
     const roots = scenario === 'Empty' ? [] : [sampleRoot];
     const scans = scenario === 'Failed scan' ? [failedScan] : [runningScan];
