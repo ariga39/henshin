@@ -5,6 +5,7 @@ import type { PropsWithChildren } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import { noticeAtom, errorAtom } from '../shell/shell-state.js';
@@ -223,14 +224,13 @@ export function ReaderSettings({ className }: { className?: string }) {
         </form.Field>
         <form.Field name="reader.mode">
           {(field) => <Field label="Mode">
-            <select
-              className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"
-              value={field.state.value}
-              onChange={(event) => field.handleChange(event.target.value === 'system' ? 'system' : 'executable')}
-            >
-              <option value="executable">Executable</option>
-              <option value="system">System default app</option>
-            </select>
+            <Select value={field.state.value} onValueChange={(value) => field.handleChange(value === 'system' ? 'system' : 'executable')}>
+              <SelectTrigger aria-label="Mode"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="executable">Executable</SelectItem>
+                <SelectItem value="system">System default app</SelectItem>
+              </SelectContent>
+            </Select>
           </Field>}
         </form.Field>
       </div>

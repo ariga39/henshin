@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Decorator, Meta, StoryObj } from '@storybook/react';
+import { expect, userEvent, within } from 'storybook/test';
 import { createStore, Provider } from 'jotai';
 import { useMemo } from 'react';
 import type { PropsWithChildren } from 'react';
@@ -123,6 +124,16 @@ export const Connection: Story = {
 };
 export const GalleryPreferencesAndCredentials: Story = {
   render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin={origin} connected /></div>,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const site = canvas.getByRole('combobox', { name: 'Default site' });
+    await userEvent.click(site);
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'exhentai.org' }));
+    await expect(site).toHaveTextContent('exhentai.org');
+    await userEvent.click(site);
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'e-hentai.org' }));
+    await expect(site).toHaveTextContent('e-hentai.org');
+  },
 };
 export const GalleryPreferencesLoading: Story = {
   name: 'Gallery preferences loading',
@@ -142,6 +153,18 @@ export const GalleryPreferencesMalformedURL: Story = {
 };
 export const Reader: Story = {
   render: () => <div className="pt-6"><ReaderSettings /></div>,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const mode = canvas.getByRole('combobox', { name: 'Mode' });
+    await expect(mode).toHaveTextContent('Executable');
+    await userEvent.click(mode);
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'System default app' }));
+    await expect(mode).toHaveTextContent('System default app');
+    await expect(canvas.queryByLabelText('Executable path')).not.toBeInTheDocument();
+    await userEvent.click(mode);
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'Executable' }));
+    await expect(canvas.getByLabelText('Executable path')).toBeVisible();
+  },
 };
 export const Mapping: Story = {
   render: () => <div className="pt-6"><RootMappings /></div>,

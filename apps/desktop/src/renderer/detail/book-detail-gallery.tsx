@@ -5,6 +5,7 @@ import { Badge } from '../../components/ui/badge.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select.js';
 import { useEhJob } from '../api/eh-jobs.js';
 import { detailBusyAtom, detailBusyScope, bookDetailLookupQueryAtom, lookupSessionAtom } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
@@ -112,12 +113,14 @@ export function BookDetailGallery({ origin, connected, book, version, versions, 
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="detail-lookup-site">Site for this search</Label>
-        <select id="detail-lookup-site" className="[font:inherit]" value={site}
-          onChange={(event) => setSite(event.target.value === 'e-hentai.org' || event.target.value === 'exhentai.org' ? event.target.value : '')}>
-          <option value="">Use server preference ({settings.data?.site ?? 'e-hentai.org'})</option>
-          <option value="e-hentai.org">e-hentai.org</option>
-          <option value="exhentai.org">exhentai.org</option>
-        </select>
+        <Select value={site || 'server-default'} onValueChange={(value) => setSite(value === 'server-default' ? '' : value === 'exhentai.org' ? 'exhentai.org' : 'e-hentai.org')}>
+          <SelectTrigger id="detail-lookup-site" aria-label="Site for this search"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="server-default">Use server preference ({settings.data?.site ?? 'e-hentai.org'})</SelectItem>
+            <SelectItem value="e-hentai.org">e-hentai.org</SelectItem>
+            <SelectItem value="exhentai.org">exhentai.org</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" disabled={busy} onClick={() => search('auto')}>

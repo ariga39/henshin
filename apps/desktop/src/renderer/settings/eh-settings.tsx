@@ -6,6 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import type { EhSettingsValues } from '../domain/library-state.js';
 import type { EhSettings as EhSettingsData } from '../api/queries.js';
 import { ehDefaults, ehDirtyValues, ehDraftAtom, ehSettingFields, resetEhDraftForOrigin, shouldResetEhSettingField } from './eh-settings-state.js';
@@ -145,18 +146,20 @@ export function EhSettings({ serverOrigin, connected }: { serverOrigin: string; 
       {connected && settingsQuery.isPending && <p role="status" className="text-sm text-stone-500">Loading lookup settings…</p>}
       {connected && settingsQuery.isError && <p role="alert" className="text-sm text-destructive">Could not load lookup settings: {errorMessage(settingsQuery.error)}</p>}
       <Field label="Default site">
-        <select
-          className="h-10 rounded-md border border-stone-300 bg-white px-3 text-sm"
+        <Select
           disabled={!preferencesReady}
           value={settings.site}
-          onChange={(event) => {
-            const site = event.target.value === 'exhentai.org' ? 'exhentai.org' : 'e-hentai.org';
+          onValueChange={(value) => {
+            const site = value === 'exhentai.org' ? 'exhentai.org' : 'e-hentai.org';
             change('site', site, () => form.setFieldValue('site', site));
           }}
         >
-          <option value="e-hentai.org">e-hentai.org</option>
-          <option value="exhentai.org">exhentai.org</option>
-        </select>
+          <SelectTrigger aria-label="Default site"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="e-hentai.org">e-hentai.org</SelectItem>
+            <SelectItem value="exhentai.org">exhentai.org</SelectItem>
+          </SelectContent>
+        </Select>
       </Field>
       <Field label="Preferred language">
         <Input disabled={!preferencesReady} value={settings.language} onChange={(event) => change('language', event.target.value, () => form.setFieldValue('language', event.target.value))} placeholder="Any language" />

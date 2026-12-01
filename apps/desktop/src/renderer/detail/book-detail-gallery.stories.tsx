@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createStore, Provider } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
+import { expect, userEvent, within } from 'storybook/test';
 import { BookDetailGallery } from './book-detail-gallery.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { lookupSessionAtom } from './book-detail-state.js';
@@ -68,7 +69,18 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const AutoMatchedWithAlternatives: Story = {};
+export const AutoMatchedWithAlternatives: Story = {
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const site = canvas.getByRole('combobox', { name: 'Site for this search' });
+    await userEvent.click(site);
+    await userEvent.click(await within(document.body).findByRole('option', { name: 'exhentai.org' }));
+    await expect(site).toHaveTextContent('exhentai.org');
+    await userEvent.click(site);
+    await userEvent.click(await within(document.body).findByRole('option', { name: /Use server preference/ }));
+    await expect(site).toHaveTextContent(/Use server preference/);
+  },
+};
 export const Unbound: Story = {
   args: {
     version: { ...version, ehGid: undefined, ehToken: undefined, ehBindSource: null },
