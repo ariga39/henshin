@@ -3,6 +3,7 @@ import { addLibraryTagFilter } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Popover, PopoverAnchor, PopoverContent } from '../../components/ui/popover.js';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../components/ui/select.js';
 import { useTagSuggestions } from '../api/books.js';
 import { isComposingEnter } from '../domain/library-state.js';
 import { displayedSuggestions, keepSuggestionVisible, nextSuggestionIndex } from './library-tag-filter-state.js';
@@ -87,9 +88,10 @@ export function LibraryTagFilter({ serverOrigin, connected, search, onChange }: 
   };
 
   return <div className="mb-[10px] flex items-center gap-2">
-    <select className="[font:inherit]" aria-label="Tag filter mode" value={tagMode} onChange={(event) => setTagMode(event.target.value === 'exclude' ? 'exclude' : 'include')}>
-      <option value="include">Include all</option><option value="exclude">Exclude</option>
-    </select>
+    <Select value={tagMode} onValueChange={(value) => setTagMode(value === 'exclude' ? 'exclude' : 'include')}>
+      <SelectTrigger aria-label="Tag filter mode" className="h-9 w-auto min-w-28"><SelectValue /></SelectTrigger>
+      <SelectContent><SelectItem value="include">Include all</SelectItem><SelectItem value="exclude">Exclude</SelectItem></SelectContent>
+    </Select>
     <Popover open={popupOpen} onOpenChange={changePopoverOpen}>
       <PopoverAnchor asChild>
         <Input className="min-w-[180px] flex-1" role="combobox" aria-autocomplete="list" aria-expanded={popoverOpen && !composing}
