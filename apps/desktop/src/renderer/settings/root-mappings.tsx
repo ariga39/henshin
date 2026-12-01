@@ -1,5 +1,5 @@
-import { useMutation } from '@tanstack/react-query';
 import { useAtomValue, useSetAtom } from 'jotai';
+import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
@@ -12,20 +12,24 @@ export function RootMappings() {
   const setNotice = useSetAtom(noticeAtom);
   const config = useAtomValue(desktopConfigAtom);
   const setConfig = useSetAtom(desktopConfigAtom);
+  const [saving, setSaving] = useState(false);
   const origin = getServerOrigin(config.connection.url);
   const connected = Boolean(origin && config.connection.tokenConfigured);
   const rootsQuery = useRoots(origin, connected);
   const roots = rootsQuery.data ?? [];
 
-  const saveMapping = useMutation({
-    mutationFn: ({ rootId, folder }: { rootId: string; folder: string }) =>
-      window.henshin.mapRoot(rootId, folder),
-    onSuccess: (mappings) => {
+  const saveMapping = async (rootId: string, folder: string) => {
+    setSaving(true);
+    try {
+      const mappings = await window.henshin.mapRoot(rootId, folder);
       setConfig((current) => ({ ...current, mappings }));
       setNotice('Local folder mapping saved on this device.');
-    },
-    onError: (cause) => setError(errorMessage(cause)),
-  });
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const chooseFolder = async (rootId: string) => {
     setError('');
@@ -33,10 +37,10 @@ export function RootMappings() {
     try {
       const folder = await window.henshin.chooseDirectory();
       if (folder) {
-        await saveMapping.mutateAsync({ rootId, folder });
+        await saveMapping(rootId, folder);
       }
-    } catch {
-      // The mutation reports failures through the shared error notice.
+    } catch (error) {
+      setError(errorMessage(error));
     }
   };
 
@@ -76,7 +80,7 @@ export function RootMappings() {
               </span>
               <Button
                 variant="outline"
-                disabled={saveMapping.isPending}
+                disabled={saving}
                 onClick={() => void chooseFolder(root.id)}
               >
                 Choose local folder

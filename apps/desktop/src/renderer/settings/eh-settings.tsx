@@ -1,6 +1,5 @@
 import { useForm, useStore } from '@tanstack/react-form';
-import { useIsMutating } from '@tanstack/react-query';
-import { ehSettingsSaveMutationKey, useSaveEhSettings, useEhSettings } from '../api/gallery.js';
+import { useSaveEhSettings, useEhSettings } from '../api/gallery.js';
 import { useAtom } from 'jotai';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -37,8 +36,7 @@ export function EhSettings({
   const settingsQuery = useEhSettings(origin, connected);
   const pendingCookie = useRef<string | null>(null);
   const saveSettings = useSaveEhSettings(origin, pendingCookie);
-  const pendingSaves = useIsMutating({ mutationKey: ehSettingsSaveMutationKey(origin) });
-  const savePending = saveSettings.isPending || pendingSaves > 0;
+  const savePending = saveSettings.isPending;
   const [draft, setDraft] = useAtom(ehDraftAtom);
   const [cookie, setCookie] = useState('');
   const [message, setMessage] = useState('');
@@ -147,10 +145,10 @@ export function EhSettings({
     const requestGeneration = generation.current;
     const submittedCookie = cookie;
     const dirty = dirtyValuesFromForm();
+    const hasCookie = !clearCredentials && Boolean(cookie);
     const body: Partial<EhSettingsValues> & { clearCredentials?: true } = clearCredentials
       ? { clearCredentials: true }
       : { ...dirty };
-    const hasCookie = !clearCredentials && Boolean(cookie);
     setMessage('');
     if (!clearCredentials && Object.keys(body).length === 0 && !hasCookie) {
       setMessage('No settings changes to save.');

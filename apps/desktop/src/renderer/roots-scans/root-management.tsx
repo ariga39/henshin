@@ -1,12 +1,11 @@
 import { useForm, useStore } from '@tanstack/react-form';
-import { useIsMutating } from '@tanstack/react-query';
 import { useAtom, useStore as useJotaiStore } from 'jotai';
 import { useLayoutEffect, useRef } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
-import { errorAtom } from '../shell/shell-state.js';
+import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import {
   advanceRootEditDraft,
   newRootDraftAtom,
@@ -15,7 +14,7 @@ import {
   sameRootFormValues,
 } from './root-state.js';
 import type { NewRootDraft, RootEditDraft, RootEditPatch } from './root-state.js';
-import { rootsMutationKey, useRootMutation, useRoots } from '../api/roots.js';
+import { useRootMutation, useRoots } from '../api/roots.js';
 import type { Root } from '../api/queries.js';
 
 const splitExclusions = (value: string) =>
@@ -29,15 +28,29 @@ const emptyRootDraft: NewRootDraft = { label: '', serverPath: '', exclusions: ''
 export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }) {
   const [rootEdit, setRootEdit] = useAtom(rootEditDraftAtom);
   const [, setError] = useAtom(errorAtom);
+  const [, setNotice] = useAtom(noticeAtom);
   const rootsQuery = useRoots(serverOrigin);
   const roots = rootsQuery.data ?? [];
   const rootMutation = useRootMutation(serverOrigin);
-  const rootWritePending =
-    useIsMutating({ mutationKey: rootsMutationKey(serverOrigin), exact: true }) > 0;
+  const rootWritePending = rootMutation.isPending;
 
+  const writeRoot = async (
+    variables: { id?: string; method: 'POST' | 'PATCH' | 'DELETE'; body?: unknown },
+    notice?: string,
+  ) => {
+    try {
+      await rootMutation.mutateAsync(variables);
+      if (notice) {
+        setNotice(notice);
+      }
+    } catch (error) {
+      setError(errorMessage(error));
+      throw error;
+    }
+  };
   const removeRoot = (root: Root) => {
     if (!rootWritePending) {
-      rootMutation.mutate({ id: root.id, method: 'DELETE', completion: { kind: 'remove' } });
+      void writeRoot({ id: root.id, method: 'DELETE' }).catch(() => undefined);
     }
   };
   const startEditing = (root: Root) => {
@@ -118,12 +131,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
                   onCancel={() => setRootEdit(null)}
                   onSubmit={async (draft, body) => {
                     setError('');
-                    await rootMutation.mutateAsync({
-                      id: draft.id,
-                      method: 'PATCH',
-                      body,
-                      completion: { kind: 'edit', draft },
-                    });
+                    await writeRoot({ id: draft.id, method: 'PATCH', body }, 'Root updated.');
                   }}
                 />
               )}
@@ -140,15 +148,17 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
             rootWritePending={rootWritePending}
             onSubmit={async (draft) => {
               setError('');
-              await rootMutation.mutateAsync({
-                method: 'POST',
-                completion: { kind: 'add', draft },
-                body: {
-                  label: draft.label,
-                  serverPath: draft.serverPath,
-                  exclusions: splitExclusions(draft.exclusions),
+              await writeRoot(
+                {
+                  method: 'POST',
+                  body: {
+                    label: draft.label,
+                    serverPath: draft.serverPath,
+                    exclusions: splitExclusions(draft.exclusions),
+                  },
                 },
-              });
+                'Root added.',
+              );
             }}
           />
         </CardContent>

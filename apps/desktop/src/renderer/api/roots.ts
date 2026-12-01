@@ -1,11 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useStore } from 'jotai';
+import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { rootsQueryOptions, scansQueryOptions } from './queries.js';
 import type { Root } from './queries.js';
-import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-import type { NewRootDraft, RootEditDraft } from '../roots-scans/root-state.js';
-
-export { rootsQueryOptions, scansQueryOptions } from './queries.js';
 
 export const rootsMutationKey = (origin: string) =>
   ['server', origin, 'roots', 'mutation'] as const;
@@ -24,48 +19,34 @@ export function useScans(origin: string, enabled = Boolean(origin), pollWhileRun
   });
 }
 
+type RootMutationVariables = {
+  id?: string;
+  method: 'POST' | 'PATCH' | 'DELETE';
+  body?: unknown;
+};
+
 export function useRootMutation(origin: string) {
   const client = useQueryClient();
-  const store = useStore();
-  type Variables = {
-    id?: string;
-    method: 'POST' | 'PATCH' | 'DELETE';
-    body?: unknown;
-    completion:
-      | { kind: 'add'; draft: NewRootDraft }
-      | { kind: 'edit'; draft: RootEditDraft }
-      | { kind: 'remove' };
-  };
-  return useMutation({
+  const mutation = useMutation({
     mutationKey: rootsMutationKey(origin),
-    mutationFn: ({ id, method, body }: Variables) =>
+    mutationFn: ({ id, method, body }: RootMutationVariables) =>
       window.henshin.request(
         id ? `/api/roots/${encodeURIComponent(id)}` : '/api/roots',
         method,
         body,
       ),
-    onSuccess: async (_result, variables) => {
-      await client.invalidateQueries({ queryKey: rootsQueryOptions(origin).queryKey });
-      if (variables.completion.kind === 'add') {
-        store.set(noticeAtom, 'Root added.');
-      } else if (variables.completion.kind === 'edit') {
-        store.set(noticeAtom, 'Root updated.');
-      }
-    },
-    onError: (cause) =>
-      store.set(errorAtom, cause instanceof Error ? cause.message : String(cause)),
+    onSuccess: () => client.invalidateQueries({ queryKey: rootsQueryOptions(origin).queryKey }),
   });
+  const activeMutations = useIsMutating({ mutationKey: rootsMutationKey(origin), exact: true }) > 0;
+  return { ...mutation, isPending: mutation.isPending || activeMutations };
 }
 
 export function useStartScan(origin: string) {
   const client = useQueryClient();
-  const store = useStore();
   return useMutation({
     mutationFn: (root: Root) =>
       window.henshin.request(`/api/roots/${encodeURIComponent(root.id)}/scan`, 'POST'),
     onSuccess: () => client.invalidateQueries({ queryKey: scansQueryOptions(origin).queryKey }),
-    onError: (cause) =>
-      store.set(errorAtom, cause instanceof Error ? cause.message : String(cause)),
   });
 }
 

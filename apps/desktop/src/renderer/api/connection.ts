@@ -1,6 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ehSettingsQueryOptions } from './queries.js';
-import { rootsQueryOptions } from './queries.js';
+import { ehSettingsQueryOptions, rootsQueryOptions } from './queries.js';
 
 export function useServerCache() {
   const client = useQueryClient();

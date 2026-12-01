@@ -1,6 +1,5 @@
 import { useForm, useStore } from '@tanstack/react-form';
-import { useMutation } from '@tanstack/react-query';
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -70,49 +69,64 @@ export function ReaderSettingsProvider({ children }: PropsWithChildren) {
   const setConfig = useSetAtom(desktopConfigAtom);
   const [formDefaultValues, setFormDefaultValues] = useState(() => createNewReaderValues(false));
   const [message, setMessage] = useState('');
+  const [saving, setSaving] = useState(false);
   const initialized = useRef(false);
   const submitReader = useRef<(value: ReaderFormValues) => Promise<void>>(async () => {});
 
   const form = useReaderForm(formDefaultValues, (value) => submitReader.current(value), setMessage);
 
-  const resetForm = (values: ReaderFormValues) => {
-    form.update({ ...form.options, defaultValues: values });
-    setFormDefaultValues(values);
-    form.reset(values);
-  };
+  const resetForm = useCallback(
+    (values: ReaderFormValues) => {
+      form.update({ ...form.options, defaultValues: values });
+      setFormDefaultValues(values);
+      form.reset(values);
+    },
+    [form],
+  );
 
-  const rebaseDefault = (isDefault: boolean) => {
-    const currentDefaults = formDefaultValues;
-    const nextDefaults = { ...currentDefaults, reader: { ...currentDefaults.reader, isDefault } };
-    form.update({ ...form.options, defaultValues: nextDefaults });
-    setFormDefaultValues(nextDefaults);
-    form.setFieldValue('reader.isDefault', isDefault, { dontUpdateMeta: true });
-    form.setFieldMeta('reader.isDefault', (meta) => ({ ...meta, isDirty: false }));
-  };
+  const rebaseDefault = useCallback(
+    (isDefault: boolean) => {
+      const nextDefaults = {
+        ...formDefaultValues,
+        reader: { ...formDefaultValues.reader, isDefault },
+      };
+      form.update({ ...form.options, defaultValues: nextDefaults });
+      setFormDefaultValues(nextDefaults);
+      form.setFieldValue('reader.isDefault', isDefault, { dontUpdateMeta: true });
+      form.setFieldMeta('reader.isDefault', (meta) => ({ ...meta, isDirty: false }));
+    },
+    [form, formDefaultValues],
+  );
 
-  const saveMutation = useMutation({
-    mutationFn: ({ readers }: ReaderListWrite) => window.henshin.saveReaders(readers),
-    onSuccess: (readers, write) => {
-      setConfig((current) => ({ ...current, readers }));
-      const result = reconcileReaderFormAfterListWrite(
-        form.state.values,
-        form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
-        write,
-      );
-      if (result.resetBaseline) {
-        resetForm(result.values);
-      } else if (result.rebaseDefault) {
-        rebaseDefault(result.values.reader.isDefault);
+  const saveReaders = useCallback(
+    async (write: ReaderListWrite) => {
+      setSaving(true);
+      try {
+        const readers = await window.henshin.saveReaders(write.readers);
+        setConfig((current) => ({ ...current, readers }));
+        const result = reconcileReaderFormAfterListWrite(
+          form.state.values,
+          form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
+          write,
+        );
+        if (result.resetBaseline) {
+          resetForm(result.values);
+        } else if (result.rebaseDefault) {
+          rebaseDefault(result.values.reader.isDefault);
+        }
+        setNotice('Reader settings saved on this device.');
+        setMessage(write.deletedReaderId ? 'Reader deleted.' : 'Reader saved.');
+      } catch (error) {
+        const messageText = errorMessage(error);
+        setError(messageText);
+        setMessage(messageText);
+        throw error;
+      } finally {
+        setSaving(false);
       }
-      setNotice('Reader settings saved on this device.');
-      setMessage(write.deletedReaderId ? 'Reader deleted.' : 'Reader saved.');
     },
-    onError: (cause) => {
-      const messageText = errorMessage(cause);
-      setError(messageText);
-      setMessage(messageText);
-    },
-  });
+    [form, rebaseDefault, resetForm, setConfig, setError, setNotice],
+  );
 
   useEffect(() => {
     submitReader.current = async (value) => {
@@ -123,17 +137,17 @@ export function ReaderSettingsProvider({ children }: PropsWithChildren) {
       };
       setMessage('');
       try {
-        await saveMutation.mutateAsync({
+        await saveReaders({
           readers: upsertReaderProfile(config.readers, saved),
           submittedDraft: value,
           submittedDefaultDirty: form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
           action: 'form',
         });
       } catch {
-        // The mutation error handler displays the error and leaves the form values untouched.
+        // The save handler displays the error and leaves the form values untouched.
       }
     };
-  }, [config.readers, form, saveMutation]);
+  }, [config.readers, form, saveReaders]);
 
   useEffect(() => {
     if (configStatus !== 'ready' || initialized.current) {
@@ -155,13 +169,13 @@ export function ReaderSettingsProvider({ children }: PropsWithChildren) {
     action: 'default' | 'delete',
     deletedReaderId?: string,
   ) => {
-    saveMutation.mutate({
+    void saveReaders({
       readers,
       deletedReaderId,
       submittedDraft: form.state.values,
       submittedDefaultDirty: form.getFieldMeta('reader.isDefault')?.isDirty ?? false,
       action,
-    });
+    }).catch(() => undefined);
   };
 
   const addReader = () => {
@@ -190,7 +204,7 @@ export function ReaderSettingsProvider({ children }: PropsWithChildren) {
       value={{
         form,
         readers: config.readers,
-        pending: saveMutation.isPending || configStatus !== 'ready',
+        pending: saving || configStatus !== 'ready',
         message,
         addReader,
         editReader,

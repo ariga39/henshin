@@ -6,7 +6,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { entriesQueryKey } from '../domain/query-options.js';
+import { entriesQueryKey } from '../api/queries.js';
 import { libraryQuery } from '../domain/library-state.js';
 import { addLibraryTagFilter } from './library-browse-state.js';
 import {

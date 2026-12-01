@@ -1,33 +1,18 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useStore } from 'jotai';
-import { attachVersionPath } from '../../shared/versions.js';
+import type { QueryClient } from '@tanstack/react-query';
+import { attachVersionPath, defaultVersionId } from '../../shared/versions.js';
 import {
-  entriesQueryOptions,
   entriesQueryPrefix,
-  entryDetailQueryOptions,
   entryDetailQueryKey,
+  entryDetailQueryOptions,
+  entriesQueryOptions,
   attachTargetsQueryOptions,
   tagSuggestionsQueryOptions,
   tagsQueryKey,
 } from './queries.js';
 import type { LibraryFilters } from '../domain/library-state.js';
-import type { LibraryEntry } from './queries.js';
-import {
-  bookDetailDirtyAtom,
-  bookDetailPersonalDraftAtom,
-  detailBusyScope,
-  setDetailBusy,
-} from '../detail/book-detail-state.js';
 import type { EntryPersonalFields } from '../domain/library-state.js';
-import { activateBookSelection, activateBookVersion } from '../detail/book-detail-actions.js';
-import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-
-export {
-  entriesQueryOptions,
-  entriesQueryPrefix,
-  entryDetailQueryOptions,
-  entryDetailQueryKey,
-} from './queries.js';
+import type { LibraryEntry } from './queries.js';
 
 export function useEntries(
   origin: string,
@@ -65,136 +50,135 @@ export function useAttachTargets(
   });
 }
 
-export function useSavePersonalEntry() {
-  const client = useQueryClient();
-  const store = useStore();
-  type Variables = {
-    action: { origin: string; entryId: string; isCurrent: () => boolean };
-    patch: Partial<EntryPersonalFields>;
-  };
-  return useMutation<LibraryEntry, Error, Variables>({
-    onMutate: ({ action }) =>
-      setDetailBusy(store, detailBusyScope(action.origin, action.entryId), 'save', true),
-    mutationFn: ({ action, patch }: Variables) => {
-      if (!action.isCurrent()) {
-        throw new Error('The selected book changed before its details were saved.');
-      }
-      return window.henshin.request<LibraryEntry>(
-        `/api/entries/${encodeURIComponent(action.entryId)}`,
-        'PATCH',
-        patch,
-      );
-    },
-    onSuccess: async (updated, { action }) => {
-      const detailKey = entryDetailQueryKey(action.origin, action.entryId);
-      await client.cancelQueries({ queryKey: detailKey, exact: true });
-      if (action.isCurrent()) {
-        client.setQueryData<LibraryEntry>(detailKey, (current) =>
-          current ? { ...updated, versions: current.versions } : updated,
-        );
-      } else {
-        await client.invalidateQueries({ queryKey: detailKey, exact: true });
-      }
-      if (action.isCurrent()) {
-        const saved: EntryPersonalFields = {
-          customTitle: updated.customTitle ?? '',
-          note: updated.note ?? '',
-          localTags: [...(updated.localTags ?? [])],
-          hiddenTags: [...(updated.hiddenTags ?? [])],
-        };
-        store.set(bookDetailPersonalDraftAtom, {
-          origin: action.origin,
-          entryId: action.entryId,
-          values: saved,
-          dirtyFields: [],
-        });
-        const dirty = store.get(bookDetailDirtyAtom);
-        if (dirty?.origin === action.origin && dirty.entryId === action.entryId) {
-          store.set(bookDetailDirtyAtom, { ...dirty, dirty: false });
-        }
-      }
-      await Promise.all([
-        client.invalidateQueries({ queryKey: entriesQueryPrefix(action.origin) }),
-        client.invalidateQueries({ queryKey: tagsQueryKey(action.origin) }),
-      ]);
-      if (!action.isCurrent()) {
-        return;
-      }
-      store.set(errorAtom, '');
-      store.set(noticeAtom, 'Personal details saved.');
-    },
-    onError: (cause, { action }) => {
-      if (action.isCurrent()) {
-        store.set(errorAtom, cause instanceof Error ? cause.message : String(cause));
-      }
-    },
-    onSettled: (_data, _error, { action }) =>
-      setDetailBusy(store, detailBusyScope(action.origin, action.entryId), 'save', false),
-  });
-}
-
-export function useAttachEntry() {
-  const client = useQueryClient();
-  const store = useStore();
-  type Variables = {
-    origin: string;
-    action: { entryId: string; versionId?: string; isCurrent: () => boolean };
-    targetId: string;
-    onAttached?: (sourceId: string, targetId: string) => void;
-  };
-  return useMutation<LibraryEntry, Error, Variables>({
-    onMutate: ({ origin, action }) =>
-      setDetailBusy(store, detailBusyScope(origin, action.entryId), 'attach', true),
-    mutationFn: ({ action, targetId }: Variables) => {
-      if (!action.isCurrent() || !action.versionId) {
-        throw new Error('The selected file version changed before attachment started.');
-      }
-      return window.henshin.request<LibraryEntry>(attachVersionPath(targetId), 'POST', {
-        versionId: action.versionId,
-      });
-    },
-    onSuccess: async (updated, variables) => {
-      const detailKey = entryDetailQueryKey(variables.origin, updated.id);
-      await client.cancelQueries({ queryKey: detailKey, exact: true });
-      if (variables.action.isCurrent()) {
-        client.setQueryData(detailKey, updated);
-      } else {
-        await client.invalidateQueries({ queryKey: detailKey, exact: true });
-      }
-      await Promise.all([
-        client.invalidateQueries({ queryKey: entriesQueryPrefix(variables.origin) }),
-        client.invalidateQueries({ queryKey: tagsQueryKey(variables.origin) }),
-      ]);
-      if (!variables.action.isCurrent() || !variables.action.versionId) {
-        return;
-      }
-      activateBookSelection(store, variables.origin, updated.id);
-      activateBookVersion(store, variables.origin, updated.id, variables.action.versionId);
-      variables.onAttached?.(variables.action.entryId, updated.id);
-      store.set(errorAtom, '');
-      store.set(
-        noticeAtom,
-        'Version attached. Its file and gallery details are now on the existing book.',
-      );
-    },
-    onError: (cause, variables) => {
-      if (variables.action.isCurrent()) {
-        store.set(errorAtom, cause instanceof Error ? cause.message : String(cause));
-      }
-    },
-    onSettled: (_data, _error, variables) =>
-      setDetailBusy(
-        store,
-        detailBusyScope(variables.origin, variables.action.entryId),
-        'attach',
-        false,
-      ),
-  });
-}
-
 export function useTagSuggestions(origin: string, query: string, enabled = true) {
   return useQuery({
     ...tagSuggestionsQueryOptions(origin, query),
     enabled: enabled && Boolean(origin && query.trim()),
   });
+}
+
+type SavePersonalEntryVariables = {
+  origin: string;
+  entryId: string;
+  patch: Partial<EntryPersonalFields>;
+};
+
+async function refreshEntry(client: QueryClient, origin: string, active: string, stale = '') {
+  const activeKey = entryDetailQueryKey(origin, active);
+  const staleKey = stale ? entryDetailQueryKey(origin, stale) : null;
+  await Promise.all([
+    client.cancelQueries({ queryKey: activeKey, exact: true }),
+    ...(staleKey ? [client.cancelQueries({ queryKey: staleKey, exact: true })] : []),
+  ]);
+  await Promise.all([
+    client.invalidateQueries({ queryKey: activeKey, exact: true, refetchType: 'active' }),
+    client.invalidateQueries({ queryKey: entriesQueryPrefix(origin) }),
+    client.invalidateQueries({ queryKey: tagsQueryKey(origin) }),
+    ...(staleKey
+      ? [client.invalidateQueries({ queryKey: staleKey, exact: true, refetchType: 'none' })]
+      : []),
+  ]);
+}
+
+export function savePersonalEntryMutationOptions(client: QueryClient) {
+  return {
+    mutationFn: ({ entryId, patch }: SavePersonalEntryVariables) =>
+      window.henshin.request<LibraryEntry>(
+        `/api/entries/${encodeURIComponent(entryId)}`,
+        'PATCH',
+        patch,
+      ),
+    onSuccess: (_updated: LibraryEntry, { origin, entryId }: SavePersonalEntryVariables) =>
+      refreshEntry(client, origin, entryId),
+  };
+}
+
+export function useSavePersonalEntry() {
+  const client = useQueryClient();
+  return useMutation<LibraryEntry, Error, SavePersonalEntryVariables>(
+    savePersonalEntryMutationOptions(client),
+  );
+}
+
+type AttachEntryVariables = {
+  origin: string;
+  sourceId: string;
+  versionId: string;
+  targetId: string;
+};
+
+export function attachEntryMutationOptions(client: QueryClient) {
+  return {
+    mutationFn: ({ targetId, versionId }: AttachEntryVariables) =>
+      window.henshin.request<LibraryEntry>(attachVersionPath(targetId), 'POST', { versionId }),
+    onSuccess: (_updated: LibraryEntry, { origin, sourceId, targetId }: AttachEntryVariables) =>
+      refreshEntry(client, origin, targetId, sourceId),
+  };
+}
+
+export function useAttachEntry() {
+  const client = useQueryClient();
+  return useMutation<LibraryEntry, Error, AttachEntryVariables>(attachEntryMutationOptions(client));
+}
+
+type OpenableVersion = LibraryEntry & { versionId: string };
+export type OpenBookRequest = {
+  origin: string;
+  bookId: string;
+  version?: OpenableVersion;
+  readerId?: string;
+  isCurrent?: () => boolean;
+};
+
+export function useOpenBookMutation() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (request: OpenBookRequest) => openBook(client, request),
+  });
+}
+
+export async function openBook(
+  client: QueryClient,
+  { origin, bookId, version, readerId = '', isCurrent }: OpenBookRequest,
+): Promise<{ warning?: string }> {
+  const file =
+    version ??
+    resolveActiveVersion(await client.fetchQuery(entryDetailQueryOptions(origin, bookId)));
+  if (isCurrent && !isCurrent()) {
+    throw new Error('The selected book changed before it could be opened.');
+  }
+  if (file.status !== 'active') {
+    throw new Error('The selected file version is not active.');
+  }
+
+  const result = await window.henshin.openEntry({
+    id: bookId,
+    rootId: file.rootId,
+    relativePath: file.relativePath,
+    versionId: file.versionId,
+    readerId,
+  });
+  if (result.warning) {
+    return { warning: result.warning };
+  }
+
+  await Promise.all([
+    client.invalidateQueries({ queryKey: entriesQueryPrefix(origin) }),
+    client.invalidateQueries({ queryKey: entryDetailQueryOptions(origin, bookId).queryKey }),
+  ]);
+  return {};
+}
+
+function resolveActiveVersion(book: LibraryEntry): OpenableVersion {
+  const versions = (book.versions?.length ? book.versions : [book]).map((item) => ({
+    ...item,
+    versionId: item.versionId || item.id,
+  }));
+  const activeVersion = versions.find(
+    (item) => item.versionId === defaultVersionId(book.id, versions),
+  );
+  if (!activeVersion || activeVersion.status !== 'active') {
+    throw new Error('No active file version is available to open.');
+  }
+  return activeVersion;
 }

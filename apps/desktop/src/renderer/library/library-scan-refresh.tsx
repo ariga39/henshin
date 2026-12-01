@@ -6,9 +6,10 @@ import type { LibraryFilters } from '../domain/library-state.js';
 import { scanObservation, shouldRefreshSelectedOnTabChange } from '../domain/library-state.js';
 import type { View } from '../domain/library-state.js';
 import { ServerOriginStoreContext } from '../shell/server-origin-state.js';
+import { useScans } from '../api/roots.js';
+import { useScanRefresh } from '../api/scans.js';
 
 const emptyScans: Array<{ id: string; status: string; indexed: number }> = [];
-import { useScanRefresh, useScans } from '../api/scans.js';
 
 export function LibraryScanRefresh({
   serverOrigin,

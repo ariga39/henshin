@@ -1,5 +1,4 @@
 import React, { useEffect } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useAtom } from 'jotai';
 import { BatchSummary } from './batch-summary.js';
 import {
@@ -7,20 +6,17 @@ import {
   ehJobProgress,
   ehBatchSummaryDismissedAtom,
   ehBatchSummaryJobIdAtom,
+  ehJobStartFeedbackAtom,
+  ehJobStartFeedbackForError,
+  ehJobStartFeedbackForResult,
+  ehJobStartFeedbackNotice,
 } from './library-batch-state.js';
 import { libraryFiltersFromSearch } from './library-search.js';
 import type { LibrarySearch } from './library-search.js';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { useEntries } from '../api/books.js';
-import {
-  clearEhJobStartFeedback,
-  ehJobStartFeedbackNotice,
-  useCancelEhJob,
-  useEhJob,
-  useEhJobStartFeedback,
-  useStartEhJob,
-} from '../api/eh-jobs.js';
+import { useCancelEhJob, useEhJob, useStartEhJob } from '../api/eh-jobs.js';
 
 export function LibraryBatchToolbar({
   serverOrigin,
@@ -36,11 +32,10 @@ export function LibraryBatchToolbar({
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
   const [summaryDismissed, setSummaryDismissed] = useAtom(ehBatchSummaryDismissedAtom);
   const [summaryJobId, setSummaryJobId] = useAtom(ehBatchSummaryJobIdAtom);
-  const queryClient = useQueryClient();
+  const [startFeedback, setStartFeedback] = useAtom(ehJobStartFeedbackAtom);
   const filters = libraryFiltersFromSearch(search);
   const entriesQuery = useEntries(serverOrigin, filters, connected, true);
   const jobQuery = useEhJob(serverOrigin, connected);
-  const startFeedbackQuery = useEhJobStartFeedback(serverOrigin);
   const startJob = useStartEhJob(serverOrigin);
   const cancelJob = useCancelEhJob(serverOrigin);
   const job = jobQuery.data?.job ?? null;
@@ -48,9 +43,8 @@ export function LibraryBatchToolbar({
   const entries = entriesQuery.data?.entries ?? [];
   const busy = Boolean(batchProgress?.running);
   const actionError = cancelJob.variables === job?.id ? cancelJob.error : null;
-  const startFeedback = startFeedbackQuery.data;
-  const startFeedbackMessage = ehJobStartFeedbackNotice(startFeedback, job);
-  const clearStartFeedback = () => clearEhJobStartFeedback(queryClient, serverOrigin);
+  const startFeedbackMessage = ehJobStartFeedbackNotice(startFeedback, serverOrigin, job);
+  const clearStartFeedback = () => setStartFeedback(null);
   const dismissSummary = () => {
     setSummaryDismissed(true);
     clearStartFeedback();
@@ -63,13 +57,20 @@ export function LibraryBatchToolbar({
       cancelJob.reset();
     }
   }, [cancelJob, job?.id, setSummaryDismissed, setSummaryJobId, summaryJobId]);
-  const start = () => {
+  const start = async () => {
     const selected = new Set(selectedIds);
     const entryIds = entries.filter((entry) => selected.has(entry.id)).map((entry) => entry.id);
     if (entryIds.length) {
       startJob.reset();
       clearStartFeedback();
-      startJob.mutate(entryIds);
+      try {
+        const result = await startJob.mutateAsync(entryIds);
+        if (!result.started) {
+          setStartFeedback(ehJobStartFeedbackForResult(serverOrigin, result));
+        }
+      } catch (error) {
+        setStartFeedback(ehJobStartFeedbackForError(serverOrigin, error));
+      }
     }
     setSummaryDismissed(false);
   };
@@ -131,7 +132,7 @@ export function LibraryBatchToolbar({
               entriesQuery.isPlaceholderData ||
               startJob.isPending
             }
-            onClick={start}
+            onClick={() => void start()}
           >
             Look up selected
           </Button>

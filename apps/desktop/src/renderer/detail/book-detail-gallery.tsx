@@ -18,11 +18,16 @@ import {
   detailBusyScope,
   bookDetailLookupQueryAtom,
   lookupSessionAtom,
+  recordLookupFeedback,
+  setDetailBusy,
 } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { useEhSettings, useGalleryRequests } from '../api/gallery.js';
 import type { LibraryEntry } from '../api/queries.js';
 import type { LibrarySearch } from '../library/library-search.js';
+import { batchSelectedIdsAtom } from '../library/library-batch-state.js';
+import { reconcileGalleryBind, reconcileGalleryUnbind } from './gallery-reconciliation.js';
+import { ehLookupMessage } from '../domain/library-state.js';
 
 type Binding = { url: string } | { gid: string; token: string; domain: string };
 type Version = LibraryEntry & { versionId: string };
@@ -47,6 +52,7 @@ export function BookDetailGallery({
   const jobQuery = useEhJob(origin, connected);
   const [lookupQuery, setLookupQuery] = useAtom(bookDetailLookupQueryAtom);
   const [session, setSession] = useAtom(lookupSessionAtom);
+  const [, setSelectedIds] = useAtom(batchSelectedIdsAtom);
   const [site, setSite] = useState<'' | 'e-hentai.org' | 'exhentai.org'>('');
   const [bindUrl, setBindUrl] = useState('');
   const scope = { origin, entryId: book.id, versionId: version.versionId };
@@ -60,28 +66,172 @@ export function BookDetailGallery({
   const message = resultIsCurrent ? session.message : '';
   const settings = useEhSettings(origin);
 
-  const { lookup, bind, unbind, refresh } = useGalleryRequests(getSearch, setOffset);
+  const { lookup, bind, unbind, refresh, refreshEntry, invalidateFacts, readEntriesPage } =
+    useGalleryRequests(origin);
   const busy =
     jobQuery.data?.job?.status === 'running' || (resultIsCurrent && session.pending) || galleryBusy;
   const captureAction = () => {
     const action = captureBookDetailAction(store, origin, book.id, version.versionId);
-    return { ...action, isCurrent: () => isCurrentBookDetailAction(store, action) };
+    return {
+      ...action,
+      versionId: version.versionId,
+      isCurrent: () => isCurrentBookDetailAction(store, action),
+    };
+  };
+  const run = async (work: () => Promise<void>) => {
+    setDetailBusy(store, busyScope, 'gallery', true);
+    try {
+      await work();
+    } finally {
+      setDetailBusy(store, busyScope, 'gallery', false);
+    }
+  };
+  const refreshCurrentDetail = async (action: ReturnType<typeof captureAction>) => {
+    if (!action.isCurrent()) {
+      return false;
+    }
+    await refreshEntry(action.entryId);
+    return action.isCurrent();
+  };
+  const reportError = (action: ReturnType<typeof captureAction>, cause: unknown) => {
+    if (!action.isCurrent()) {
+      return;
+    }
+    setSession((current) =>
+      recordLookupFeedback(current, action, cause instanceof Error ? cause.message : String(cause)),
+    );
+  };
+  const applyOutcome = (
+    action: ReturnType<typeof captureAction>,
+    messageText: string,
+    outcome: { removedFromAutoFilter: boolean; offset?: number },
+  ) => {
+    if (!action.isCurrent()) {
+      return;
+    }
+    if (outcome.removedFromAutoFilter) {
+      setSelectedIds((ids) => ids.filter((id) => id !== action.entryId));
+    }
+    if (outcome.offset !== undefined) {
+      setOffset(outcome.offset);
+    }
+    setSession({ scope: action, pending: false, candidates: [], message: messageText });
   };
   const search = (mode: 'auto' | 'title' | 'cover') => {
-    setSession({ scope, pending: true, candidates: [], message: '' });
     const action = captureAction();
-    lookup.mutate({
-      action,
-      mode,
-      query: lookupQuery,
-      requestedSite: site,
-      hasBinding: Boolean(version.ehGid && version.ehToken),
-    });
+    const requestedSite = site;
+    setSession({ scope, pending: true, candidates: [], message: '' });
     setSite('');
+    void run(async () => {
+      try {
+        const result = await lookup.mutateAsync({
+          origin,
+          entryId: book.id,
+          versionId: version.versionId,
+          mode,
+          query: lookupQuery,
+          requestedSite,
+          hasBinding: Boolean(version.ehGid && version.ehToken),
+        });
+        if (result.entry && (await refreshCurrentDetail(action)) && action.isCurrent()) {
+          await invalidateFacts();
+        }
+        if (action.isCurrent()) {
+          setSession({
+            scope: action,
+            pending: false,
+            candidates: result.candidates,
+            message: ehLookupMessage(result.autoBound, result.candidates.length),
+          });
+        }
+      } catch (error) {
+        reportError(action, error);
+      }
+    });
   };
   const bindAction = (value: Binding) => {
     const action = captureAction();
-    bind.mutate({ action, binding: value, versions }, { onSuccess: () => setBindUrl('') });
+    void run(async () => {
+      try {
+        const updated = await bind.mutateAsync({
+          origin,
+          entryId: book.id,
+          versionId: version.versionId,
+          binding: value,
+        });
+        setBindUrl('');
+        if (!(await refreshCurrentDetail(action)) || !action.isCurrent()) {
+          return;
+        }
+        const outcome = await reconcileGalleryBind({
+          action,
+          versions,
+          nextBindSource: updated.ehBindSource,
+          getSearch,
+          readPage: readEntriesPage,
+          invalidate: invalidateFacts,
+        });
+        applyOutcome(
+          action,
+          updated.ehError ||
+            (outcome.removedFromAutoFilter
+              ? 'Manual match saved; this entry no longer matches the auto-matched filter.'
+              : 'Gallery binding saved.'),
+          outcome,
+        );
+      } catch (error) {
+        reportError(action, error);
+      }
+    });
+  };
+  const refreshAction = () => {
+    const action = captureAction();
+    void run(async () => {
+      try {
+        const updated = await refresh.mutateAsync({
+          origin,
+          entryId: book.id,
+          versionId: version.versionId,
+        });
+        if ((await refreshCurrentDetail(action)) && action.isCurrent()) {
+          await invalidateFacts();
+        }
+        if (action.isCurrent()) {
+          setSession((current) =>
+            recordLookupFeedback(current, action, updated.ehError || 'Metadata refreshed.'),
+          );
+        }
+      } catch (error) {
+        reportError(action, error);
+      }
+    });
+  };
+  const unbindAction = () => {
+    const action = captureAction();
+    void run(async () => {
+      try {
+        await unbind.mutateAsync({ origin, entryId: book.id, versionId: version.versionId });
+        if (!(await refreshCurrentDetail(action)) || !action.isCurrent()) {
+          return;
+        }
+        const outcome = await reconcileGalleryUnbind({
+          action,
+          versions,
+          getSearch,
+          readPage: readEntriesPage,
+          invalidate: invalidateFacts,
+        });
+        applyOutcome(
+          action,
+          outcome.removedFromAutoFilter
+            ? 'Gallery unbound; this entry no longer matches the auto-matched filter.'
+            : 'Gallery unbound.',
+          outcome,
+        );
+      } catch (error) {
+        reportError(action, error);
+      }
+    });
   };
   const confirmCurrentMatch = () => {
     const gid = version.ehGid;
@@ -136,8 +286,7 @@ export function BookDetailGallery({
             variant="outline"
             disabled={busy}
             onClick={() => {
-              const action = captureAction();
-              refresh.mutate(action);
+              refreshAction();
             }}
           >
             Refresh metadata
@@ -152,8 +301,7 @@ export function BookDetailGallery({
                   'Unbind the gallery from this file version and remove its imported tags?',
                 )
               ) {
-                const action = captureAction();
-                unbind.mutate({ ...action, versions });
+                unbindAction();
               }
             }}
           >

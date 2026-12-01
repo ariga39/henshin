@@ -131,7 +131,7 @@ export function BookDetailFiles({
           disabled={version.status !== 'active' || opening.isPending}
           onClick={() => {
             const scope = captureBookDetailAction(store, origin, book.id, version.versionId);
-            opening.mutate({
+            void opening.open({
               origin,
               bookId: book.id,
               version,

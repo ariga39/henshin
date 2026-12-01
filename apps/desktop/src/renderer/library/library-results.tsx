@@ -232,7 +232,7 @@ export function LibraryResults({
               onTagClick={(tag) => onChange(addLibraryTagFilter(search, tag))}
               onOpen={() => {
                 const scope = captureBookDetailOriginAction(serverOrigin);
-                opening.mutate({
+                void opening.open({
                   origin: serverOrigin,
                   bookId: entry.id,
                   isCurrent: () => isCurrentBookDetailAction(store, scope),
