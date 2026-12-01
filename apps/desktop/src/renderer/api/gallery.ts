@@ -131,7 +131,7 @@ export function ehSettingsSaveMutationOptions(
 ) {
   return {
     mutationKey: ehSettingsSaveMutationKey(origin),
-    mutationFn: ({ origin: requestOrigin, body }: EhSettingsSaveVariables) => {
+    mutationFn: ({ body }: EhSettingsSaveVariables) => {
       const cookieHeader = cookieRef.current;
       cookieRef.current = null;
       return window.henshin.request<EhSettings>(

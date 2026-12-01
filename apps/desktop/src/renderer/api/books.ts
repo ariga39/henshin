@@ -63,56 +63,62 @@ type SavePersonalEntryVariables = {
   patch: Partial<EntryPersonalFields>;
 };
 
-export const savePersonalEntryMutationKey = ['entry', 'personal-save'] as const;
+async function refreshEntry(client: QueryClient, origin: string, active: string, stale = '') {
+  const activeKey = entryDetailQueryKey(origin, active);
+  const staleKey = stale ? entryDetailQueryKey(origin, stale) : null;
+  await Promise.all([
+    client.cancelQueries({ queryKey: activeKey, exact: true }),
+    ...(staleKey ? [client.cancelQueries({ queryKey: staleKey, exact: true })] : []),
+  ]);
+  await Promise.all([
+    client.invalidateQueries({ queryKey: activeKey, exact: true, refetchType: 'active' }),
+    client.invalidateQueries({ queryKey: entriesQueryPrefix(origin) }),
+    client.invalidateQueries({ queryKey: tagsQueryKey(origin) }),
+    ...(staleKey
+      ? [client.invalidateQueries({ queryKey: staleKey, exact: true, refetchType: 'none' })]
+      : []),
+  ]);
+}
 
-export function useSavePersonalEntry() {
-  const client = useQueryClient();
-  return useMutation<LibraryEntry, Error, SavePersonalEntryVariables>({
-    mutationKey: savePersonalEntryMutationKey,
-    mutationFn: ({ entryId, patch }) =>
+export function savePersonalEntryMutationOptions(client: QueryClient) {
+  return {
+    mutationFn: ({ entryId, patch }: SavePersonalEntryVariables) =>
       window.henshin.request<LibraryEntry>(
         `/api/entries/${encodeURIComponent(entryId)}`,
         'PATCH',
         patch,
       ),
-    onSuccess: async (updated, { origin, entryId }) => {
-      const detailKey = entryDetailQueryKey(origin, entryId);
-      await client.cancelQueries({ queryKey: detailKey, exact: true });
-      client.setQueryData<LibraryEntry>(detailKey, (current) =>
-        current ? { ...updated, versions: current.versions } : updated,
-      );
-      await Promise.all([
-        client.invalidateQueries({ queryKey: entriesQueryPrefix(origin) }),
-        client.invalidateQueries({ queryKey: tagsQueryKey(origin) }),
-      ]);
-    },
-  });
+    onSuccess: (_updated: LibraryEntry, { origin, entryId }: SavePersonalEntryVariables) =>
+      refreshEntry(client, origin, entryId),
+  };
+}
+
+export function useSavePersonalEntry() {
+  const client = useQueryClient();
+  return useMutation<LibraryEntry, Error, SavePersonalEntryVariables>(
+    savePersonalEntryMutationOptions(client),
+  );
 }
 
 type AttachEntryVariables = {
   origin: string;
+  sourceId: string;
   versionId: string;
   targetId: string;
 };
 
-export const attachEntryMutationKey = ['entry', 'attach'] as const;
+export function attachEntryMutationOptions(client: QueryClient) {
+  return {
+    mutationFn: ({ targetId, versionId }: AttachEntryVariables) =>
+      window.henshin.request<LibraryEntry>(attachVersionPath(targetId), 'POST', { versionId }),
+    onSuccess: (_updated: LibraryEntry, { origin, sourceId, targetId }: AttachEntryVariables) =>
+      refreshEntry(client, origin, targetId, sourceId),
+  };
+}
 
 export function useAttachEntry() {
   const client = useQueryClient();
-  return useMutation<LibraryEntry, Error, AttachEntryVariables>({
-    mutationKey: attachEntryMutationKey,
-    mutationFn: ({ targetId, versionId }) =>
-      window.henshin.request<LibraryEntry>(attachVersionPath(targetId), 'POST', { versionId }),
-    onSuccess: async (updated, { origin }) => {
-      const detailKey = entryDetailQueryKey(origin, updated.id);
-      await client.cancelQueries({ queryKey: detailKey, exact: true });
-      client.setQueryData(detailKey, updated);
-      await Promise.all([
-        client.invalidateQueries({ queryKey: entriesQueryPrefix(origin) }),
-        client.invalidateQueries({ queryKey: tagsQueryKey(origin) }),
-      ]);
-    },
-  });
+  return useMutation<LibraryEntry, Error, AttachEntryVariables>(attachEntryMutationOptions(client));
 }
 
 type OpenableVersion = LibraryEntry & { versionId: string };
@@ -124,12 +130,9 @@ export type OpenBookRequest = {
   isCurrent?: () => boolean;
 };
 
-export const openBookMutationKey = (origin: string) => ['server', origin, 'entry', 'open'] as const;
-
-export function useOpenBookMutation(origin: string) {
+export function useOpenBookMutation() {
   const client = useQueryClient();
   return useMutation({
-    mutationKey: openBookMutationKey(origin),
     mutationFn: (request: OpenBookRequest) => openBook(client, request),
   });
 }

@@ -74,6 +74,7 @@ export function BookDetailAttachment({
     try {
       const updated = await mutation.mutateAsync({
         origin,
+        sourceId: book.id,
         versionId: version.versionId,
         targetId,
       });

@@ -189,7 +189,7 @@ export function LibraryResults({
         : [...selectedIds, entryId],
     );
   const batchBusy = jobQuery.data?.job?.status === 'running';
-  const opening = useOpenBook(serverOrigin);
+  const opening = useOpenBook();
   const selectEntry = (entry: LibraryListEntry) => {
     if (entry.id !== search.book) {
       onChange({ book: entry.id });

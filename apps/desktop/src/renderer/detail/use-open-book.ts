@@ -3,8 +3,8 @@ import { useOpenBookMutation } from '../api/books.js';
 import type { OpenBookRequest } from '../api/books.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 
-export function useOpenBook(origin: string) {
-  const mutation = useOpenBookMutation(origin);
+export function useOpenBook() {
+  const mutation = useOpenBookMutation();
   const setError = useSetAtom(errorAtom);
   const setNotice = useSetAtom(noticeAtom);
   const open = async (request: OpenBookRequest) => {

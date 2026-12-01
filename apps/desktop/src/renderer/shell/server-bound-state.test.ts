@@ -11,7 +11,7 @@ import {
   isCurrentBookDetailAction,
 } from '../detail/book-detail-actions.js';
 import { bookDetailPersonalDraftAtom, bookDetailSessionAtom } from '../detail/book-detail-state.js';
-import { batchSelectedIdsAtom } from '../library/library-batch-state.js';
+import { batchSelectedIdsAtom, ehJobStartFeedbackAtom } from '../library/library-batch-state.js';
 import { connectionDraftAtom } from '../settings/connection-settings-state.js';
 import { serverOriginFromUrl } from './server-origin-store.js';
 import { ServerOriginStateProvider, ServerOriginStoreContext } from './server-origin-state.js';
@@ -28,6 +28,11 @@ void test('server-origin stores isolate late library updates while device drafts
     oldServerStores.push(serverStore);
     assert.equal(serverStore, useContext(ServerOriginStoreContext));
     serverStore.set(batchSelectedIdsAtom, ['old-entry']);
+    serverStore.set(ehJobStartFeedbackAtom, {
+      origin: 'http://old.test',
+      jobId: null,
+      message: 'Old batch feedback',
+    });
     activateBookSelection(serverStore, 'http://old.test', 'entry-1');
     serverStore.set(bookDetailPersonalDraftAtom, {
       origin: 'http://old.test',
@@ -65,6 +70,7 @@ void test('server-origin stores isolate late library updates while device drafts
   const nextServerStore = nextServerStores[0];
   assert.ok(nextServerStore);
   assert.deepEqual(nextServerStore.get(batchSelectedIdsAtom), []);
+  assert.equal(nextServerStore.get(ehJobStartFeedbackAtom), null);
   assert.equal(nextServerStore.get(bookDetailSessionAtom).entryId, null);
   assert.equal(nextServerStore.get(bookDetailPersonalDraftAtom), null);
   assert.deepEqual(deviceStore.get(connectionDraftAtom), {

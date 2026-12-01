@@ -46,7 +46,7 @@ export function BookDetailFiles({
   const galleryBusy =
     jobQuery.data?.job?.status === 'running' ||
     Boolean(detailBusy[detailBusyScope(origin, book.id, version.versionId)]?.gallery);
-  const opening = useOpenBook(origin);
+  const opening = useOpenBook();
 
   const selectVersion = (id: string) => {
     activateBookVersion(store, origin, book.id, id);

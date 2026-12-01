@@ -38,6 +38,7 @@ await Promise.all([
       'src/renderer/library/library-batch-state.test.ts',
       'src/renderer/library/library-browse-state.test.ts',
       'src/renderer/api/queries.test.ts',
+      'src/renderer/api/books.test.ts',
       'src/renderer/settings/connection-settings-state.test.ts',
       'src/renderer/settings/eh-settings-state.test.ts',
       'src/renderer/settings/reader-settings-state.test.ts',

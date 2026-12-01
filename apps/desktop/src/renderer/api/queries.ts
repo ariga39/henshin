@@ -136,12 +136,6 @@ export type LibraryEntry = {
 };
 export type LibraryListEntry = Omit<LibraryEntry, 'versionId' | 'versions'>;
 
-export const tagsQueryOptions = (serverOrigin: string) =>
-  queryOptions({
-    queryKey: tagsQueryKey(serverOrigin),
-    queryFn: async () => (await window.henshin.request<{ tags: Array<string> }>('/api/tags')).tags,
-  });
-
 export const tagSuggestionsQueryOptions = (serverOrigin: string, query: string, limit = 50) =>
   queryOptions({
     queryKey: [...tagsQueryKey(serverOrigin), query.trim(), limit] as const,
