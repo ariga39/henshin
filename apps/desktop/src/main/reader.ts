@@ -4,13 +4,22 @@ import type { SpawnOptions } from 'node:child_process';
 import type { ReaderProfile } from './config.js';
 
 export type ReaderChild = {
-  once(event: 'error' | 'spawn' | 'exit', listener: (value?: Error | number | null) => void): ReaderChild;
+  once(
+    event: 'error' | 'spawn' | 'exit',
+    listener: (value?: Error | number | null) => void,
+  ): ReaderChild;
   unref(): void;
 };
-export type ReaderSpawner = (command: string, args: Array<string>, options: SpawnOptions) => ReaderChild;
+export type ReaderSpawner = (
+  command: string,
+  args: Array<string>,
+  options: SpawnOptions,
+) => ReaderChild;
 
 async function isMacAppBundle(executable: string): Promise<boolean> {
-  if (process.platform !== 'darwin' || !executable.toLowerCase().endsWith('.app')) { return false; }
+  if (process.platform !== 'darwin' || !executable.toLowerCase().endsWith('.app')) {
+    return false;
+  }
   try {
     return (await stat(executable)).isDirectory();
   } catch {
@@ -18,7 +27,12 @@ async function isMacAppBundle(executable: string): Promise<boolean> {
   }
 }
 
-export async function launchReader(reader: ReaderProfile, file: string, openPath: (file: string) => Promise<string>, spawnProcess: ReaderSpawner = nodeSpawn): Promise<void> {
+export async function launchReader(
+  reader: ReaderProfile,
+  file: string,
+  openPath: (file: string) => Promise<string>,
+  spawnProcess: ReaderSpawner = nodeSpawn,
+): Promise<void> {
   if (reader.mode === 'system') {
     const error = await openPath(file);
     if (error) {
@@ -34,17 +48,33 @@ export async function launchReader(reader: ReaderProfile, file: string, openPath
   await new Promise<void>((resolve, reject) => {
     const command = bundle ? '/usr/bin/open' : executable;
     const args = bundle
-      ? [...(reader.args.length ? ['-n'] : []), '-a', executable, file, ...(reader.args.length ? ['--args', ...reader.args] : [])]
+      ? [
+          ...(reader.args.length ? ['-n'] : []),
+          '-a',
+          executable,
+          file,
+          ...(reader.args.length ? ['--args', ...reader.args] : []),
+        ]
       : [...reader.args, file];
     const child = spawnProcess(command, args, { detached: true, stdio: 'ignore', shell: false });
     child.once('error', reject);
     if (bundle) {
       child.once('exit', (code) => {
-        if (code === 0) { resolve(); }
-        else { reject(new Error(`Could not open the selected file with the macOS app bundle (open exited with status ${code ?? 'unknown'}).`)); }
+        if (code === 0) {
+          resolve();
+        } else {
+          reject(
+            new Error(
+              `Could not open the selected file with the macOS app bundle (open exited with status ${code ?? 'unknown'}).`,
+            ),
+          );
+        }
       });
       return;
     }
-    child.once('spawn', () => { child.unref(); resolve(); });
+    child.once('spawn', () => {
+      child.unref();
+      resolve();
+    });
   });
 }

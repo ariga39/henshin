@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyExecutableSelection, createInitialReaderValues, deleteReaderProfiles, readerFormValuesForProfile, readerValidationError, reconcileReaderFormAfterListWrite, upsertReaderProfile } from './reader-settings-state.js';
+import {
+  applyExecutableSelection,
+  createInitialReaderValues,
+  deleteReaderProfiles,
+  readerFormValuesForProfile,
+  readerValidationError,
+  reconcileReaderFormAfterListWrite,
+  upsertReaderProfile,
+} from './reader-settings-state.js';
 import type { ReaderFormValues, ReaderListWrite } from './reader-settings-state.js';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((finish) => { resolve = finish; });
+  const promise = new Promise<T>((finish) => {
+    resolve = finish;
+  });
   return { promise, resolve };
 }
 
@@ -16,8 +26,14 @@ void test('a new reader has an identity before its first save', () => {
 void test('reader names are required in both modes and executable mode requires a path', () => {
   const reader = createInitialReaderValues().reader;
   assert.equal(readerValidationError(reader), 'Enter a reader name.');
-  assert.equal(readerValidationError({ ...reader, name: ' Reader ' }), 'Choose an executable path.');
-  assert.equal(readerValidationError({ ...reader, name: ' Reader ', executable: '/reader' }), undefined);
+  assert.equal(
+    readerValidationError({ ...reader, name: ' Reader ' }),
+    'Choose an executable path.',
+  );
+  assert.equal(
+    readerValidationError({ ...reader, name: ' Reader ', executable: '/reader' }),
+    undefined,
+  );
   assert.equal(readerValidationError({ ...reader, mode: 'system', name: 'System app' }), undefined);
 });
 
@@ -26,9 +42,10 @@ void test('deleting the default promotes the first remaining reader', () => {
     { id: 'one', name: 'One', mode: 'system' as const, args: [], isDefault: true },
     { id: 'two', name: 'Two', mode: 'system' as const, args: [], isDefault: false },
   ];
-  assert.deepEqual(deleteReaderProfiles(readers, 'one').map(({ id, isDefault }) => ({ id, isDefault })), [
-    { id: 'two', isDefault: true },
-  ]);
+  assert.deepEqual(
+    deleteReaderProfiles(readers, 'one').map(({ id, isDefault }) => ({ id, isDefault })),
+    [{ id: 'two', isDefault: true }],
+  );
   assert.deepEqual(deleteReaderProfiles(readers.slice(0, 1), 'one'), []);
 });
 
@@ -56,11 +73,22 @@ void test('deleting the selected reader selects its promoted successor', () => {
 void test('a clean selected default adopts promotion while preserving newer text', () => {
   const previous = [
     { id: 'a', name: 'Reader A', mode: 'system' as const, args: [], isDefault: true },
-    { id: 'b', name: 'Reader B', mode: 'executable' as const, executable: '/reader-b', args: [], isDefault: false },
+    {
+      id: 'b',
+      name: 'Reader B',
+      mode: 'executable' as const,
+      executable: '/reader-b',
+      args: [],
+      isDefault: false,
+    },
   ];
   const submitted = readerFormValuesForProfile(previous[0]);
   const selected = readerFormValuesForProfile(previous[1]);
-  const current = { ...selected, reader: { ...selected.reader, name: 'Edited B' }, readerArgs: '--page\n3' };
+  const current = {
+    ...selected,
+    reader: { ...selected.reader, name: 'Edited B' },
+    readerArgs: '--page\n3',
+  };
   const write: ReaderListWrite = {
     readers: deleteReaderProfiles(previous, 'a'),
     submittedDraft: submitted,
@@ -78,9 +106,10 @@ void test('a clean selected default adopts promotion while preserving newer text
     executable: '/edited-reader-b',
     args: result.values.readerArgs.split('\n').filter(Boolean),
   });
-  assert.deepEqual(saved.map(({ id, name, args, isDefault }) => ({ id, name, args, isDefault })), [
-    { id: 'b', name: 'Edited B', args: ['--page', '3'], isDefault: true },
-  ]);
+  assert.deepEqual(
+    saved.map(({ id, name, args, isDefault }) => ({ id, name, args, isDefault })),
+    [{ id: 'b', name: 'Edited B', args: ['--page', '3'], isDefault: true }],
+  );
 });
 
 void test('a clean different selection adopts an explicit default from another reader write', () => {
@@ -210,15 +239,24 @@ void test('a delayed picker updates only the reader that opened it', async () =>
   const selectedReaderId = initial.reader.id;
   const picker = deferred<string>();
   let current = initial;
-  const pendingUpdate = picker.promise.then((executable) => applyExecutableSelection(current, selectedReaderId, executable));
+  const pendingUpdate = picker.promise.then((executable) =>
+    applyExecutableSelection(current, selectedReaderId, executable),
+  );
 
-  current = { ...current, reader: { ...current.reader, name: 'Edited name' }, readerArgs: '--new-arg' };
+  current = {
+    ...current,
+    reader: { ...current.reader, name: 'Edited name' },
+    readerArgs: '--new-arg',
+  };
   picker.resolve('/chosen/reader');
   current = await pendingUpdate;
   assert.equal(current.reader.name, 'Edited name');
   assert.equal(current.reader.executable, '/chosen/reader');
   assert.equal(current.readerArgs, '--new-arg');
 
-  const other = { ...current, reader: { ...current.reader, id: 'another-reader', executable: '/other/reader' } };
+  const other = {
+    ...current,
+    reader: { ...current.reader, id: 'another-reader', executable: '/other/reader' },
+  };
   assert.equal(applyExecutableSelection(other, selectedReaderId, '/stale/reader'), other);
 });

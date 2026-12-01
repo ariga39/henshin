@@ -4,7 +4,11 @@ import { FieldApi, FormApi } from '@tanstack/react-form';
 import { advanceRootEditDraft, rootEditPatch, sameRootFormValues } from './root-state.js';
 import type { RootEditDraft, RootEditFieldMeta, RootEditValues } from './root-state.js';
 
-const baseline: RootEditValues = { label: 'Comics', serverPath: '/nas/comics', exclusions: '.incoming, extras' };
+const baseline: RootEditValues = {
+  label: 'Comics',
+  serverPath: '/nas/comics',
+  exclusions: '.incoming, extras',
+};
 
 void test('label-only PATCH preserves a blank label and omits path and exclusions', () => {
   const fieldMeta: RootEditFieldMeta = {
@@ -21,7 +25,9 @@ void test('exclusions-only PATCH omits label and path and converts the field val
     serverPath: { isDefaultValue: true },
     exclusions: { isDefaultValue: false },
   };
-  assert.deepEqual(rootEditPatch({ ...baseline, exclusions: 'scans, temp' }, fieldMeta), { exclusions: ['scans', 'temp'] });
+  assert.deepEqual(rootEditPatch({ ...baseline, exclusions: 'scans, temp' }, fieldMeta), {
+    exclusions: ['scans', 'temp'],
+  });
 });
 
 void test('TanStack field metadata selects changed fields and recognizes a return to baseline', () => {
@@ -37,10 +43,15 @@ void test('TanStack field metadata selects changed fields and recognizes a retur
   const savedBaseline = { ...baseline, label: 'Renamed' };
   form.reset(savedBaseline);
   exclusions.setValue('archive');
-  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), { exclusions: ['archive'] });
+  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
+    exclusions: ['archive'],
+  });
 
   label.setValue(baseline.label);
-  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), { label: baseline.label, exclusions: ['archive'] });
+  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
+    label: baseline.label,
+    exclusions: ['archive'],
+  });
 
   serverPath.setValue('/nas/new-comics');
   assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
@@ -49,12 +60,19 @@ void test('TanStack field metadata selects changed fields and recognizes a retur
     exclusions: ['archive'],
   });
   serverPath.setValue(savedBaseline.serverPath);
-  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), { label: baseline.label, exclusions: ['archive'] });
+  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
+    label: baseline.label,
+    exclusions: ['archive'],
+  });
   unmount.forEach((release) => release());
 });
 
 void test('successful edit advances its baseline and keeps later snapshot values', () => {
-  const submitted: RootEditDraft = { id: 'root', baseline, values: { ...baseline, label: 'Renamed' } };
+  const submitted: RootEditDraft = {
+    id: 'root',
+    baseline,
+    values: { ...baseline, label: 'Renamed' },
+  };
   const current: RootEditDraft = {
     id: 'root',
     baseline,

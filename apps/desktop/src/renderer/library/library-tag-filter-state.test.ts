@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { displayedSuggestions, keepSuggestionVisible, nextSuggestionIndex } from './library-tag-filter-state.js';
+import {
+  displayedSuggestions,
+  keepSuggestionVisible,
+  nextSuggestionIndex,
+} from './library-tag-filter-state.js';
 
 void test('keyboard navigation scrolls suggestions into and back through the overflow region', () => {
   const rowHeight = 20;
@@ -46,7 +50,13 @@ void test('Enter can select only a suggestion currently displayed in the open li
     { open: true, ready: true, fetching: true, failed: false },
     { open: true, ready: true, fetching: false, failed: true },
   ]) {
-    const visible = displayedSuggestions(state.open, state.ready, state.fetching, state.failed, suggestions);
+    const visible = displayedSuggestions(
+      state.open,
+      state.ready,
+      state.fetching,
+      state.failed,
+      suggestions,
+    );
     assert.equal(visible[1], undefined);
   }
 });

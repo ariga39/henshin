@@ -65,27 +65,37 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       },
     });
     const store = createStore();
-    const inactiveConnection = scenario === 'Gallery preferences malformed URL' || scenario === 'Mapping malformed URL'
-      ? { url: 'http://[invalid', tokenConfigured: true }
-      : { url: '', tokenConfigured: false };
-    const config = scenario === 'Gallery preferences disconnected'
-      || scenario === 'Gallery preferences malformed URL'
-      || scenario === 'Mapping disconnected'
-      || scenario === 'Mapping malformed URL'
-      ? { ...sampleConfig, connection: inactiveConnection }
-      : sampleConfig;
+    const inactiveConnection =
+      scenario === 'Gallery preferences malformed URL' || scenario === 'Mapping malformed URL'
+        ? { url: 'http://[invalid', tokenConfigured: true }
+        : { url: '', tokenConfigured: false };
+    const config =
+      scenario === 'Gallery preferences disconnected' ||
+      scenario === 'Gallery preferences malformed URL' ||
+      scenario === 'Mapping disconnected' ||
+      scenario === 'Mapping malformed URL'
+        ? { ...sampleConfig, connection: inactiveConnection }
+        : sampleConfig;
 
     store.set(desktopConfigAtom, config);
     store.set(desktopConfigStatusAtom, 'ready');
     installStoryRequest(async (path, method) => {
       if (path === '/api/roots' && method === 'GET') {
-        if (scenario === 'Mapping loading') { return deferredStoryResponse(); }
-        if (scenario === 'Mapping request failed') { throw new Error('HTTP 401: Check the bearer token.'); }
+        if (scenario === 'Mapping loading') {
+          return deferredStoryResponse();
+        }
+        if (scenario === 'Mapping request failed') {
+          throw new Error('HTTP 401: Check the bearer token.');
+        }
         return { roots: scenario === 'Mapping empty' ? [] : [sampleRoot] };
       }
       if (path === '/api/settings/eh' && method === 'GET') {
-        if (scenario === 'Gallery preferences loading') { return deferredStoryResponse(); }
-        if (scenario === 'Gallery preferences request failed') { throw new Error('Could not reach the Henshin server.'); }
+        if (scenario === 'Gallery preferences loading') {
+          return deferredStoryResponse();
+        }
+        if (scenario === 'Gallery preferences request failed') {
+          throw new Error('Could not reach the Henshin server.');
+        }
         return sampleEhSettings;
       }
       return {};
@@ -120,45 +130,79 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Connection: Story = {
-  render: () => <div className="pt-6"><ConnectionSettings /></div>,
+  render: () => (
+    <div className="pt-6">
+      <ConnectionSettings />
+    </div>
+  ),
 };
 export const GalleryPreferencesAndCredentials: Story = {
-  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin={origin} connected /></div>,
+  render: () => (
+    <div className="max-w-2xl pt-6">
+      <EhSettings serverOrigin={origin} connected />
+    </div>
+  ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const site = canvas.getByRole('combobox', { name: 'Default site' });
     await userEvent.click(site);
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'exhentai.org' }));
+    await userEvent.click(
+      await within(document.body).findByRole('option', { name: 'exhentai.org' }),
+    );
     await expect(site).toHaveTextContent('exhentai.org');
     await userEvent.click(site);
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'e-hentai.org' }));
+    await userEvent.click(
+      await within(document.body).findByRole('option', { name: 'e-hentai.org' }),
+    );
     await expect(site).toHaveTextContent('e-hentai.org');
   },
 };
 export const GalleryPreferencesLoading: Story = {
   name: 'Gallery preferences loading',
-  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin={origin} connected /></div>,
+  render: () => (
+    <div className="max-w-2xl pt-6">
+      <EhSettings serverOrigin={origin} connected />
+    </div>
+  ),
 };
 export const GalleryPreferencesRequestFailed: Story = {
   name: 'Gallery preferences request failed',
-  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin={origin} connected /></div>,
+  render: () => (
+    <div className="max-w-2xl pt-6">
+      <EhSettings serverOrigin={origin} connected />
+    </div>
+  ),
 };
 export const GalleryPreferencesDisconnected: Story = {
   name: 'Gallery preferences disconnected',
-  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin="" connected={false} /></div>,
+  render: () => (
+    <div className="max-w-2xl pt-6">
+      <EhSettings serverOrigin="" connected={false} />
+    </div>
+  ),
 };
 export const GalleryPreferencesMalformedURL: Story = {
   name: 'Gallery preferences malformed URL',
-  render: () => <div className="max-w-2xl pt-6"><EhSettings serverOrigin="" connected={false} /></div>,
+  render: () => (
+    <div className="max-w-2xl pt-6">
+      <EhSettings serverOrigin="" connected={false} />
+    </div>
+  ),
 };
 export const Reader: Story = {
-  render: () => <div className="pt-6"><ReaderSettings /></div>,
+  render: () => (
+    <div className="pt-6">
+      <ReaderSettings />
+    </div>
+  ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
     const mode = canvas.getByRole('combobox', { name: 'Mode' });
     await expect(mode).toHaveTextContent('Executable');
     await userEvent.click(mode);
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'System default app' }));
+    await userEvent.click(
+      await within(document.body).findByRole('option', { name: 'System default app' }),
+    );
     await expect(mode).toHaveTextContent('System default app');
     await expect(canvas.queryByLabelText('Executable path')).not.toBeInTheDocument();
     await userEvent.click(mode);
@@ -167,25 +211,49 @@ export const Reader: Story = {
   },
 };
 export const Mapping: Story = {
-  render: () => <div className="pt-6"><RootMappings /></div>,
+  render: () => (
+    <div className="pt-6">
+      <RootMappings />
+    </div>
+  ),
 };
 export const MappingEmpty: Story = {
   name: 'Mapping empty',
-  render: () => <div className="pt-6"><RootMappings /></div>,
+  render: () => (
+    <div className="pt-6">
+      <RootMappings />
+    </div>
+  ),
 };
 export const MappingLoading: Story = {
   name: 'Mapping loading',
-  render: () => <div className="pt-6"><RootMappings /></div>,
+  render: () => (
+    <div className="pt-6">
+      <RootMappings />
+    </div>
+  ),
 };
 export const MappingRequestFailed: Story = {
   name: 'Mapping request failed',
-  render: () => <div className="pt-6"><RootMappings /></div>,
+  render: () => (
+    <div className="pt-6">
+      <RootMappings />
+    </div>
+  ),
 };
 export const MappingDisconnected: Story = {
   name: 'Mapping disconnected',
-  render: () => <div className="pt-6"><RootMappings /></div>,
+  render: () => (
+    <div className="pt-6">
+      <RootMappings />
+    </div>
+  ),
 };
 export const MappingMalformedURL: Story = {
   name: 'Mapping malformed URL',
-  render: () => <div className="pt-6"><RootMappings /></div>,
+  render: () => (
+    <div className="pt-6">
+      <RootMappings />
+    </div>
+  ),
 };

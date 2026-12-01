@@ -12,7 +12,12 @@ if (!version) {
   throw new Error('Could not read server version from Cargo.toml');
 }
 
-const platform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'windows' : process.platform;
+const platform =
+  process.platform === 'darwin'
+    ? 'darwin'
+    : process.platform === 'win32'
+      ? 'windows'
+      : process.platform;
 const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : process.arch;
 if (!['darwin', 'linux', 'windows'].includes(platform) || !['arm64', 'x64'].includes(arch)) {
   throw new Error(`Unsupported native packaging target: ${platform}-${arch}`);
@@ -50,7 +55,9 @@ try {
     run('tar', ['-czf', archive, '-C', staging, binaryName, 'README.md']);
   }
 
-  const checksum = createHash('sha256').update(await readFile(archive)).digest('hex');
+  const checksum = createHash('sha256')
+    .update(await readFile(archive))
+    .digest('hex');
   await writeFile(`${archive}.sha256`, `${checksum}  ${path.basename(archive)}\n`);
 
   const extracted = await mkdtemp(path.join(tmpdir(), 'henshin-server-smoke-'));
@@ -65,7 +72,9 @@ try {
     if (platform === 'darwin') {
       checkMacLinkage(extractedBinary);
     }
-    process.stdout.write(`Server artifact: ${archive}\nChecksum: ${archive}.sha256\nNative runtime smoke: passed (${platform}-${arch})\n`);
+    process.stdout.write(
+      `Server artifact: ${archive}\nChecksum: ${archive}.sha256\nNative runtime smoke: passed (${platform}-${arch})\n`,
+    );
   } finally {
     await rm(extracted, { recursive: true, force: true });
   }
@@ -77,17 +86,25 @@ async function smoke(executable, cwd) {
   run(executable, ['--help'], { cwd });
   const dataDir = path.join(cwd, 'synthetic-data');
   const { spawn } = await import('node:child_process');
-  const proc = spawn(executable, ['serve', '--data-dir', dataDir, '--listen', '127.0.0.1:0', '--token', 'synthetic-ci-token'], {
-    cwd,
-    env: { ...process.env, RUST_LOG: 'info' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const proc = spawn(
+    executable,
+    ['serve', '--data-dir', dataDir, '--listen', '127.0.0.1:0', '--token', 'synthetic-ci-token'],
+    {
+      cwd,
+      env: { ...process.env, RUST_LOG: 'info' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
   let stdout = '';
   let stderr = '';
   proc.stdout.setEncoding('utf8');
-  proc.stdout.on('data', chunk => { stdout += chunk; });
+  proc.stdout.on('data', (chunk) => {
+    stdout += chunk;
+  });
   proc.stderr.setEncoding('utf8');
-  proc.stderr.on('data', chunk => { stderr += chunk; });
+  proc.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
   const diagnostics = () => `stdout:\n${stdout}\nstderr:\n${stderr}`;
   try {
     const deadline = Date.now() + 15_000;
@@ -97,9 +114,13 @@ async function smoke(executable, cwd) {
       if (proc.exitCode !== null) {
         throw new Error(`Extracted server exited early. ${diagnostics()}`);
       }
-      address ??= stripVTControlCharacters(stdout).match(/(?:^|\r?\n)[^\r\n]*server listening address=(127\.0\.0\.1:\d+)\r?\n/)?.[1];
+      address ??= stripVTControlCharacters(stdout).match(
+        /(?:^|\r?\n)[^\r\n]*server listening address=(127\.0\.0\.1:\d+)\r?\n/,
+      )?.[1];
       if (!address) {
-        await new Promise(resolve => { setTimeout(resolve, 50); });
+        await new Promise((resolve) => {
+          setTimeout(resolve, 50);
+        });
         continue;
       }
       try {
@@ -113,22 +134,33 @@ async function smoke(executable, cwd) {
       } catch {
         // Retry until the smoke test deadline.
       }
-      await new Promise(resolve => { setTimeout(resolve, 150); });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 150);
+      });
     }
     if (!response?.ok) {
-      const detail = address ? `health check at ${address} did not succeed` : 'no loopback listening address was reported';
+      const detail = address
+        ? `health check at ${address} did not succeed`
+        : 'no loopback listening address was reported';
       throw new Error(`Extracted server failed its health smoke (${detail}). ${diagnostics()}`);
     }
     const health = await response.json();
-    if (typeof health.serverId !== 'string' || !health.serverId || typeof health.version !== 'string') {
+    if (
+      typeof health.serverId !== 'string' ||
+      !health.serverId ||
+      typeof health.version !== 'string'
+    ) {
       throw new Error(`Unexpected health response: ${JSON.stringify(health)}`);
     }
   } finally {
     proc.kill('SIGTERM');
-    await new Promise(resolve => {
+    await new Promise((resolve) => {
       if (proc.exitCode === null) {
         proc.once('exit', resolve);
-        setTimeout(() => { proc.kill('SIGKILL'); resolve(); }, 3000).unref();
+        setTimeout(() => {
+          proc.kill('SIGKILL');
+          resolve();
+        }, 3000).unref();
       } else {
         resolve();
       }
@@ -141,7 +173,14 @@ function checkMacLinkage(executable) {
   if (result.status !== 0) {
     throw new Error(`otool failed: ${result.stderr}`);
   }
-  const unexpected = result.stdout.split('\n').filter(line => /\(compatibility version/.test(line) && !/^\s*\/usr\/lib\//.test(line) && !/^\s*\/System\/Library\//.test(line));
+  const unexpected = result.stdout
+    .split('\n')
+    .filter(
+      (line) =>
+        /\(compatibility version/.test(line) &&
+        !/^\s*\/usr\/lib\//.test(line) &&
+        !/^\s*\/System\/Library\//.test(line),
+    );
   if (unexpected.length) {
     throw new Error(`Unexpected non-system macOS linkage:\n${unexpected.join('\n')}`);
   }

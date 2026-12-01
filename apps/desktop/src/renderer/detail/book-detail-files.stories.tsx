@@ -31,27 +31,43 @@ const second = {
 };
 const queryClient = new QueryClient();
 const store = createStore();
-const readers: Array<ReaderProfile> = [{ id: 'reader-1', name: 'Sample reader', mode: 'system', args: [], isDefault: true }];
+const readers: Array<ReaderProfile> = [
+  { id: 'reader-1', name: 'Sample reader', mode: 'system', args: [], isDefault: true },
+];
 activateBookSelection(store, 'http://storybook.invalid', book.id);
 activateBookVersion(store, 'http://storybook.invalid', book.id, first.versionId);
 
 function InteractiveFilesStory() {
   const selectedVersionId = useAtomValue(selectedVersionIdAtom);
-  const selectedVersion = [first, second].find((item) => item.versionId === selectedVersionId) ?? first;
-  return <>
-    <BookDetailFiles origin="http://storybook.invalid" connected={false} book={book} version={selectedVersion} versions={[first, second]} readers={readers} />
-    <output aria-label="Selected version ID">{selectedVersionId}</output>
-  </>;
+  const selectedVersion =
+    [first, second].find((item) => item.versionId === selectedVersionId) ?? first;
+  return (
+    <>
+      <BookDetailFiles
+        origin="http://storybook.invalid"
+        connected={false}
+        book={book}
+        version={selectedVersion}
+        versions={[first, second]}
+        readers={readers}
+      />
+      <output aria-label="Selected version ID">{selectedVersionId}</output>
+    </>
+  );
 }
 
 const meta = {
   title: 'Library/Book detail/Files and reader',
   component: InteractiveFilesStory,
-  decorators: [(Story: () => ReactNode) => (
-    <QueryClientProvider client={queryClient}>
-      <Provider store={store}><Story /></Provider>
-    </QueryClientProvider>
-  )],
+  decorators: [
+    (Story: () => ReactNode) => (
+      <QueryClientProvider client={queryClient}>
+        <Provider store={store}>
+          <Story />
+        </Provider>
+      </QueryClientProvider>
+    ),
+  ],
 } satisfies Meta<typeof BookDetailFiles>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -67,10 +83,14 @@ export const VersionHistoryAndReader: Story = {
 
     const reader = canvas.getByRole('combobox', { name: 'Reader' });
     await userEvent.click(reader);
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'Sample reader' }));
+    await userEvent.click(
+      await within(document.body).findByRole('option', { name: 'Sample reader' }),
+    );
     await expect(reader).toHaveTextContent('Sample reader');
     await userEvent.click(reader);
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'Default reader' }));
+    await userEvent.click(
+      await within(document.body).findByRole('option', { name: 'Default reader' }),
+    );
     await expect(reader).toHaveTextContent('Default reader');
   },
 };

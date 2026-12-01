@@ -3,28 +3,60 @@ import React, { useCallback, useContext, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Provider as JotaiProvider, useAtomValue, useSetAtom, useStore } from 'jotai';
-import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useBlocker, useRouter, useRouterState, useSearch } from '@tanstack/react-router';
+import {
+  createHashHistory,
+  createRoute,
+  createRouter,
+  createRootRoute,
+  Outlet,
+  redirect,
+  RouterProvider,
+  useBlocker,
+  useRouter,
+  useRouterState,
+  useSearch,
+} from '@tanstack/react-router';
 import { errorAtom } from './shell-state.js';
 import { ShellFeedback } from './shell-feedback.js';
 import { ServerOriginStateProvider, shellStore } from './server-origin-state.js';
 import { serverOriginFromUrl } from './server-origin-store.js';
 import { bookDetailDirtyAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
-import { desktopConfigAtom, desktopConfigStatusAtom, loadDesktopConfig } from './local-config-state.js';
+import {
+  desktopConfigAtom,
+  desktopConfigStatusAtom,
+  loadDesktopConfig,
+} from './local-config-state.js';
 import { RootsScansPage } from '../roots-scans/roots-scans.js';
 import { LibraryScanRefresh } from '../library/library-scan-refresh.js';
 import type { DesktopBridge, ReaderProfile } from '../../shared/ipc.js';
 import { SettingsPage } from '../settings/settings-page.js';
 import { ReaderSettingsProvider } from '../settings/reader-settings.js';
 import { LibraryPage } from '../library/library.js';
-import { defaultLibrarySearch, libraryFiltersFromSearch, parseLibrarySearch, stringifyLibrarySearch, validateLibrarySearch } from '../library/library-search.js';
+import {
+  defaultLibrarySearch,
+  libraryFiltersFromSearch,
+  parseLibrarySearch,
+  stringifyLibrarySearch,
+  validateLibrarySearch,
+} from '../library/library-search.js';
 declare global {
   interface Window {
     henshin: DesktopBridge;
   }
 }
 
-type ServerConnection = { serverOrigin: string; connected: boolean; tokenConfigured: boolean; readers: Array<ReaderProfile> };
-const ServerConnectionContext = React.createContext<ServerConnection>({ serverOrigin: '', connected: false, tokenConfigured: false, readers: [] });
+type ServerConnection = {
+  serverOrigin: string;
+  connected: boolean;
+  tokenConfigured: boolean;
+  readers: Array<ReaderProfile>;
+};
+const ServerConnectionContext = React.createContext<ServerConnection>({
+  serverOrigin: '',
+  connected: false,
+  tokenConfigured: false,
+  readers: [],
+});
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -49,16 +81,24 @@ function App() {
   const setConfigStatus = useSetAtom(desktopConfigStatusAtom);
   useEffect(() => {
     let active = true;
-    void loadDesktopConfig().then((loaded) => {
-      if (!active) { return; }
-      setConfig(loaded);
-      setConfigStatus('ready');
-    }).catch((error_: unknown) => {
-      if (!active) { return; }
-      setConfigStatus('error');
-      setError(error_ instanceof Error ? error_.message : String(error_));
-    });
-    return () => { active = false; };
+    void loadDesktopConfig()
+      .then((loaded) => {
+        if (!active) {
+          return;
+        }
+        setConfig(loaded);
+        setConfigStatus('ready');
+      })
+      .catch((error_: unknown) => {
+        if (!active) {
+          return;
+        }
+        setConfigStatus('error');
+        setError(error_ instanceof Error ? error_.message : String(error_));
+      });
+    return () => {
+      active = false;
+    };
   }, [setConfig, setConfigStatus, setError]);
   const serverOrigin = serverOriginFromUrl(config.connection.url);
   const previousServerOrigin = useRef(serverOrigin);
@@ -70,7 +110,7 @@ function App() {
     tokenConfigured: Boolean(config.connection.tokenConfigured),
     readers: config.readers,
   };
-  const navigateToTab = (nextPath: typeof views[number]['path']) => {
+  const navigateToTab = (nextPath: (typeof views)[number]['path']) => {
     if (nextPath === '/library') {
       void router.navigate({ to: nextPath, search: lastLibrarySearch.current });
     } else {
@@ -78,7 +118,9 @@ function App() {
     }
   };
   useEffect(() => {
-    if (pathname === '/library') { lastLibrarySearch.current = validateLibrarySearch(location.search); }
+    if (pathname === '/library') {
+      lastLibrarySearch.current = validateLibrarySearch(location.search);
+    }
   }, [location.search, pathname]);
   useEffect(() => {
     if (previousServerOrigin.current && previousServerOrigin.current !== serverOrigin) {
@@ -107,7 +149,13 @@ function App() {
           <div className="text-[21px] font-bold tracking-[-.04em]">Henshin</div>
           <nav className="flex gap-2">
             {views.map(({ label, path }) => (
-              <button type="button" key={label} aria-current={tab === label ? 'page' : undefined} className={`cursor-pointer rounded-lg border border-transparent px-3 py-2 text-base font-normal leading-normal [font-family:inherit] focus-visible:outline-2 focus-visible:outline-ring ${tab === label ? 'bg-accent text-accent-foreground' : 'bg-transparent text-muted-foreground'}`} onClick={() => navigateToTab(path)}>
+              <button
+                type="button"
+                key={label}
+                aria-current={tab === label ? 'page' : undefined}
+                className={`cursor-pointer rounded-lg border border-transparent px-3 py-2 text-base font-normal leading-normal [font-family:inherit] focus-visible:outline-2 focus-visible:outline-ring ${tab === label ? 'bg-accent text-accent-foreground' : 'bg-transparent text-muted-foreground'}`}
+                onClick={() => navigateToTab(path)}
+              >
                 {label}
               </button>
             ))}
@@ -117,7 +165,15 @@ function App() {
         <ServerOriginStateProvider key={serverOrigin}>
           <DirtyDraftUnloadGuard />
           <ServerOriginFeedback />
-          <LibraryScanRefresh serverOrigin={serverOrigin} connected={connection.connected} filters={libraryFiltersFromSearch(pathname === '/library' ? validateLibrarySearch(location.search) : defaultLibrarySearch)} />
+          <LibraryScanRefresh
+            serverOrigin={serverOrigin}
+            connected={connection.connected}
+            filters={libraryFiltersFromSearch(
+              pathname === '/library'
+                ? validateLibrarySearch(location.search)
+                : defaultLibrarySearch,
+            )}
+          />
           <Outlet />
         </ServerOriginStateProvider>
       </div>
@@ -131,9 +187,22 @@ if (!root) {
 }
 
 const rootRoute = createRootRoute({ component: App });
-const libraryRoute = createRoute({ getParentRoute: () => rootRoute, path: views[0].routePath, validateSearch: validateLibrarySearch, component: LibraryRoute });
-const rootsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[1].routePath, component: RootsScansRoute });
-const settingsRoute = createRoute({ getParentRoute: () => rootRoute, path: views[2].routePath, component: SettingsRoute });
+const libraryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: views[0].routePath,
+  validateSearch: validateLibrarySearch,
+  component: LibraryRoute,
+});
+const rootsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: views[1].routePath,
+  component: RootsScansRoute,
+});
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: views[2].routePath,
+  component: SettingsRoute,
+});
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
@@ -148,7 +217,9 @@ const router = createRouter({
 });
 
 declare module '@tanstack/react-router' {
-  interface Register { router: typeof router }
+  interface Register {
+    router: typeof router;
+  }
 }
 
 createRoot(root).render(
@@ -180,11 +251,17 @@ function SettingsRoute() {
 function ServerOriginFeedback() {
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const selectedEntryId = useAtomValue(selectedEntryIdAtom);
-  if (pathname === '/library' && selectedEntryId) { return null; }
-  return <>
-    <JotaiProvider store={shellStore}><ShellFeedback /></JotaiProvider>
-    <ShellFeedback />
-  </>;
+  if (pathname === '/library' && selectedEntryId) {
+    return null;
+  }
+  return (
+    <>
+      <JotaiProvider store={shellStore}>
+        <ShellFeedback />
+      </JotaiProvider>
+      <ShellFeedback />
+    </>
+  );
 }
 
 const allowNavigation = () => false;

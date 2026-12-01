@@ -16,48 +16,72 @@ void test('connection health completes before connection:save preserves concurre
     const initial = {
       connection: { url: 'http://old.local/api', token: 'saved-old-token' },
       mappings: { comics: '/comics' },
-      readers: [{ id: 'reader', name: 'Reader', mode: 'system' as const, args: [], isDefault: true }],
+      readers: [
+        { id: 'reader', name: 'Reader', mode: 'system' as const, args: [], isDefault: true },
+      ],
     };
     await writeConfig(directory, initial);
     let config = await readConfig(directory);
     const configHandlers = createConfigIpcHandlers(
       () => config,
-      next => { config = next; },
-      next => writeConfig(directory, next),
-    );
-    let testConnection: ((_event: unknown, candidate: { url: string; token: string }) => Promise<{ serverId: string; version: string }>) | undefined;
-    registerConnectionIpcHandler({
-      handle: (channel, listener) => {
-        assert.equal(channel, 'connection:test');
-        testConnection = listener;
+      (next) => {
+        config = next;
       },
-    }, () => config);
+      (next) => writeConfig(directory, next),
+    );
+    let testConnection:
+      | ((
+          _event: unknown,
+          candidate: { url: string; token: string },
+        ) => Promise<{ serverId: string; version: string }>)
+      | undefined;
+    registerConnectionIpcHandler(
+      {
+        handle: (channel, listener) => {
+          assert.equal(channel, 'connection:test');
+          testConnection = listener;
+        },
+      },
+      () => config,
+    );
     assert.ok(testConnection);
     let responseStatus = 401;
     let responseOverride: Response | undefined;
     let holdSuccessfulHealth = false;
     const healthCallbacks: HealthCallbacks = {};
-    const healthStarted = new Promise<void>(resolve => { healthCallbacks.markStarted = resolve; });
-    const healthGate = new Promise<void>(resolve => { healthCallbacks.release = resolve; });
+    const healthStarted = new Promise<void>((resolve) => {
+      healthCallbacks.markStarted = resolve;
+    });
+    const healthGate = new Promise<void>((resolve) => {
+      healthCallbacks.release = resolve;
+    });
     let authorization = '';
-    globalThis.fetch = (async (_input, init) => {
+    globalThis.fetch = async (_input, init) => {
       authorization = new Headers(init?.headers).get('Authorization') ?? '';
       if (holdSuccessfulHealth) {
         healthCallbacks.markStarted?.();
         await healthGate;
       }
-      if (responseOverride) { return responseOverride; }
+      if (responseOverride) {
+        return responseOverride;
+      }
       return responseStatus === 200
         ? Response.json({ serverId: 'candidate', version: '1.2.3' })
-        : Response.json({ error: 'Candidate rejected the bearer token.' }, { status: responseStatus });
-    });
+        : Response.json(
+            { error: 'Candidate rejected the bearer token.' },
+            { status: responseStatus },
+          );
+    };
 
     await assert.rejects(
       testConnection({}, { url: 'http://new.local', token: 'wrong-token' }),
       /Candidate rejected the bearer token\./,
     );
     assert.deepEqual(config, initial);
-    assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'desktop-config.json'), 'utf8')), initial);
+    assert.deepEqual(
+      JSON.parse(await readFile(path.join(directory, 'desktop-config.json'), 'utf8')),
+      initial,
+    );
 
     for (const malformedResponse of [new Response(null, { status: 204 }), Response.json({})]) {
       responseOverride = malformedResponse;
@@ -66,7 +90,10 @@ void test('connection health completes before connection:save preserves concurre
         /invalid health response/,
       );
       assert.deepEqual(config, initial);
-      assert.deepEqual(JSON.parse(await readFile(path.join(directory, 'desktop-config.json'), 'utf8')), initial);
+      assert.deepEqual(
+        JSON.parse(await readFile(path.join(directory, 'desktop-config.json'), 'utf8')),
+        initial,
+      );
     }
     responseOverride = undefined;
 
@@ -75,10 +102,13 @@ void test('connection health completes before connection:save preserves concurre
       testConnection({}, { url: 'http://new.local', token: '' }),
       /Set the server URL and bearer token/,
     );
-    assert.deepEqual(await testConnection({}, { url: 'http://new.local', token: 'candidate-token' }), {
-      serverId: 'candidate',
-      version: '1.2.3',
-    });
+    assert.deepEqual(
+      await testConnection({}, { url: 'http://new.local', token: 'candidate-token' }),
+      {
+        serverId: 'candidate',
+        version: '1.2.3',
+      },
+    );
     assert.equal(authorization, 'Bearer candidate-token');
     assert.deepEqual(await testConnection({}, { url: 'http://old.local/other-path', token: '' }), {
       serverId: 'candidate',
@@ -96,7 +126,10 @@ void test('connection health completes before connection:save preserves concurre
 
     await configHandlers['connection:save']({}, { url: 'http://old.local/other-path', token: '' });
     config = await readConfig(directory);
-    assert.deepEqual(config.connection, { url: 'http://old.local/other-path', token: 'saved-old-token' });
+    assert.deepEqual(config.connection, {
+      url: 'http://old.local/other-path',
+      token: 'saved-old-token',
+    });
     assert.deepEqual(config.mappings, initial.mappings);
     assert.deepEqual(config.readers, updatedReaders);
   } finally {

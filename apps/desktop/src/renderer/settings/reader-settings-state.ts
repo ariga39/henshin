@@ -30,7 +30,14 @@ export function createInitialReaderValues(readers: Array<ReaderProfile> = []): R
 
 export function createNewReaderValues(isDefault = true): ReaderFormValues {
   return {
-    reader: { id: crypto.randomUUID(), name: '', mode: 'executable', executable: '', args: [], isDefault },
+    reader: {
+      id: crypto.randomUUID(),
+      name: '',
+      mode: 'executable',
+      executable: '',
+      args: [],
+      isDefault,
+    },
     readerArgs: '',
   };
 }
@@ -40,16 +47,24 @@ export function readerFormValuesForProfile(reader: ReaderProfile): ReaderFormVal
 }
 
 export function readerFormValuesEqual(left: ReaderFormValues, right: ReaderFormValues): boolean {
-  return left.reader.id === right.reader.id
-    && left.reader.name === right.reader.name
-    && left.reader.mode === right.reader.mode
-    && left.reader.executable === right.reader.executable
-    && left.reader.isDefault === right.reader.isDefault
-    && left.readerArgs === right.readerArgs;
+  return (
+    left.reader.id === right.reader.id &&
+    left.reader.name === right.reader.name &&
+    left.reader.mode === right.reader.mode &&
+    left.reader.executable === right.reader.executable &&
+    left.reader.isDefault === right.reader.isDefault &&
+    left.readerArgs === right.readerArgs
+  );
 }
 
-export function applyExecutableSelection(current: ReaderFormValues, selectedReaderId: string, executable: string): ReaderFormValues {
-  if (current.reader.id !== selectedReaderId) { return current; }
+export function applyExecutableSelection(
+  current: ReaderFormValues,
+  selectedReaderId: string,
+  executable: string,
+): ReaderFormValues {
+  if (current.reader.id !== selectedReaderId) {
+    return current;
+  }
   return { ...current, reader: { ...current.reader, executable } };
 }
 
@@ -59,13 +74,21 @@ export function reconcileReaderFormAfterListWrite(
   write: ReaderListWrite,
 ): ReaderFormReconciliation {
   if (write.action === 'delete' && current.reader.id === write.deletedReaderId) {
-    return { values: createInitialReaderValues(write.readers), resetBaseline: true, rebaseDefault: false };
+    return {
+      values: createInitialReaderValues(write.readers),
+      resetBaseline: true,
+      rebaseDefault: false,
+    };
   }
 
   if (write.action === 'form' && readerFormValuesEqual(current, write.submittedDraft)) {
     const saved = write.readers.find((reader) => reader.id === write.submittedDraft.reader.id);
     if (saved) {
-      return { values: readerFormValuesForProfile(saved), resetBaseline: true, rebaseDefault: false };
+      return {
+        values: readerFormValuesForProfile(saved),
+        resetBaseline: true,
+        rebaseDefault: false,
+      };
     }
   }
 
@@ -87,26 +110,40 @@ export function reconcileReaderFormAfterListWrite(
   return { values: current, resetBaseline: false, rebaseDefault: false };
 }
 
-export function deleteReaderProfiles(readers: Array<ReaderProfile>, readerId: string): Array<ReaderProfile> {
+export function deleteReaderProfiles(
+  readers: Array<ReaderProfile>,
+  readerId: string,
+): Array<ReaderProfile> {
   const remaining = readers.filter((reader) => reader.id !== readerId);
-  if (!readers.some((reader) => reader.id === readerId && reader.isDefault) || remaining.length === 0) {
+  if (
+    !readers.some((reader) => reader.id === readerId && reader.isDefault) ||
+    remaining.length === 0
+  ) {
     return remaining;
   }
   return remaining.map((reader, index) => ({ ...reader, isDefault: index === 0 }));
 }
 
-export function upsertReaderProfile(readers: Array<ReaderProfile>, saved: ReaderProfile): Array<ReaderProfile> {
+export function upsertReaderProfile(
+  readers: Array<ReaderProfile>,
+  saved: ReaderProfile,
+): Array<ReaderProfile> {
   return [
-    ...readers
-      .flatMap((reader) => reader.id === saved.id
+    ...readers.flatMap((reader) =>
+      reader.id === saved.id
         ? []
-        : [{ ...reader, isDefault: saved.isDefault ? false : reader.isDefault }]),
+        : [{ ...reader, isDefault: saved.isDefault ? false : reader.isDefault }],
+    ),
     saved,
   ];
 }
 
 export function readerValidationError(reader: ReaderProfile): string | undefined {
-  if (!reader.name.trim()) { return 'Enter a reader name.'; }
-  if (reader.mode === 'executable' && !reader.executable?.trim()) { return 'Choose an executable path.'; }
+  if (!reader.name.trim()) {
+    return 'Enter a reader name.';
+  }
+  if (reader.mode === 'executable' && !reader.executable?.trim()) {
+    return 'Choose an executable path.';
+  }
   return undefined;
 }

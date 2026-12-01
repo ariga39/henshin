@@ -14,31 +14,53 @@ void test('failed config IPC persistence leaves in-memory connection, mappings, 
   let rejectPersistence = true;
   const handlers = createConfigIpcHandlers(
     () => config,
-    next => { config = next; },
-    async () => { if (rejectPersistence) { throw new Error('disk is full'); } },
+    (next) => {
+      config = next;
+    },
+    async () => {
+      if (rejectPersistence) {
+        throw new Error('disk is full');
+      }
+    },
   );
 
-  await assert.rejects(handlers['config:save']({}, {
-    connection: { url: 'http://new.local', token: 'new-secret' },
-    mappings: {},
-    readers: [],
-  }), /disk is full/);
+  await assert.rejects(
+    handlers['config:save'](
+      {},
+      {
+        connection: { url: 'http://new.local', token: 'new-secret' },
+        mappings: {},
+        readers: [],
+      },
+    ),
+    /disk is full/,
+  );
   assert.deepEqual(config, initial);
 
   await assert.rejects(handlers['root:map']({}, 'root', '/new/path'), /disk is full/);
   assert.deepEqual(config, initial);
 
-  await assert.rejects(handlers['reader:save']({}, [{ id: 'new', name: 'New reader', mode: 'system', args: [], isDefault: true }]), /disk is full/);
+  await assert.rejects(
+    handlers['reader:save']({}, [
+      { id: 'new', name: 'New reader', mode: 'system', args: [], isDefault: true },
+    ]),
+    /disk is full/,
+  );
   assert.deepEqual(config, initial);
 
   rejectPersistence = false;
-  await handlers['config:save']({}, {
-    connection: { url: 'http://new.local', token: 'new-secret' },
-    mappings: { root: '/new/path' },
-    readers: [],
-  });
+  await handlers['config:save'](
+    {},
+    {
+      connection: { url: 'http://new.local', token: 'new-secret' },
+      mappings: { root: '/new/path' },
+      readers: [],
+    },
+  );
   assert.deepEqual(config.connection, { url: 'http://new.local', token: 'new-secret' });
-  assert.deepEqual(await handlers['root:map']({}, 'root', '/mapped/path'), { root: '/mapped/path' });
+  assert.deepEqual(await handlers['root:map']({}, 'root', '/mapped/path'), {
+    root: '/mapped/path',
+  });
   assert.deepEqual(await handlers['reader:save']({}, []), []);
 });
 
@@ -46,7 +68,9 @@ void test('config view omits the saved bearer token', async () => {
   let config = { ...emptyConfig(), connection: { url: 'http://server.local', token: 'secret' } };
   const handlers = createConfigIpcHandlers(
     () => config,
-    next => { config = next; },
+    (next) => {
+      config = next;
+    },
     async () => undefined,
   );
   const view = handlers['config:get']({});

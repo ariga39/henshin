@@ -30,28 +30,54 @@ export function galleryBindingFilters(selection: GalleryBindingFilter): GalleryB
 }
 
 export function currentLibraryFilters(values: {
-  query: string; includeTags: Array<string>; excludeTags: Array<string>; rootId: string;
-  status: string; sort: string; order: '' | 'asc' | 'desc'; offset: number; ehBindSource: '' | 'auto';
-  unbound: boolean; hasIndexError: boolean;
+  query: string;
+  includeTags: Array<string>;
+  excludeTags: Array<string>;
+  rootId: string;
+  status: string;
+  sort: string;
+  order: '' | 'asc' | 'desc';
+  offset: number;
+  ehBindSource: '' | 'auto';
+  unbound: boolean;
+  hasIndexError: boolean;
 }): LibraryFilters {
-  const galleryFilters = values.ehBindSource === 'auto'
-    ? galleryBindingFilters('auto')
-    : galleryBindingFilters(values.unbound ? 'unbound' : 'all');
+  const galleryFilters =
+    values.ehBindSource === 'auto'
+      ? galleryBindingFilters('auto')
+      : galleryBindingFilters(values.unbound ? 'unbound' : 'all');
   const filters: LibraryFilters = {
-    q: values.query, includeTags: values.includeTags, excludeTags: values.excludeTags,
-    rootId: values.rootId, status: values.status, sort: values.sort,
-    limit: libraryPageSize, offset: values.offset,
+    q: values.query,
+    includeTags: values.includeTags,
+    excludeTags: values.excludeTags,
+    rootId: values.rootId,
+    status: values.status,
+    sort: values.sort,
+    limit: libraryPageSize,
+    offset: values.offset,
   };
-  if (values.order) { filters.order = values.order; }
-  if (galleryFilters.ehBindSource) { filters.ehBindSource = galleryFilters.ehBindSource; }
-  if (galleryFilters.unbound) { filters.unbound = true; }
-  if (values.hasIndexError) { filters.hasIndexError = true; }
+  if (values.order) {
+    filters.order = values.order;
+  }
+  if (galleryFilters.ehBindSource) {
+    filters.ehBindSource = galleryFilters.ehBindSource;
+  }
+  if (galleryFilters.unbound) {
+    filters.unbound = true;
+  }
+  if (values.hasIndexError) {
+    filters.hasIndexError = true;
+  }
   return filters;
 }
 
 export type View = 'Library' | 'Roots & Scans' | 'Settings';
 
-export function shouldRefreshSelectedOnTabChange(previousTab: View, nextTab: View, connected: boolean): boolean {
+export function shouldRefreshSelectedOnTabChange(
+  previousTab: View,
+  nextTab: View,
+  connected: boolean,
+): boolean {
   return connected && previousTab !== 'Library' && nextTab === 'Library';
 }
 
@@ -71,14 +97,20 @@ export function libraryQuery(filters: LibraryFilters): string {
   }
   params.set('status', filters.status);
   params.set('sort', filters.sort);
-  if (filters.order) { params.set('order', filters.order); }
+  if (filters.order) {
+    params.set('order', filters.order);
+  }
   params.set('limit', String(filters.limit));
   params.set('offset', String(filters.offset));
   if (filters.ehBindSource) {
     params.set('ehBindSource', filters.ehBindSource);
   }
-  if (filters.unbound) { params.set('unbound', 'true'); }
-  if (filters.hasIndexError) { params.set('hasIndexError', 'true'); }
+  if (filters.unbound) {
+    params.set('unbound', 'true');
+  }
+  if (filters.hasIndexError) {
+    params.set('hasIndexError', 'true');
+  }
   return params.toString();
 }
 
@@ -87,13 +119,26 @@ export function clampLibraryOffset(offset: number, total: number, pageSize: numb
   return Math.min(offset, lastPageOffset);
 }
 
-export function scanObservation(previouslyRunning: boolean, previousProgress: string, scans: Array<{ id: string; status: string; indexed: number }>) {
+export function scanObservation(
+  previouslyRunning: boolean,
+  previousProgress: string,
+  scans: Array<{ id: string; status: string; indexed: number }>,
+) {
   const running = scans.some((scan) => scan.status === 'running');
-  const progress = scans.reduce<Array<string>>((items, scan) => {
-    if (scan.status === 'running') { items.push(`${scan.id}:${scan.indexed}`); }
-    return items;
-  }, []).join(',');
-  return { running, progress, tick: running && progress !== previousProgress, settled: previouslyRunning && !running };
+  const progress = scans
+    .reduce<Array<string>>((items, scan) => {
+      if (scan.status === 'running') {
+        items.push(`${scan.id}:${scan.indexed}`);
+      }
+      return items;
+    }, [])
+    .join(',');
+  return {
+    running,
+    progress,
+    tick: running && progress !== previousProgress,
+    settled: previouslyRunning && !running,
+  };
 }
 
 export type EntryPersonalFields = {
@@ -119,7 +164,13 @@ export function entryPath(entryId: string): string {
   return `/api/entries/${encodeURIComponent(entryId)}`;
 }
 
-export type EhLookupBody = { mode: 'auto' | 'title' | 'cover'; autoBind?: false; query?: string; site?: string; includeExpunged?: boolean };
+export type EhLookupBody = {
+  mode: 'auto' | 'title' | 'cover';
+  autoBind?: false;
+  query?: string;
+  site?: string;
+  includeExpunged?: boolean;
+};
 export type TagOrigins = { eh: Array<string>; local: Array<string> };
 
 export function ehLookupBody(
@@ -185,16 +236,12 @@ export function shouldRemoveVersionFromAutoFilter(
 ): boolean {
   // The server's one-row-per-book projection uses the first active version,
   // falling back to the oldest version. The list is ordered oldest-first.
-  const representativeVersion = versions.find((version) => version.status === 'active') ?? versions[0];
+  const representativeVersion =
+    versions.find((version) => version.status === 'active') ?? versions[0];
   if (representativeVersion?.versionId !== updatedVersionId) {
     return false;
   }
-  return shouldRemoveFromAutoFilter(
-    filter,
-    visibleEntryIds,
-    entryId,
-    nextBindSource,
-  );
+  return shouldRemoveFromAutoFilter(filter, visibleEntryIds, entryId, nextBindSource);
 }
 
 export type UnbindPageReconciliation = {
@@ -209,12 +256,14 @@ export function reconcileUnbindPage(
   versions: Array<{ versionId?: string; status?: string; ehBindSource?: 'auto' | 'manual' | null }>,
   unboundVersionId: string,
 ): UnbindPageReconciliation {
-  const representativeVersion = versions.find((version) => version.status === 'active') ?? versions[0];
+  const representativeVersion =
+    versions.find((version) => version.status === 'active') ?? versions[0];
   return {
     offset: clampLibraryOffset(offset, refreshedTotal, libraryPageSize),
-    removedFromAutoFilter: filter === 'auto'
-      && representativeVersion?.versionId === unboundVersionId
-      && representativeVersion.ehBindSource === 'auto',
+    removedFromAutoFilter:
+      filter === 'auto' &&
+      representativeVersion?.versionId === unboundVersionId &&
+      representativeVersion.ehBindSource === 'auto',
   };
 }
 
@@ -225,13 +274,14 @@ export function canAttachSingleVersionSource(source: {
   localTags?: Array<string>;
   hiddenTags?: Array<string>;
 }): boolean {
-  return source.versions?.length === 1
-    && (source.customTitle === null || source.customTitle === undefined)
-    && !source.note
-    && !source.localTags?.length
-    && !source.hiddenTags?.length;
+  return (
+    source.versions?.length === 1 &&
+    (source.customTitle === null || source.customTitle === undefined) &&
+    !source.note &&
+    !source.localTags?.length &&
+    !source.hiddenTags?.length
+  );
 }
-
 
 export function effectiveTitle(entry: {
   customTitle?: string;
@@ -240,7 +290,9 @@ export function effectiveTitle(entry: {
   ehTitle?: string;
   title: string;
 }): string {
-  return entry.customTitle || entry.ehDisplayTitle || entry.ehTitleJpn || entry.ehTitle || entry.title;
+  return (
+    entry.customTitle || entry.ehDisplayTitle || entry.ehTitleJpn || entry.ehTitle || entry.title
+  );
 }
 
 export function effectiveTagOrigins(input: {

@@ -8,9 +8,11 @@ export const ServerOriginStoreContext = createContext<ReturnType<typeof createSt
 export function ServerOriginStateProvider({ children }: { children: React.ReactNode }) {
   const [store] = useState(createServerOriginStore);
   useLayoutEffect(() => () => activateDetailOrigin(store, ''), [store]);
-  return <JotaiProvider store={store}>
-    <ServerOriginStoreContext.Provider value={store}>
-      {children}
-    </ServerOriginStoreContext.Provider>
-  </JotaiProvider>;
+  return (
+    <JotaiProvider store={store}>
+      <ServerOriginStoreContext.Provider value={store}>
+        {children}
+      </ServerOriginStoreContext.Provider>
+    </JotaiProvider>
+  );
 }

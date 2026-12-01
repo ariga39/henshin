@@ -1,5 +1,13 @@
 import type { createStore } from 'jotai';
-import { bookDetailDirtyAtom, bookDetailLookupQueryAtom, bookDetailPersonalDraftAtom, bookDetailSessionAtom, detailBusyAtom, detailBusyScope, lookupSessionAtom } from './book-detail-state.js';
+import {
+  bookDetailDirtyAtom,
+  bookDetailLookupQueryAtom,
+  bookDetailPersonalDraftAtom,
+  bookDetailSessionAtom,
+  detailBusyAtom,
+  detailBusyScope,
+  lookupSessionAtom,
+} from './book-detail-state.js';
 
 type DetailStore = ReturnType<typeof createStore>;
 
@@ -19,7 +27,9 @@ function resetLookup(store: DetailStore): void {
 
 export function activateDetailOrigin(store: DetailStore, origin: string): void {
   const current = store.get(bookDetailSessionAtom);
-  if (current.origin === origin) { return; }
+  if (current.origin === origin) {
+    return;
+  }
   store.set(bookDetailSessionAtom, {
     ...current,
     origin,
@@ -29,9 +39,15 @@ export function activateDetailOrigin(store: DetailStore, origin: string): void {
   resetLookup(store);
 }
 
-export function activateBookSelection(store: DetailStore, origin: string, entryId: string | null): void {
+export function activateBookSelection(
+  store: DetailStore,
+  origin: string,
+  entryId: string | null,
+): void {
   const active = store.get(bookDetailSessionAtom);
-  if (active.origin === origin && active.entryId === entryId) { return; }
+  if (active.origin === origin && active.entryId === entryId) {
+    return;
+  }
   activateDetailOrigin(store, origin);
   const current = store.get(bookDetailSessionAtom);
   store.set(bookDetailSessionAtom, {
@@ -46,12 +62,19 @@ export function activateBookSelection(store: DetailStore, origin: string, entryI
   store.set(bookDetailDirtyAtom, null);
 }
 
-export function activateBookVersion(store: DetailStore, origin: string, entryId: string, versionId: string): void {
+export function activateBookVersion(
+  store: DetailStore,
+  origin: string,
+  entryId: string,
+  versionId: string,
+): void {
   activateDetailOrigin(store, origin);
   const current = store.get(bookDetailSessionAtom);
   const selectionChanged = current.entryId !== entryId;
   const versionChanged = selectionChanged || current.versionId !== versionId;
-  if (!selectionChanged && !versionChanged) { return; }
+  if (!selectionChanged && !versionChanged) {
+    return;
+  }
   store.set(bookDetailSessionAtom, {
     ...current,
     entryId,
@@ -59,7 +82,9 @@ export function activateBookVersion(store: DetailStore, origin: string, entryId:
     selectionGeneration: current.selectionGeneration + Number(selectionChanged),
     versionGeneration: current.versionGeneration + Number(versionChanged),
   });
-  if (versionChanged) { resetLookup(store); }
+  if (versionChanged) {
+    resetLookup(store);
+  }
 }
 
 export function captureBookDetailAction(
@@ -82,15 +107,24 @@ export function captureBookDetailOriginAction(origin: string): BookDetailOriginS
   return { origin };
 }
 
-export function isCurrentBookDetailAction(store: DetailStore, scope: BookDetailActionScope | BookDetailOriginScope): boolean {
+export function isCurrentBookDetailAction(
+  store: DetailStore,
+  scope: BookDetailActionScope | BookDetailOriginScope,
+): boolean {
   const current = store.get(bookDetailSessionAtom);
-  if (scope.origin !== current.origin) { return false; }
-  if (!('entryId' in scope)) { return true; }
-  return scope.entryId === current.entryId
-    && scope.selectionGeneration === current.selectionGeneration
-    && (scope.versionId === undefined || (
-      scope.versionId === current.versionId && scope.versionGeneration === current.versionGeneration
-    ));
+  if (scope.origin !== current.origin) {
+    return false;
+  }
+  if (!('entryId' in scope)) {
+    return true;
+  }
+  return (
+    scope.entryId === current.entryId &&
+    scope.selectionGeneration === current.selectionGeneration &&
+    (scope.versionId === undefined ||
+      (scope.versionId === current.versionId &&
+        scope.versionGeneration === current.versionGeneration))
+  );
 }
 
 export async function continueBookDetailAction<T>(
@@ -100,15 +134,19 @@ export async function continueBookDetailAction<T>(
   apply: () => T,
 ): Promise<T | undefined> {
   await waitFor;
-  if (!isCurrentBookDetailAction(store, scope)) { return undefined; }
+  if (!isCurrentBookDetailAction(store, scope)) {
+    return undefined;
+  }
   return apply();
 }
 
 export function confirmBookDetailDraftDiscard(store: DetailStore): boolean {
   const dirty = store.get(bookDetailDirtyAtom);
   const session = store.get(bookDetailSessionAtom);
-  const savePending = session.entryId !== null
-    && Boolean(store.get(detailBusyAtom)[detailBusyScope(session.origin, session.entryId)]?.save);
-  const hasUnsavedDraft = dirty?.dirty && dirty.origin === session.origin && dirty.entryId === session.entryId;
+  const savePending =
+    session.entryId !== null &&
+    Boolean(store.get(detailBusyAtom)[detailBusyScope(session.origin, session.entryId)]?.save);
+  const hasUnsavedDraft =
+    dirty?.dirty && dirty.origin === session.origin && dirty.entryId === session.entryId;
   return !(hasUnsavedDraft || savePending) || window.confirm('Discard unsaved personal changes?');
 }

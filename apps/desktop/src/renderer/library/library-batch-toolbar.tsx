@@ -2,15 +2,37 @@ import React, { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAtom } from 'jotai';
 import { BatchSummary } from './batch-summary.js';
-import { batchSelectedIdsAtom, ehJobProgress, ehBatchSummaryDismissedAtom, ehBatchSummaryJobIdAtom } from './library-batch-state.js';
+import {
+  batchSelectedIdsAtom,
+  ehJobProgress,
+  ehBatchSummaryDismissedAtom,
+  ehBatchSummaryJobIdAtom,
+} from './library-batch-state.js';
 import { libraryFiltersFromSearch } from './library-search.js';
 import type { LibrarySearch } from './library-search.js';
 import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { useEntries } from '../api/books.js';
-import { clearEhJobStartFeedback, ehJobStartFeedbackNotice, useCancelEhJob, useEhJob, useEhJobStartFeedback, useStartEhJob } from '../api/eh-jobs.js';
+import {
+  clearEhJobStartFeedback,
+  ehJobStartFeedbackNotice,
+  useCancelEhJob,
+  useEhJob,
+  useEhJobStartFeedback,
+  useStartEhJob,
+} from '../api/eh-jobs.js';
 
-export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured, search }: { serverOrigin: string; connected: boolean; tokenConfigured: boolean; search: LibrarySearch }) {
+export function LibraryBatchToolbar({
+  serverOrigin,
+  connected,
+  tokenConfigured,
+  search,
+}: {
+  serverOrigin: string;
+  connected: boolean;
+  tokenConfigured: boolean;
+  search: LibrarySearch;
+}) {
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
   const [summaryDismissed, setSummaryDismissed] = useAtom(ehBatchSummaryDismissedAtom);
   const [summaryJobId, setSummaryJobId] = useAtom(ehBatchSummaryJobIdAtom);
@@ -52,21 +74,85 @@ export function LibraryBatchToolbar({ serverOrigin, connected, tokenConfigured, 
     setSummaryDismissed(false);
   };
 
-  return <>
-    <div className="mb-3 flex flex-wrap items-center gap-[10px]">
-      <Button type="button" variant="outline" disabled={busy || entries.length === 0 || entriesQuery.isPlaceholderData} onClick={() => setSelectedIds(entries.map((entry) => entry.id))}>Select all on page</Button>
-      <Button type="button" variant="outline" disabled={busy || !entries.some((entry) => !entry.ehGid || !entry.ehToken) || entriesQuery.isPlaceholderData} onClick={() => setSelectedIds(entries.filter((entry) => !entry.ehGid || !entry.ehToken).map((entry) => entry.id))}>Select unbound</Button>
-      <Button type="button" variant="outline" disabled={busy || selectedIds.length === 0} onClick={() => setSelectedIds([])}>Clear selection</Button>
-      <span className="text-xs leading-[normal] text-muted-foreground">{selectedIds.length} selected on this page</span>
-      {busy
-        ? <Button type="button" variant="destructive" disabled={cancelJob.isPending || !job} onClick={() => job && cancelJob.mutate(job.id)}>Cancel batch</Button>
-        : <Button type="button" disabled={!connected || !tokenConfigured || selectedIds.length === 0 || entriesQuery.isPlaceholderData || startJob.isPending} onClick={start}>Look up selected</Button>}
-    </div>
-    {startFeedbackMessage && <div className="flex items-center gap-2">
-      <InlineNotice className="flex-1" role="alert">{startFeedbackMessage}</InlineNotice>
-      <Button type="button" variant="outline" onClick={clearStartFeedback}>Dismiss</Button>
-    </div>}
-    {actionError && <InlineNotice role="alert">Batch request failed: {actionError.message}</InlineNotice>}
-    {batchProgress && !summaryDismissed && <BatchSummary progress={batchProgress} onDismiss={dismissSummary} />}
-  </>;
+  return (
+    <>
+      <div className="mb-3 flex flex-wrap items-center gap-[10px]">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || entries.length === 0 || entriesQuery.isPlaceholderData}
+          onClick={() => setSelectedIds(entries.map((entry) => entry.id))}
+        >
+          Select all on page
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={
+            busy ||
+            !entries.some((entry) => !entry.ehGid || !entry.ehToken) ||
+            entriesQuery.isPlaceholderData
+          }
+          onClick={() =>
+            setSelectedIds(
+              entries.filter((entry) => !entry.ehGid || !entry.ehToken).map((entry) => entry.id),
+            )
+          }
+        >
+          Select unbound
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || selectedIds.length === 0}
+          onClick={() => setSelectedIds([])}
+        >
+          Clear selection
+        </Button>
+        <span className="text-xs leading-[normal] text-muted-foreground">
+          {selectedIds.length} selected on this page
+        </span>
+        {busy ? (
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={cancelJob.isPending || !job}
+            onClick={() => job && cancelJob.mutate(job.id)}
+          >
+            Cancel batch
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            disabled={
+              !connected ||
+              !tokenConfigured ||
+              selectedIds.length === 0 ||
+              entriesQuery.isPlaceholderData ||
+              startJob.isPending
+            }
+            onClick={start}
+          >
+            Look up selected
+          </Button>
+        )}
+      </div>
+      {startFeedbackMessage && (
+        <div className="flex items-center gap-2">
+          <InlineNotice className="flex-1" role="alert">
+            {startFeedbackMessage}
+          </InlineNotice>
+          <Button type="button" variant="outline" onClick={clearStartFeedback}>
+            Dismiss
+          </Button>
+        </div>
+      )}
+      {actionError && (
+        <InlineNotice role="alert">Batch request failed: {actionError.message}</InlineNotice>
+      )}
+      {batchProgress && !summaryDismissed && (
+        <BatchSummary progress={batchProgress} onDismiss={dismissSummary} />
+      )}
+    </>
+  );
 }

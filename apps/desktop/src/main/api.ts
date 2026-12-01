@@ -11,7 +11,9 @@ export function requestTimeoutMs(pathname: string): number {
 }
 
 function isNamedTimeout(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'TimeoutError';
+  return (
+    typeof error === 'object' && error !== null && 'name' in error && error.name === 'TimeoutError'
+  );
 }
 
 function isTimeout(error: unknown, signal: AbortSignal | null): boolean {
@@ -23,7 +25,10 @@ function timeoutError(): ApiError {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
     super(message);
   }
 }
@@ -49,12 +54,17 @@ export function serverApiUrl(serverUrl: string, endpoint: string): URL {
   return url;
 }
 
-export async function request<T>(connection: Connection, endpoint: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(
+  connection: Connection,
+  endpoint: string,
+  init: RequestInit = {},
+): Promise<T> {
   if (!connection.url || !connection.token) {
     throw new ApiError('Set the server URL and bearer token in Settings first.');
   }
   const url = serverApiUrl(connection.url, endpoint);
-  const credentialWrite = url.pathname === '/api/settings/eh' && init.method?.toUpperCase() === 'PUT';
+  const credentialWrite =
+    url.pathname === '/api/settings/eh' && init.method?.toUpperCase() === 'PUT';
   const signal = init.signal ?? AbortSignal.timeout(requestTimeoutMs(url.pathname));
   let response: Response;
   try {
@@ -69,25 +79,33 @@ export async function request<T>(connection: Connection, endpoint: string, init:
     }
     response = await fetch(url, requestInit);
   } catch (error) {
-    if (isTimeout(error, signal)) { throw timeoutError(); }
-    throw new ApiError('Could not reach the Henshin server. Check that it is running and the URL is correct.');
+    if (isTimeout(error, signal)) {
+      throw timeoutError();
+    }
+    throw new ApiError(
+      'Could not reach the Henshin server. Check that it is running and the URL is correct.',
+    );
   }
   if (!response.ok) {
     let detail = '';
     try {
       // The server error response follows the API's existing { error?: string } contract.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- preserve the existing trusted API shape
-      detail = (await response.json() as { error?: string }).error ?? '';
+      detail = ((await response.json()) as { error?: string }).error ?? '';
     } catch (error) {
-      if (isTimeout(error, signal)) { throw timeoutError(); }
+      if (isTimeout(error, signal)) {
+        throw timeoutError();
+      }
     }
-    const message = response.status === 401
-      ? `HTTP 401: ${detail || 'The server rejected the bearer token. Check it in Settings.'}`
-      : detail || (
-        response.status === 404 ? 'The requested server item was not found.'
-          : response.status === 409 ? 'The server reported a conflict.'
-          : `The server returned HTTP ${response.status}.`
-      );
+    const message =
+      response.status === 401
+        ? `HTTP 401: ${detail || 'The server rejected the bearer token. Check it in Settings.'}`
+        : detail ||
+          (response.status === 404
+            ? 'The requested server item was not found.'
+            : response.status === 409
+              ? 'The server reported a conflict.'
+              : `The server returned HTTP ${response.status}.`);
     throw new ApiError(message, response.status);
   }
   if (response.status === 204) {
@@ -95,11 +113,14 @@ export async function request<T>(connection: Connection, endpoint: string, init:
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- preserve the existing caller contract
     return undefined as T;
   }
-  // Endpoint callers define T from the server API contract; decoding remains at this boundary.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- preserve the existing caller contract
-  try { return await response.json() as T; }
-  catch (error) {
-    if (isTimeout(error, signal)) { throw timeoutError(); }
+  try {
+    // Endpoint callers define T from the server API contract; decoding remains at this boundary.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- preserve the existing caller contract
+    return (await response.json()) as T;
+  } catch (error) {
+    if (isTimeout(error, signal)) {
+      throw timeoutError();
+    }
     throw error;
   }
 }

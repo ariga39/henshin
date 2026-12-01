@@ -6,20 +6,24 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 
 function SelectStory() {
   const [value, setValue] = useState('unread');
-  return <div className="grid max-w-sm gap-2 rounded-lg border border-border bg-card p-6 text-card-foreground">
-    <Label htmlFor="reading-status">Reading status</Label>
-    <Select value={value} onValueChange={setValue}>
-      <SelectTrigger id="reading-status" className="max-w-xs">
-        <SelectValue placeholder="Choose a status" />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value="unread">Unread</SelectItem>
-        <SelectItem value="reading">Reading</SelectItem>
-        <SelectItem value="finished">Finished</SelectItem>
-      </SelectContent>
-    </Select>
-    <p className="text-sm text-muted-foreground">Selected value: <output aria-label="Selected value">{value}</output></p>
-  </div>;
+  return (
+    <div className="grid max-w-sm gap-2 rounded-lg border border-border bg-card p-6 text-card-foreground">
+      <Label htmlFor="reading-status">Reading status</Label>
+      <Select value={value} onValueChange={setValue}>
+        <SelectTrigger id="reading-status" className="max-w-xs">
+          <SelectValue placeholder="Choose a status" />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="unread">Unread</SelectItem>
+          <SelectItem value="reading">Reading</SelectItem>
+          <SelectItem value="finished">Finished</SelectItem>
+        </SelectContent>
+      </Select>
+      <p className="text-sm text-muted-foreground">
+        Selected value: <output aria-label="Selected value">{value}</output>
+      </p>
+    </div>
+  );
 }
 
 const meta = {
@@ -31,7 +35,9 @@ type Story = StoryObj<typeof meta>;
 
 function rgb(color: string) {
   const match = color.match(/\d+(?:\.\d+)?/g);
-  if (!match || match.length < 3) { throw new Error(`Expected an RGB color, got ${color}`); }
+  if (!match || match.length < 3) {
+    throw new Error(`Expected an RGB color, got ${color}`);
+  }
   return match.slice(0, 3).map(Number);
 }
 
@@ -58,14 +64,18 @@ export const KeyboardAndTheme: Story = {
     await userEvent.tab();
     await expect(trigger).toHaveFocus();
     await expect(getComputedStyle(trigger).boxShadow).not.toBe('none');
-    await expect(contrastRatio(getComputedStyle(trigger).color, getComputedStyle(trigger).backgroundColor)).toBeGreaterThanOrEqual(4.5);
+    await expect(
+      contrastRatio(getComputedStyle(trigger).color, getComputedStyle(trigger).backgroundColor),
+    ).toBeGreaterThanOrEqual(4.5);
 
     await userEvent.keyboard('{Enter}');
     const listbox = within(document.body).getByRole('listbox');
     await expect(listbox).toBeVisible();
     await expect(getComputedStyle(listbox).backgroundColor).toBe('rgb(255, 255, 255)');
     await expect(getComputedStyle(listbox).borderTopColor).toBe('rgb(216, 212, 205)');
-    await expect(contrastRatio(getComputedStyle(listbox).color, getComputedStyle(listbox).backgroundColor)).toBeGreaterThanOrEqual(4.5);
+    await expect(
+      contrastRatio(getComputedStyle(listbox).color, getComputedStyle(listbox).backgroundColor),
+    ).toBeGreaterThanOrEqual(4.5);
 
     await userEvent.keyboard('{ArrowDown}{Enter}');
     await expect(canvas.getByLabelText('Selected value')).toHaveTextContent('reading');

@@ -48,7 +48,12 @@ export const Processing = state({
   processed: 1,
   currentTitle: 'A Long Story: volume 2',
   results: [
-    { id: 'book-1', title: 'A Long Story: volume 1', kind: 'matched', message: 'Found a matching gallery.' },
+    {
+      id: 'book-1',
+      title: 'A Long Story: volume 1',
+      kind: 'matched',
+      message: 'Found a matching gallery.',
+    },
   ],
 });
 
@@ -66,7 +71,12 @@ export const Cancelled = state({
   processed: 2,
   cancelled: true,
   results: [
-    { id: 'book-1', title: 'A Long Story: volume 1', kind: 'matched', message: 'Found a matching gallery.' },
+    {
+      id: 'book-1',
+      title: 'A Long Story: volume 1',
+      kind: 'matched',
+      message: 'Found a matching gallery.',
+    },
     { id: 'book-2', title: 'A Long Story: volume 2', kind: 'no-match', message: 'No match found.' },
   ],
 });
@@ -76,8 +86,18 @@ export const WaitingAfterFailure = state({
   total: 4,
   processed: 2,
   results: [
-    { id: 'book-1', title: 'A Long Story: volume 1', kind: 'matched', message: 'Found a matching gallery.' },
-    { id: 'book-2', title: 'A Long Story: volume 2', kind: 'failed', message: 'Lookup failed; waiting before the next book.' },
+    {
+      id: 'book-1',
+      title: 'A Long Story: volume 1',
+      kind: 'matched',
+      message: 'Found a matching gallery.',
+    },
+    {
+      id: 'book-2',
+      title: 'A Long Story: volume 2',
+      kind: 'failed',
+      message: 'Lookup failed; waiting before the next book.',
+    },
   ],
 });
 
@@ -87,7 +107,12 @@ export const CancelRequested = state({
   processed: 2,
   cancelRequested: true,
   results: [
-    { id: 'book-1', title: 'A Long Story: volume 1', kind: 'matched', message: 'Found a matching gallery.' },
+    {
+      id: 'book-1',
+      title: 'A Long Story: volume 1',
+      kind: 'matched',
+      message: 'Found a matching gallery.',
+    },
   ],
 });
 
@@ -97,8 +122,18 @@ export const Blocked = state({
   processed: 2,
   blocked: true,
   results: [
-    { id: 'book-1', title: 'A Long Story: volume 1', kind: 'matched', message: 'Found a matching gallery.' },
-    { id: 'book-2', title: 'A Long Story: volume 2', kind: 'failed', message: 'Stopped after an upstream access block.' },
+    {
+      id: 'book-1',
+      title: 'A Long Story: volume 1',
+      kind: 'matched',
+      message: 'Found a matching gallery.',
+    },
+    {
+      id: 'book-2',
+      title: 'A Long Story: volume 2',
+      kind: 'failed',
+      message: 'Stopped after an upstream access block.',
+    },
   ],
 });
 
@@ -107,9 +142,24 @@ export const Completed = state({
   total: 4,
   processed: 4,
   results: [
-    { id: 'book-1', title: 'A Long Story: volume 1', kind: 'matched', message: 'Found a matching gallery.' },
+    {
+      id: 'book-1',
+      title: 'A Long Story: volume 1',
+      kind: 'matched',
+      message: 'Found a matching gallery.',
+    },
     { id: 'book-2', title: 'A Long Story: volume 2', kind: 'no-match', message: 'No match found.' },
-    { id: 'book-3', title: 'A Long Story: volume 3', kind: 'refreshed', message: 'Gallery refreshed.' },
-    { id: 'book-4', title: 'A Long Story: volume 4', kind: 'failed', message: 'Lookup failed; no binding changed.' },
+    {
+      id: 'book-3',
+      title: 'A Long Story: volume 3',
+      kind: 'refreshed',
+      message: 'Gallery refreshed.',
+    },
+    {
+      id: 'book-4',
+      title: 'A Long Story: volume 4',
+      kind: 'failed',
+      message: 'Lookup failed; no binding changed.',
+    },
   ],
 });

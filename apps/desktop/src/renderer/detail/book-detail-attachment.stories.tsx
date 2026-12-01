@@ -20,19 +20,31 @@ const version = { ...book, versionId: book.id };
 const store = createStore();
 activateBookSelection(store, 'http://storybook.invalid', book.id);
 activateBookVersion(store, 'http://storybook.invalid', book.id, version.versionId);
-store.set(bookDetailPersonalDraftAtom, { origin: 'http://storybook.invalid', entryId: book.id, values: {
-  customTitle: '', note: '', localTags: [], hiddenTags: [],
-}, dirtyFields: [] });
+store.set(bookDetailPersonalDraftAtom, {
+  origin: 'http://storybook.invalid',
+  entryId: book.id,
+  values: {
+    customTitle: '',
+    note: '',
+    localTags: [],
+    hiddenTags: [],
+  },
+  dirtyFields: [],
+});
 
 const meta = {
   title: 'Library/Book detail/Attachment',
   component: BookDetailAttachment,
   args: { origin: 'http://storybook.invalid', connected: false, book, version, allowed: true },
-  decorators: [(Story: () => ReactNode) => (
-    <QueryClientProvider client={new QueryClient()}>
-      <Provider store={store}><Story /></Provider>
-    </QueryClientProvider>
-  )],
+  decorators: [
+    (Story: () => ReactNode) => (
+      <QueryClientProvider client={new QueryClient()}>
+        <Provider store={store}>
+          <Story />
+        </Provider>
+      </QueryClientProvider>
+    ),
+  ],
 } satisfies Meta<typeof BookDetailAttachment>;
 export default meta;
 type Story = StoryObj<typeof meta>;
