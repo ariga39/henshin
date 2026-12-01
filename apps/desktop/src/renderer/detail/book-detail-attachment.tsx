@@ -1,11 +1,13 @@
-import { useAtomValue, useStore } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { useEhJob } from '../api/eh-jobs.js';
-import { detailBusyAtom, detailBusyScope } from './book-detail-state.js';
+import { detailBusyAtom, detailBusyScope, setDetailBusy } from './book-detail-state.js';
 import {
+  activateBookSelection,
+  activateBookVersion,
   captureBookDetailAction,
   confirmBookDetailDraftDiscard,
   isCurrentBookDetailAction,
@@ -13,6 +15,7 @@ import {
 import { effectiveTitle } from '../domain/library-state.js';
 import { useAttachTargets, useAttachEntry } from '../api/books.js';
 import type { LibraryEntry } from '../api/queries.js';
+import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 
 type Version = LibraryEntry & { versionId: string };
 type Candidate = Pick<LibraryEntry, 'id' | 'status' | 'relativePath'> & { title: string };
@@ -34,6 +37,8 @@ export function BookDetailAttachment({
   onAttached?: (sourceId: string, targetId: string) => void;
 }) {
   const store = useStore();
+  const setError = useSetAtom(errorAtom);
+  const setNotice = useSetAtom(noticeAtom);
   const jobQuery = useEhJob(origin, connected);
   const [query, setQuery] = useState('');
   const [submitted, setSubmitted] = useState('');
@@ -62,18 +67,31 @@ export function BookDetailAttachment({
     Boolean(busyStates[detailBusyScope(origin, book.id, version.versionId)]?.gallery);
   const locked = saving || attaching || galleryBusy;
   const mutation = useAttachEntry();
-  const attach = (targetId: string) => {
+  const attach = async (targetId: string) => {
     const action = captureBookDetailAction(store, origin, book.id, version.versionId);
-    mutation.mutate({
-      origin,
-      action: {
-        entryId: action.entryId,
-        versionId: action.versionId,
-        isCurrent: () => isCurrentBookDetailAction(store, action),
-      },
-      targetId,
-      onAttached,
-    });
+    const scope = detailBusyScope(origin, book.id);
+    setDetailBusy(store, scope, 'attach', true);
+    try {
+      const updated = await mutation.mutateAsync({
+        origin,
+        versionId: version.versionId,
+        targetId,
+      });
+      if (!isCurrentBookDetailAction(store, action)) {
+        return;
+      }
+      activateBookSelection(store, origin, updated.id);
+      activateBookVersion(store, origin, updated.id, version.versionId);
+      onAttached?.(book.id, updated.id);
+      setError('');
+      setNotice('Version attached. Its file and gallery details are now on the existing book.');
+    } catch (error) {
+      if (isCurrentBookDetailAction(store, action)) {
+        setError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      setDetailBusy(store, scope, 'attach', false);
+    }
   };
   const search = () => {
     const next = query.trim();
@@ -148,7 +166,7 @@ export function BookDetailAttachment({
                     disabled={searching || locked}
                     onClick={() => {
                       if (confirmBookDetailDraftDiscard(store)) {
-                        attach(candidate.id);
+                        void attach(candidate.id);
                       }
                     }}
                   >

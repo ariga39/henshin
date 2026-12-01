@@ -189,7 +189,7 @@ export function LibraryResults({
         : [...selectedIds, entryId],
     );
   const batchBusy = jobQuery.data?.job?.status === 'running';
-  const opening = useOpenBook();
+  const opening = useOpenBook(serverOrigin);
   const selectEntry = (entry: LibraryListEntry) => {
     if (entry.id !== search.book) {
       onChange({ book: entry.id });
@@ -232,7 +232,7 @@ export function LibraryResults({
               onTagClick={(tag) => onChange(addLibraryTagFilter(search, tag))}
               onOpen={() => {
                 const scope = captureBookDetailOriginAction(serverOrigin);
-                opening.mutate({
+                void opening.open({
                   origin: serverOrigin,
                   bookId: entry.id,
                   isCurrent: () => isCurrentBookDetailAction(store, scope),

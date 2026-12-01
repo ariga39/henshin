@@ -1,6 +1,7 @@
 import { atom } from 'jotai';
 import type { Store } from 'jotai/vanilla/store';
 import type { EntryPersonalFields } from '../domain/library-state.js';
+import type { LookupCandidate } from '../api/gallery.js';
 
 export const bookDetailSessionAtom = atom({
   origin: '',
@@ -23,13 +24,6 @@ export const bookDetailPersonalDraftAtom = atom<BookDetailPersonalDraft | null>(
 export const bookDetailDirtyAtom = atom<{ origin: string; entryId: string; dirty: boolean } | null>(
   null,
 );
-export type LookupCandidate = {
-  gid: string;
-  token: string;
-  domain: string;
-  url: string;
-  title: string;
-};
 export type LookupSession = {
   scope: { origin: string; entryId: string; versionId: string } | null;
   pending: boolean;

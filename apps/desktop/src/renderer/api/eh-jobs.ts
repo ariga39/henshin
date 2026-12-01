@@ -1,5 +1,11 @@
 import { useEffect } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  queryOptions,
+  useIsMutating,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import type { Query, QueryClient } from '@tanstack/react-query';
 import { entryDetailsQueryPrefix, entriesQueryPrefix, tagsQueryKey } from './queries.js';
 
@@ -29,43 +35,18 @@ export type EhJobStartResult =
   | { job: EhJob; started: true }
   | { job: EhJob; started: false; error: string };
 
-export type EhJobStartFeedback = { jobId: string | null; message: string };
-
-export const ehJobStartFeedbackQueryKey = (origin: string) =>
-  ['server', origin, 'eh-job-start-feedback'] as const;
-
-export function ehJobStartFeedbackNotice(
-  feedback: EhJobStartFeedback | null | undefined,
-  activeJob: EhJob | null,
-): string {
-  if (!feedback || (feedback.jobId !== null && feedback.jobId !== activeJob?.id)) {
-    return '';
-  }
-  return feedback.message;
-}
-
-export function useEhJobStartFeedback(origin: string) {
-  return useQuery<EhJobStartFeedback | null>({
-    queryKey: ehJobStartFeedbackQueryKey(origin),
-    queryFn: async () => null,
-    enabled: false,
-    staleTime: Infinity,
-    gcTime: Infinity,
-  });
-}
-
-export function clearEhJobStartFeedback(client: QueryClient, origin: string): void {
-  client.setQueryData(ehJobStartFeedbackQueryKey(origin), null);
-}
-
 export const ehJobQueryKey = (origin: string) => ['server', origin, 'eh-job'] as const;
-export const ehJobQueryOptions = (origin: string) => ({
-  queryKey: ehJobQueryKey(origin),
-  queryFn: () => window.henshin.request<{ job: EhJob | null }>('/api/eh/jobs'),
-  enabled: Boolean(origin),
-  refetchInterval: (query: Query<{ job: EhJob | null }>) =>
-    query.state.data?.job?.status === 'running' ? 1000 : false,
-});
+export const ehJobStartMutationKey = (origin: string) =>
+  ['server', origin, 'eh-job', 'start'] as const;
+
+export const ehJobQueryOptions = (origin: string) =>
+  queryOptions({
+    queryKey: ehJobQueryKey(origin),
+    queryFn: () => window.henshin.request<{ job: EhJob | null }>('/api/eh/jobs'),
+    enabled: Boolean(origin),
+    refetchInterval: (query: Query<{ job: EhJob | null }>) =>
+      query.state.data?.job?.status === 'running' ? 1000 : false,
+  });
 
 async function writeEhJobMutationResult(
   client: QueryClient,
@@ -82,7 +63,6 @@ export async function startEhJob(
   origin: string,
   entryIds: Array<string>,
 ): Promise<EhJobStartResult> {
-  clearEhJobStartFeedback(client, origin);
   try {
     const { job } = await window.henshin.request<{ job: EhJob }>('/api/eh/jobs', 'POST', {
       kind: 'lookup',
@@ -94,20 +74,8 @@ export async function startEhJob(
     const current = await client.fetchQuery(ehJobQueryOptions(origin)).catch(() => null);
     const message = error instanceof Error ? error.message : String(error);
     if (current?.job?.status === 'running') {
-      client.setQueryData(ehJobStartFeedbackQueryKey(origin), {
-        jobId: current.job.id,
-        message: `Your selected books did not start because another batch was already running (${message}).`,
-      });
-      return {
-        job: current.job,
-        started: false,
-        error: message,
-      };
+      return { job: current.job, started: false, error: message };
     }
-    client.setQueryData(ehJobStartFeedbackQueryKey(origin), {
-      jobId: null,
-      message: `Batch request failed: ${message}`,
-    });
     throw error;
   }
 }
@@ -148,14 +116,21 @@ export async function invalidateEhJobCachesOnce(
 
 export function useStartEhJob(origin: string) {
   const client = useQueryClient();
-  return useMutation({
+  const mutation = useMutation({
+    mutationKey: ehJobStartMutationKey(origin),
     mutationFn: (entryIds: Array<string>) => startEhJob(client, origin, entryIds),
   });
+  const activeMutations =
+    useIsMutating({ mutationKey: ehJobStartMutationKey(origin), exact: true }) > 0;
+  return { ...mutation, isPending: mutation.isPending || activeMutations };
 }
 
 export function useCancelEhJob(origin: string) {
   const client = useQueryClient();
-  return useMutation({ mutationFn: (id: string) => cancelEhJob(client, origin, id) });
+  return useMutation({
+    mutationKey: ['server', origin, 'eh-job', 'cancel'] as const,
+    mutationFn: (id: string) => cancelEhJob(client, origin, id),
+  });
 }
 
 export async function cancelEhJob(client: QueryClient, origin: string, id: string): Promise<EhJob> {

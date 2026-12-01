@@ -3,17 +3,14 @@ import test from 'node:test';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import {
   cancelEhJob,
-  clearEhJobStartFeedback,
   ehJobQueryKey,
-  ehJobStartFeedbackNotice,
-  ehJobStartFeedbackQueryKey,
+  ehJobQueryOptions,
   invalidateEhJobCachesOnce,
   startEhJob,
 } from './eh-jobs.js';
-import { ehJobQueryOptions } from './eh-jobs.js';
 import { refreshActiveServerQueries } from './roots.js';
 import { entriesQueryPrefix, entryDetailsQueryPrefix, tagsQueryKey } from './queries.js';
-import type { EhJob, EhJobStartFeedback } from './eh-jobs.js';
+import type { EhJob } from './eh-jobs.js';
 
 const job: EhJob = {
   id: 'existing-job',
@@ -26,27 +23,31 @@ const job: EhJob = {
   results: [],
 };
 type DeferredPost = { reject?: (error: Error) => void };
+type MockRequest = (path: string, method?: string, body?: unknown) => object | Promise<object>;
+
+function mockWindow(request: MockRequest) {
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: { henshin: { request } },
+  });
+  return () => {
+    if (previousWindow) {
+      Object.defineProperty(globalThis, 'window', previousWindow);
+    } else {
+      Reflect.deleteProperty(globalThis, 'window');
+    }
+  };
+}
 
 void test('starts one server job with exactly the selected book IDs', async () => {
   const client = new QueryClient();
   const calls: Array<[string, string?, unknown?]> = [];
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      henshin: {
-        request: async (path: string, method?: string, body?: unknown) => {
-          calls.push([path, method, body]);
-          return { job };
-        },
-      },
-    },
+  const restore = mockWindow(async (path, method, body) => {
+    calls.push([path, method, body]);
+    return { job };
   });
   try {
-    client.setQueryData(ehJobStartFeedbackQueryKey('http://server-a'), {
-      jobId: null,
-      message: 'stale feedback',
-    });
     assert.deepEqual(await startEhJob(client, 'http://server-a', ['book-1', 'book-2']), {
       job,
       started: true,
@@ -55,14 +56,9 @@ void test('starts one server job with exactly the selected book IDs', async () =
       ['/api/eh/jobs', 'POST', { kind: 'lookup', entryIds: ['book-1', 'book-2'] }],
     ]);
     assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job });
-    assert.equal(client.getQueryData(ehJobStartFeedbackQueryKey('http://server-a')), null);
     assert.notDeepEqual(ehJobQueryKey('http://server-a'), ehJobQueryKey('http://server-b'));
   } finally {
-    if (previousWindow) {
-      Object.defineProperty(globalThis, 'window', previousWindow);
-    } else {
-      Reflect.deleteProperty(globalThis, 'window');
-    }
+    restore();
     client.clear();
   }
 });
@@ -70,27 +66,15 @@ void test('starts one server job with exactly the selected book IDs', async () =
 void test('a fresh renderer hydrates the running job with GET only', async () => {
   const client = new QueryClient();
   const calls: Array<string> = [];
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      henshin: {
-        request: async (path: string) => {
-          calls.push(path);
-          return { job };
-        },
-      },
-    },
+  const restore = mockWindow(async (path) => {
+    calls.push(path);
+    return { job };
   });
   try {
     assert.deepEqual(await client.fetchQuery(ehJobQueryOptions('http://server-a')), { job });
     assert.deepEqual(calls, ['/api/eh/jobs']);
   } finally {
-    if (previousWindow) {
-      Object.defineProperty(globalThis, 'window', previousWindow);
-    } else {
-      Reflect.deleteProperty(globalThis, 'window');
-    }
+    restore();
     client.clear();
   }
 });
@@ -102,29 +86,21 @@ void test('start and cancel writes cancel older exact job GETs before updating t
   const cancelledJob = { ...startedJob, status: 'cancelled', cancelRequested: true };
   const olderGets: Array<{ resolve: (value: { job: EhJob | null }) => void }> = [];
   const calls: Array<string> = [];
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      henshin: {
-        request: async (path: string, method?: string) => {
-          calls.push(`${method ?? 'GET'} ${path}`);
-          if (method === 'POST' && path === '/api/eh/jobs') {
-            return { job: startedJob };
-          }
-          if (method === 'POST' && path.endsWith('/cancel')) {
-            return { job: cancelledJob };
-          }
-          throw new Error(`Unexpected request: ${method ?? 'GET'} ${path}`);
-        },
-      },
-    },
+  const restore = mockWindow(async (path, method) => {
+    calls.push(`${method ?? 'GET'} ${path}`);
+    if (method === 'POST' && path === '/api/eh/jobs') {
+      return { job: startedJob };
+    }
+    if (method === 'POST' && path.endsWith('/cancel')) {
+      return { job: cancelledJob };
+    }
+    throw new Error(`Unexpected request: ${method ?? 'GET'} ${path}`);
   });
   const observer = new QueryObserver(client, {
     ...ehJobQueryOptions(origin),
     refetchInterval: false,
     queryFn: () =>
-      new Promise((resolve) => {
+      new Promise<{ job: EhJob | null }>((resolve) => {
         olderGets.push({ resolve });
       }),
   });
@@ -149,11 +125,7 @@ void test('start and cancel writes cancel older exact job GETs before updating t
       request.resolve({ job: null });
     }
     unsubscribe();
-    if (previousWindow) {
-      Object.defineProperty(globalThis, 'window', previousWindow);
-    } else {
-      Reflect.deleteProperty(globalThis, 'window');
-    }
+    restore();
     client.clear();
   }
 });
@@ -163,73 +135,27 @@ void test('recovers from a status-stripped 409 by fetching and attaching to the 
   const calls: Array<string> = [];
   const origin = 'http://server-a';
   const pendingPost: DeferredPost = {};
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      henshin: {
-        request: async (path: string, method?: string) => {
-          calls.push(`${method ?? 'GET'} ${path}`);
-          if (method === 'POST') {
-            return new Promise<never>((_resolve, reject) => {
-              pendingPost.reject = reject;
-            });
-          }
-          return { job };
-        },
-      },
-    },
+  const restore = mockWindow(async (path, method) => {
+    calls.push(`${method ?? 'GET'} ${path}`);
+    if (method === 'POST') {
+      return new Promise<never>((_resolve, reject) => {
+        pendingPost.reject = reject;
+      });
+    }
+    return { job };
   });
-  const feedbackObserver = new QueryObserver(client, {
-    queryKey: ehJobStartFeedbackQueryKey(origin),
-    queryFn: async () => null,
-    enabled: false,
-  });
-  const unsubscribe = feedbackObserver.subscribe(() => {});
   try {
     const pendingStart = startEhJob(client, origin, ['book-1']);
-    unsubscribe();
     pendingPost.reject?.(new Error('an E-Hentai job is already running'));
-    const result = await pendingStart;
-    assert.deepEqual(result, { job, started: false, error: 'an E-Hentai job is already running' });
-    const feedback = client.getQueryData<EhJobStartFeedback | null>(
-      ehJobStartFeedbackQueryKey(origin),
-    );
-    assert.equal(
-      ehJobStartFeedbackNotice(feedback, job),
-      'Your selected books did not start because another batch was already running (an E-Hentai job is already running).',
-    );
-    assert.equal(
-      ehJobStartFeedbackNotice(feedback, { ...job, status: 'completed' }),
-      'Your selected books did not start because another batch was already running (an E-Hentai job is already running).',
-    );
-    assert.equal(ehJobStartFeedbackNotice(feedback, { ...job, id: 'next-job' }), '');
-    assert.equal(client.getQueryData(ehJobStartFeedbackQueryKey('http://server-b')), undefined);
-    const returnedLibrary = new QueryObserver(client, {
-      queryKey: ehJobStartFeedbackQueryKey(origin),
-      queryFn: async () => null,
-      enabled: false,
+    assert.deepEqual(await pendingStart, {
+      job,
+      started: false,
+      error: 'an E-Hentai job is already running',
     });
-    const unsubscribeReturnedLibrary = returnedLibrary.subscribe(() => {});
-    assert.deepEqual(returnedLibrary.getCurrentResult().data, feedback);
-    unsubscribeReturnedLibrary();
-    clearEhJobStartFeedback(client, origin);
-    assert.equal(
-      ehJobStartFeedbackNotice(
-        client.getQueryData<EhJobStartFeedback | null>(ehJobStartFeedbackQueryKey(origin)),
-        job,
-      ),
-      '',
-    );
     assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
     assert.deepEqual(client.getQueryData(ehJobQueryKey(origin)), { job });
   } finally {
-    unsubscribe();
-    if (previousWindow) {
-      Object.defineProperty(globalThis, 'window', previousWindow);
-    } else {
-      Reflect.deleteProperty(globalThis, 'window');
-    }
+    restore();
     client.clear();
   }
 });
@@ -262,20 +188,12 @@ void test('Library Refresh refetches the active EH job for the selected origin',
 void test('preserves a rejected start error when GET finds no active job', async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const calls: Array<string> = [];
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      henshin: {
-        request: async (path: string, method?: string) => {
-          calls.push(`${method ?? 'GET'} ${path}`);
-          if (method === 'POST') {
-            throw new Error('The server rejected the bearer token.');
-          }
-          return { job: null };
-        },
-      },
-    },
+  const restore = mockWindow(async (path, method) => {
+    calls.push(`${method ?? 'GET'} ${path}`);
+    if (method === 'POST') {
+      throw new Error('The server rejected the bearer token.');
+    }
+    return { job: null };
   });
   try {
     await assert.rejects(
@@ -283,26 +201,8 @@ void test('preserves a rejected start error when GET finds no active job', async
       /The server rejected the bearer token/,
     );
     assert.deepEqual(calls, ['POST /api/eh/jobs', 'GET /api/eh/jobs']);
-    assert.equal(
-      client.getQueryData<EhJobStartFeedback | null>(ehJobStartFeedbackQueryKey('http://server-a'))
-        ?.message,
-      'Batch request failed: The server rejected the bearer token.',
-    );
-    assert.equal(
-      ehJobStartFeedbackNotice(
-        client.getQueryData<EhJobStartFeedback | null>(
-          ehJobStartFeedbackQueryKey('http://server-a'),
-        ),
-        null,
-      ),
-      'Batch request failed: The server rejected the bearer token.',
-    );
   } finally {
-    if (previousWindow) {
-      Object.defineProperty(globalThis, 'window', previousWindow);
-    } else {
-      Reflect.deleteProperty(globalThis, 'window');
-    }
+    restore();
     client.clear();
   }
 });
@@ -310,17 +210,9 @@ void test('preserves a rejected start error when GET finds no active job', async
 void test('cancels by job ID and seeds that origin cache with the returned job', async () => {
   const client = new QueryClient();
   const calls: Array<[string, string?, unknown?]> = [];
-  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
-  Object.defineProperty(globalThis, 'window', {
-    configurable: true,
-    value: {
-      henshin: {
-        request: async (path: string, method?: string, body?: unknown) => {
-          calls.push([path, method, body]);
-          return { job: { ...job, cancelRequested: true } };
-        },
-      },
-    },
+  const restore = mockWindow(async (path, method, body) => {
+    calls.push([path, method, body]);
+    return { job: { ...job, cancelRequested: true } };
   });
   try {
     const cancelled = await cancelEhJob(client, 'http://server-a', job.id);
@@ -328,11 +220,7 @@ void test('cancels by job ID and seeds that origin cache with the returned job',
     assert.deepEqual(calls, [['/api/eh/jobs/existing-job/cancel', 'POST', {}]]);
     assert.deepEqual(client.getQueryData(ehJobQueryKey('http://server-a')), { job: cancelled });
   } finally {
-    if (previousWindow) {
-      Object.defineProperty(globalThis, 'window', previousWindow);
-    } else {
-      Reflect.deleteProperty(globalThis, 'window');
-    }
+    restore();
     client.clear();
   }
 });

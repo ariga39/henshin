@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { QueryClient, MutationObserver, QueryObserver } from '@tanstack/react-query';
 import {
   cacheSavedEhSettings,
-  ehSettingsQueryOptions,
+  ehSettingsSaveMutationOptions,
   refreshEhSettingsAfterSave,
 } from './gallery.js';
+import { ehSettingsQueryOptions } from './queries.js';
 import type { EhSettings } from './queries.js';
 
 const settings = (site: EhSettings['site']): EhSettings => ({
@@ -84,4 +85,44 @@ void test('successful EH settings response seeds only its origin before invalida
     false,
   );
   client.clear();
+});
+
+void test('EH settings cookies reach the request without entering mutation variables or cache', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const origin = 'http://server-a';
+  const marker = 'fake-cookie-marker';
+  const cookieRef = { current: marker };
+  const requests: Array<unknown> = [];
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      henshin: {
+        request: async (_path: string, _method?: string, body?: unknown) => {
+          requests.push(body);
+          return settings('e-hentai.org');
+        },
+      },
+    },
+  });
+  try {
+    const observer = new MutationObserver(
+      client,
+      ehSettingsSaveMutationOptions(client, origin, cookieRef),
+    );
+    await observer.mutate({ origin, body: { language: 'English' } });
+
+    assert.equal(cookieRef.current, null);
+    assert.deepEqual(requests, [{ language: 'English', cookieHeader: marker }]);
+    const mutation = client.getMutationCache().findAll()[0];
+    assert.ok(mutation);
+    assert.equal(JSON.stringify(mutation.state.variables).includes(marker), false);
+  } finally {
+    if (previousWindow) {
+      Object.defineProperty(globalThis, 'window', previousWindow);
+    } else {
+      Reflect.deleteProperty(globalThis, 'window');
+    }
+    client.clear();
+  }
 });

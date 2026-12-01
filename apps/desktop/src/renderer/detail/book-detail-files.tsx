@@ -46,7 +46,7 @@ export function BookDetailFiles({
   const galleryBusy =
     jobQuery.data?.job?.status === 'running' ||
     Boolean(detailBusy[detailBusyScope(origin, book.id, version.versionId)]?.gallery);
-  const opening = useOpenBook();
+  const opening = useOpenBook(origin);
 
   const selectVersion = (id: string) => {
     activateBookVersion(store, origin, book.id, id);
@@ -131,7 +131,7 @@ export function BookDetailFiles({
           disabled={version.status !== 'active' || opening.isPending}
           onClick={() => {
             const scope = captureBookDetailAction(store, origin, book.id, version.versionId);
-            opening.mutate({
+            void opening.open({
               origin,
               bookId: book.id,
               version,

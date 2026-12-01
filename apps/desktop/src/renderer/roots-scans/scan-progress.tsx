@@ -58,7 +58,9 @@ export function ScanProgressFeature({ serverOrigin }: { serverOrigin: string }) 
               disabled={startMutation.isPending}
               onClick={() => {
                 setError('');
-                startMutation.mutate(root);
+                void startMutation.mutateAsync(root).catch((error: unknown) => {
+                  setError(errorMessage(error));
+                });
               }}
             >
               Scan now

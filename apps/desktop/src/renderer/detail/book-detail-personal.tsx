@@ -1,5 +1,5 @@
 import { useForm, useStore as useFormStore } from '@tanstack/react-form';
-import { useAtomValue, useStore } from 'jotai';
+import { useAtomValue, useSetAtom, useStore } from 'jotai';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
@@ -11,6 +11,7 @@ import {
   bookDetailPersonalDraftAtom,
   detailBusyAtom,
   detailBusyScope,
+  setDetailBusy,
 } from './book-detail-state.js';
 import type { BookDetailPersonalField } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
@@ -18,6 +19,7 @@ import { effectiveTagOrigins, isComposingEnter } from '../domain/library-state.j
 import type { EntryPersonalFields } from '../domain/library-state.js';
 import { useSavePersonalEntry } from '../api/books.js';
 import type { LibraryEntry } from '../api/queries.js';
+import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 
 const personalFields = [
   'customTitle',
@@ -38,6 +40,8 @@ export function BookDetailPersonal({
   onFilterTag: (tag: string) => void;
 }) {
   const store = useStore();
+  const setError = useSetAtom(errorAtom);
+  const setNotice = useSetAtom(noticeAtom);
   const snapshot = useAtomValue(bookDetailPersonalDraftAtom);
   const { customTitle, hiddenTags, localTags, note } = book;
   const initial = useMemo(
@@ -192,17 +196,32 @@ export function BookDetailPersonal({
     }
 
     const action = captureBookDetailAction(store, origin, book.id);
+    const scope = detailBusyScope(origin, book.id);
+    setDetailBusy(store, scope, 'save', true);
     try {
-      await mutation.mutateAsync({
-        action: {
-          origin: action.origin,
-          entryId: action.entryId,
-          isCurrent: () => isCurrentBookDetailAction(store, action),
-        },
-        patch,
-      });
-    } catch {
-      return;
+      const updated = await mutation.mutateAsync({ origin, entryId: book.id, patch });
+      if (!isCurrentBookDetailAction(store, action)) {
+        return;
+      }
+      const saved: EntryPersonalFields = {
+        customTitle: updated.customTitle ?? '',
+        note: updated.note ?? '',
+        localTags: [...(updated.localTags ?? [])],
+        hiddenTags: [...(updated.hiddenTags ?? [])],
+      };
+      setPersonalDraft(store, { origin, entryId: book.id, values: saved, dirtyFields: [] });
+      const dirty = store.get(bookDetailDirtyAtom);
+      if (dirty?.origin === origin && dirty.entryId === book.id) {
+        store.set(bookDetailDirtyAtom, { ...dirty, dirty: false });
+      }
+      setError('');
+      setNotice('Personal details saved.');
+    } catch (error) {
+      if (isCurrentBookDetailAction(store, action)) {
+        setError(error instanceof Error ? error.message : String(error));
+      }
+    } finally {
+      setDetailBusy(store, scope, 'save', false);
     }
   }
 

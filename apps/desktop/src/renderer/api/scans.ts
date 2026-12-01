@@ -1,6 +1,5 @@
 import { useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useScans } from './roots.js';
 import {
   entriesQueryOptions,
   entriesQueryPrefix,
@@ -8,8 +7,6 @@ import {
   tagsQueryKey,
 } from './queries.js';
 import type { LibraryFilters } from '../domain/library-state.js';
-
-export { useScans };
 
 export function useScanRefresh(origin: string) {
   const client = useQueryClient();

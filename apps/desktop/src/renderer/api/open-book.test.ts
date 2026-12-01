@@ -8,10 +8,10 @@ import {
   activateDetailOrigin,
   captureBookDetailOriginAction,
   isCurrentBookDetailAction,
-} from './book-detail-actions.js';
-import { entryDetailQueryKey, entriesQueryPrefix } from '../domain/query-options.js';
-import type { LibraryEntry } from '../domain/query-options.js';
-import { openBook } from './open-book.js';
+} from '../detail/book-detail-actions.js';
+import { entryDetailQueryKey, entriesQueryPrefix } from './queries.js';
+import type { LibraryEntry } from './queries.js';
+import { openBook } from './books.js';
 
 type OpenableVersion = LibraryEntry & { versionId: string };
 const missingVersion: OpenableVersion = {
