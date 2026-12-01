@@ -36,11 +36,11 @@ function progressMessage(progress: EhBatchProgress): string {
 export function BatchSummary({ progress, onDismiss }: { progress: EhBatchProgress; onDismiss: () => void }) {
   return (
     <section role="status" aria-live="polite">
-      <Card className="mb-[14px] block gap-0 rounded-[10px] border border-[#e8e4de] bg-white px-[14px] py-[10px] shadow-none">
+      <Card className="mb-3.5 block gap-0 rounded-lg border border-border bg-card px-3.5 py-2.5 shadow-none">
         <p className="my-1">{progressMessage(progress)}</p>
         {!progress.running && <Button type="button" variant="outline" onClick={onDismiss}>Dismiss</Button>}
         {!!progress.results.length && (
-          <ul className="my-[7px] max-h-[150px] list-disc overflow-auto pl-5">{progress.results.map((result) => <li key={result.id}>{result.title} — {result.message || result.kind}</li>)}</ul>
+          <ul className="my-2 max-h-40 list-disc overflow-auto pl-5">{progress.results.map((result) => <li key={result.id}>{result.title} — {result.message || result.kind}</li>)}</ul>
         )}
       </Card>
     </section>

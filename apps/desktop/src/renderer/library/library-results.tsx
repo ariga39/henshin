@@ -15,7 +15,7 @@ import { libraryFiltersFromSearch } from './library-search.js';
 import type { LibrarySearch } from './library-search.js';
 
 export function LibraryEmptyState({ connected, offset }: { connected: boolean; offset: number }) {
-  return <div className="p-[50px] text-center text-[#79746d]">
+  return <div className="p-12 text-center text-muted-foreground">
     {!connected ? 'Connect to your Henshin server in Settings to load your library.'
       : offset > 0 ? 'No books on this page.'
       : 'No entries found. Try another search or filter, or add and scan a root under Roots & Scans.'}
@@ -85,8 +85,8 @@ export function LibraryResults({ serverOrigin, connected, search, onChange }: { 
   };
 
   return <>
-    {entriesQuery.isError ? <div className="my-3 rounded-lg bg-[#f8e8e5] p-[50px] text-center text-[#812c26]" role="alert">Could not load library: {entriesQuery.error instanceof Error ? entriesQuery.error.message : String(entriesQuery.error)}</div>
-      : entriesQuery.isPending && connected ? <div className="p-[50px] text-center text-muted-foreground" role="status">Loading library…</div>
+    {entriesQuery.isError ? <div className="my-3 rounded-lg bg-destructive-surface p-12 text-center text-destructive" role="alert">Could not load library: {entriesQuery.error instanceof Error ? entriesQuery.error.message : String(entriesQuery.error)}</div>
+      : entriesQuery.isPending && connected ? <div className="p-12 text-center text-muted-foreground" role="status">Loading library…</div>
       : !connected || entries.length === 0 ? <LibraryEmptyState connected={connected} offset={offset} />
       : <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-[17px]" aria-busy={entriesQuery.isFetching}>
         {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={search.book === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} opening={opening.isPending && opening.variables?.bookId === entry.id} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => onChange(addLibraryTagFilter(search, tag))} onOpen={() => {
