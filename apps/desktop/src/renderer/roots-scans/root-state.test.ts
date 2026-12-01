@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FieldApi, FormApi } from '@tanstack/react-form';
-import { advanceRootEditDraft, rootEditPatch, sameRootFormValues } from './root-state.js';
-import type { RootEditDraft, RootEditFieldMeta, RootEditValues } from './root-state.js';
+import {
+  remainingRootEditOverrides,
+  rootEditOverrides,
+  rootEditPatch,
+  rootEditValues,
+  sameRootFormValues,
+} from './root-state.js';
+import type { RootEditValues } from './root-state.js';
 
 const baseline: RootEditValues = {
   label: 'Comics',
@@ -10,77 +15,52 @@ const baseline: RootEditValues = {
   exclusions: '.incoming, extras',
 };
 
-void test('label-only PATCH preserves a blank label and omits path and exclusions', () => {
-  const fieldMeta: RootEditFieldMeta = {
-    label: { isDefaultValue: false },
-    serverPath: { isDefaultValue: true },
-    exclusions: { isDefaultValue: true },
-  };
-  assert.deepEqual(rootEditPatch({ ...baseline, label: '' }, fieldMeta), { label: '' });
+void test('only edited fields are merged over refreshed server values', () => {
+  const refreshed = { ...baseline, label: 'Renamed elsewhere' };
+  assert.deepEqual(rootEditValues(refreshed, { exclusions: 'archive' }, null), {
+    ...refreshed,
+    exclusions: 'archive',
+  });
 });
 
-void test('exclusions-only PATCH omits label and path and converts the field value', () => {
-  const fieldMeta: RootEditFieldMeta = {
-    label: { isDefaultValue: true },
-    serverPath: { isDefaultValue: true },
-    exclusions: { isDefaultValue: false },
-  };
-  assert.deepEqual(rootEditPatch({ ...baseline, exclusions: 'scans, temp' }, fieldMeta), {
+void test('a field returned to its baseline is omitted from the draft and PATCH', () => {
+  assert.deepEqual(rootEditOverrides({ ...baseline, label: 'Renamed' }, baseline), {
+    label: 'Renamed',
+  });
+  assert.deepEqual(rootEditOverrides(baseline, baseline), {});
+  assert.deepEqual(rootEditPatch({ label: 'Renamed' }), { label: 'Renamed' });
+  assert.deepEqual(rootEditPatch({ label: '' }), { label: '' });
+  assert.deepEqual(rootEditPatch({ exclusions: 'scans, temp' }), {
     exclusions: ['scans', 'temp'],
   });
 });
 
-void test('TanStack field metadata selects changed fields and recognizes a return to baseline', () => {
-  const form = new FormApi({ defaultValues: baseline });
-  const label = new FieldApi({ form, name: 'label' });
-  const serverPath = new FieldApi({ form, name: 'serverPath' });
-  const exclusions = new FieldApi({ form, name: 'exclusions' });
-  const unmount = [label.mount(), serverPath.mount(), exclusions.mount()];
+void test('a pending root save compares edits with its submitted values', () => {
+  const pending = { label: 'Renamed', serverPath: '/nas/comics', exclusions: '.incoming' };
+  const pendingBaseline = rootEditValues(baseline, {}, pending);
 
-  label.setValue('Renamed');
-  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), { label: 'Renamed' });
-
-  const savedBaseline = { ...baseline, label: 'Renamed' };
-  form.reset(savedBaseline);
-  exclusions.setValue('archive');
-  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
-    exclusions: ['archive'],
+  assert.deepEqual(rootEditOverrides({ ...pendingBaseline, label: 'Comics' }, pendingBaseline), {
+    label: 'Comics',
   });
-
-  label.setValue(baseline.label);
-  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
-    label: baseline.label,
-    exclusions: ['archive'],
-  });
-
-  serverPath.setValue('/nas/new-comics');
-  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
-    label: baseline.label,
-    serverPath: '/nas/new-comics',
-    exclusions: ['archive'],
-  });
-  serverPath.setValue(savedBaseline.serverPath);
-  assert.deepEqual(rootEditPatch(form.state.values, form.state.fieldMeta), {
-    label: baseline.label,
-    exclusions: ['archive'],
-  });
-  unmount.forEach((release) => release());
+  assert.deepEqual(
+    rootEditOverrides({ ...pendingBaseline, label: 'Renamed' }, pendingBaseline),
+    {},
+  );
 });
 
-void test('successful edit advances its baseline and keeps later snapshot values', () => {
-  const submitted: RootEditDraft = {
-    id: 'root',
-    baseline,
-    values: { ...baseline, label: 'Renamed' },
-  };
-  const current: RootEditDraft = {
-    id: 'root',
-    baseline,
-    values: { ...submitted.values, exclusions: 'archive' },
-  };
-  const advanced = advanceRootEditDraft(current, submitted);
+void test('a late root save clears acknowledged fields and keeps later edits', () => {
+  const submitted = { ...baseline, label: 'Renamed' };
+  assert.deepEqual(remainingRootEditOverrides({ label: 'Renamed' }, submitted), {});
+  assert.deepEqual(remainingRootEditOverrides({ label: 'Comics' }, submitted), {
+    label: 'Comics',
+  });
+  assert.deepEqual(
+    remainingRootEditOverrides({ label: 'Comics', serverPath: '/nas/moved' }, submitted),
+    { label: 'Comics', serverPath: '/nas/moved' },
+  );
+});
 
-  assert.ok(advanced);
-  assert.deepEqual(advanced, { id: 'root', baseline: submitted.values, values: current.values });
-  assert.equal(sameRootFormValues(advanced.baseline, submitted.values), true);
+void test('the add form still recognizes a completed submission', () => {
+  assert.equal(sameRootFormValues(baseline, { ...baseline }), true);
+  assert.equal(sameRootFormValues(baseline, { ...baseline, label: 'Other' }), false);
 });

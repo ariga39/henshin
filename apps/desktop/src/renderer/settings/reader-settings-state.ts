@@ -1,9 +1,20 @@
+import { atom } from 'jotai';
 import type { ReaderProfile } from '../../shared/ipc.js';
 
 export type ReaderFormValues = {
   reader: ReaderProfile;
   readerArgs: string;
 };
+
+export type ReaderSettingsDraft = {
+  values: ReaderFormValues;
+  revision: number;
+  saving: boolean;
+  defaultDirty: boolean;
+  message: string;
+};
+
+export const readerSettingsDraftAtom = atom<ReaderSettingsDraft | null>(null);
 
 export type ReaderListAction = 'form' | 'default' | 'delete';
 

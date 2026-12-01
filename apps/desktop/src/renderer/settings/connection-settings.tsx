@@ -1,7 +1,7 @@
 import { useForm } from '@tanstack/react-form';
 import { useAtom, useAtomValue, useSetAtom, useStore } from 'jotai';
 import type { createStore } from 'jotai';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -9,7 +9,6 @@ import { noticeAtom, errorAtom } from '../shell/shell-state.js';
 import {
   canChangeServer,
   connectionDraftAtom,
-  connectionSavePendingAtom,
   refreshOptionalEhSettings,
 } from './connection-settings-state.js';
 import { sameServerOrigin } from '../domain/library-state.js';
@@ -34,7 +33,6 @@ export function ConnectionSettings({
 }: {
   serverStore?: ReturnType<typeof createStore>;
 }) {
-  const connectionSavePending = useAtomValue(connectionSavePendingAtom);
   const serverCache = useServerCache();
   const store = useStore();
   const activeServerStore = serverStore ?? store;
@@ -47,12 +45,7 @@ export function ConnectionSettings({
   const [health, setHealth] = useState('');
   const [phase, setPhase] = useState<Phase>('idle');
   const requestGeneration = useRef(0);
-  const mounted = useRef(true);
-  const activeOrigin = useRef(originOf(config.connection.url));
-
-  useLayoutEffect(() => {
-    activeOrigin.current = originOf(config.connection.url);
-  }, [config.connection.url]);
+  const connectionSavePending = draft.savePending;
 
   const form = useForm({
     defaultValues: { connectionUrl: draft.connectionUrl, token: '' } satisfies ConnectionValues,
@@ -72,11 +65,10 @@ export function ConnectionSettings({
       const generation = ++requestGeneration.current;
       const submitted = { ...value };
       const isCurrent = () =>
-        mounted.current &&
         requestGeneration.current === generation &&
         form.state.values.connectionUrl === submitted.connectionUrl &&
         form.state.values.token === submitted.token &&
-        activeOrigin.current === currentOrigin;
+        originOf(store.get(desktopConfigAtom).connection.url) === currentOrigin;
 
       setPhase('testing');
       try {
@@ -88,10 +80,10 @@ export function ConnectionSettings({
           return;
         }
 
-        if (store.get(connectionSavePendingAtom)) {
+        if (store.get(connectionDraftAtom).savePending) {
           return;
         }
-        store.set(connectionSavePendingAtom, true);
+        store.set(connectionDraftAtom, (current) => ({ ...current, savePending: true }));
         let saved;
         try {
           saved = await window.henshin.saveConnection({
@@ -99,14 +91,14 @@ export function ConnectionSettings({
             token: submitted.token,
           });
         } finally {
-          store.set(connectionSavePendingAtom, false);
+          store.set(connectionDraftAtom, (current) => ({ ...current, savePending: false }));
         }
 
-        if (!sameServerOrigin(activeOrigin.current, saved.connection.url)) {
+        if (!sameServerOrigin(originOf(config.connection.url), saved.connection.url)) {
           serverCache.reset();
         }
-        setConfig(saved);
         const stillCurrent = isCurrent();
+        setConfig(saved);
         if (stillCurrent) {
           setDraft((current) => ({
             ...current,
@@ -129,20 +121,19 @@ export function ConnectionSettings({
           setError(errorMessage(error));
         }
       } finally {
-        if (mounted.current && requestGeneration.current === generation) {
+        if (requestGeneration.current === generation) {
           setPhase('idle');
         }
       }
     },
   });
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
+  useEffect(
+    () => () => {
       requestGeneration.current += 1;
-    };
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     if (configStatus === 'ready' && !draft.connectionInitialized) {

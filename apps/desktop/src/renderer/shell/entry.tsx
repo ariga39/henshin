@@ -30,7 +30,6 @@ import { RootsScansPage } from '../roots-scans/roots-scans.js';
 import { LibraryScanRefresh } from '../library/library-scan-refresh.js';
 import type { DesktopBridge, ReaderProfile } from '../../shared/ipc.js';
 import { SettingsPage } from '../settings/settings-page.js';
-import { ReaderSettingsProvider } from '../settings/reader-settings.js';
 import { LibraryPage } from '../library/library.js';
 import {
   defaultLibrarySearch,
@@ -225,9 +224,7 @@ declare module '@tanstack/react-router' {
 createRoot(root).render(
   <QueryClientProvider client={queryClient}>
     <JotaiProvider store={shellStore}>
-      <ReaderSettingsProvider>
-        <RouterProvider router={router} />
-      </ReaderSettingsProvider>
+      <RouterProvider router={router} />
     </JotaiProvider>
   </QueryClientProvider>,
 );

@@ -113,50 +113,11 @@ export function personalDirtyValues(
   return dirty;
 }
 
-function pickPersonalFields(
-  values: EntryPersonalFields,
-  fields: ReadonlyArray<BookDetailPersonalField>,
-): Partial<EntryPersonalFields> {
-  const picked: Partial<EntryPersonalFields> = {};
-  for (const field of fields) {
-    Object.assign(picked, { [field]: values[field] });
-  }
-  return picked;
-}
-
 export function personalValuesWithOverrides(
   server: EntryPersonalFields,
   overrides: Partial<EntryPersonalFields>,
 ): EntryPersonalFields {
   return { ...server, ...overrides };
-}
-
-export function personalPendingPatch(store: Store, scope: string): Partial<EntryPersonalFields> {
-  const pending = store.get(bookDetailPersonalPendingAtom);
-  return pending?.scope === scope ? pending.patch : {};
-}
-
-export function setPersonalPending(
-  store: Store,
-  scope: string,
-  patch: Partial<EntryPersonalFields>,
-): void {
-  store.set(bookDetailPersonalPendingAtom, { scope, patch });
-}
-
-export function clearPersonalPending(store: Store, scope: string): void {
-  if (store.get(bookDetailPersonalPendingAtom)?.scope === scope) {
-    store.set(bookDetailPersonalPendingAtom, null);
-  }
-}
-
-export function reconcilePersonalValues(
-  current: EntryPersonalFields,
-  dirtyFields: ReadonlyArray<BookDetailPersonalField>,
-  server: EntryPersonalFields,
-) {
-  const values = { ...server, ...pickPersonalFields(current, dirtyFields) };
-  return { values, overrides: personalDirtyValues(values, server) };
 }
 
 function sameOverrides(

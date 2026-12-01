@@ -21,6 +21,7 @@ void test('server-origin stores isolate late library updates while device drafts
   deviceStore.set(connectionDraftAtom, {
     connectionUrl: 'http://new.test',
     connectionInitialized: true,
+    savePending: false,
   });
   const oldServerStores: Array<ReturnType<typeof createStore>> = [];
   function SeedOldServer() {
@@ -75,6 +76,7 @@ void test('server-origin stores isolate late library updates while device drafts
   assert.deepEqual(deviceStore.get(connectionDraftAtom), {
     connectionUrl: 'http://new.test',
     connectionInitialized: true,
+    savePending: false,
   });
   assert.equal(
     serverOriginFromUrl('http://old.test/one'),

@@ -4,14 +4,10 @@ import { createStore } from 'jotai';
 import {
   bookDetailDirtyAtom,
   bookDetailPersonalDraftAtom,
-  clearPersonalPending,
   personalDirtyFields,
   personalDirtyValues,
-  personalPendingPatch,
   personalValuesWithOverrides,
-  reconcilePersonalValues,
   remainingPersonalEdits,
-  setPersonalPending,
   writePersonalDraft,
 } from './book-detail-state.js';
 import type { EntryPersonalFields } from '../domain/library-state.js';
@@ -25,14 +21,15 @@ const personal = (overrides: Partial<EntryPersonalFields> = {}): EntryPersonalFi
 });
 
 void test('a server refresh updates untouched fields without replacing dirty edits', () => {
-  const current = personal({ customTitle: 'A', note: 'N2', localTags: ['local:a'] });
   const refreshed = personal({ customTitle: 'B', note: 'old', localTags: [] });
-  const next = reconcilePersonalValues(current, ['note', 'localTags'], refreshed);
+  const values = personalValuesWithOverrides(refreshed, {
+    note: 'N2',
+    localTags: ['local:a'],
+  });
 
-  assert.equal(next.values.customTitle, 'B');
-  assert.equal(next.values.note, 'N2');
-  assert.deepEqual(next.values.localTags, ['local:a']);
-  assert.deepEqual(next.overrides, { note: 'N2', localTags: ['local:a'] });
+  assert.equal(values.customTitle, 'B');
+  assert.equal(values.note, 'N2');
+  assert.deepEqual(values.localTags, ['local:a']);
 });
 
 void test('a save keeps only edits typed while the earlier patch was in flight', () => {
@@ -103,18 +100,6 @@ void test('stored overrides hydrate a remounted form and clone array fields', ()
   assert.deepEqual(personalDirtyFields({ note: 'draft note' }), ['note']);
 });
 
-void test('a pending save is scoped to its own book and server', () => {
-  const store = createStore();
-  setPersonalPending(store, 'server-a\u0000book-a\u0000', { note: 'v1' });
-  assert.deepEqual(personalPendingPatch(store, 'server-a\u0000book-a\u0000'), { note: 'v1' });
-  assert.deepEqual(personalPendingPatch(store, 'server-a\u0000book-b\u0000'), {});
-
-  clearPersonalPending(store, 'server-a\u0000book-b\u0000');
-  assert.deepEqual(personalPendingPatch(store, 'server-a\u0000book-a\u0000'), { note: 'v1' });
-  clearPersonalPending(store, 'server-a\u0000book-a\u0000');
-  assert.deepEqual(personalPendingPatch(store, 'server-a\u0000book-a\u0000'), {});
-});
-
 void test('a remounted edit and a pre-save revert both survive the pending save response', () => {
   const submitted = { note: 'draft note' };
   const serverAfterSave = personal({ note: 'draft note' });
@@ -123,13 +108,9 @@ void test('a remounted edit and a pre-save revert both survive the pending save 
   for (const edited of ['newer note', 'old']) {
     const record = personalDirtyValues(personal({ note: edited }), pendingBaseline);
     const remaining = remainingPersonalEdits(record, submitted);
-    const next = reconcilePersonalValues(
-      personal({ note: edited }),
-      personalDirtyFields(remaining),
-      serverAfterSave,
-    );
-    assert.deepEqual(next.overrides, { note: edited });
-    assert.equal(next.values.note, edited);
+    const values = personalValuesWithOverrides(serverAfterSave, remaining);
+    assert.deepEqual(remaining, { note: edited });
+    assert.equal(values.note, edited);
   }
 });
 

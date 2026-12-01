@@ -5,27 +5,70 @@ export type NewRootDraft = RootFormValues;
 export const newRootDraftAtom = atom<NewRootDraft>({ label: '', serverPath: '', exclusions: '' });
 export type RootEditValues = RootFormValues;
 
-export type RootEditDraft = { id: string; baseline: RootEditValues; values: RootEditValues };
+export type RootEditDraft = { id: string; overrides: Partial<RootEditValues> };
+export type RootEditPending = { id: string; values: RootEditValues };
 export type RootEditPatch = { label?: string; serverPath?: string; exclusions?: Array<string> };
-export type RootEditFieldMeta = Partial<Record<keyof RootFormValues, { isDefaultValue: boolean }>>;
 
 export const rootEditDraftAtom = atom<RootEditDraft | null>(null);
+export const rootEditPendingAtom = atom<RootEditPending | null>(null);
 
-export function rootEditPatch(values: RootEditValues, fieldMeta: RootEditFieldMeta): RootEditPatch {
+export function rootEditValues(
+  server: RootEditValues,
+  overrides: Partial<RootEditValues>,
+  pending: RootEditValues | null,
+): RootEditValues {
+  return { ...server, ...pending, ...overrides };
+}
+
+export function rootEditOverrides(
+  values: RootEditValues,
+  baseline: RootEditValues,
+): Partial<RootEditValues> {
+  const overrides: Partial<RootEditValues> = {};
+  if (values.label !== baseline.label) {
+    overrides.label = values.label;
+  }
+  if (values.serverPath !== baseline.serverPath) {
+    overrides.serverPath = values.serverPath;
+  }
+  if (values.exclusions !== baseline.exclusions) {
+    overrides.exclusions = values.exclusions;
+  }
+  return overrides;
+}
+
+export function rootEditPatch(overrides: Partial<RootEditValues>): RootEditPatch {
   const patch: RootEditPatch = {};
-  if (fieldMeta.label && !fieldMeta.label.isDefaultValue) {
-    patch.label = values.label;
+  if (overrides.label !== undefined) {
+    patch.label = overrides.label;
   }
-  if (fieldMeta.serverPath && !fieldMeta.serverPath.isDefaultValue) {
-    patch.serverPath = values.serverPath;
+  if (overrides.serverPath !== undefined) {
+    patch.serverPath = overrides.serverPath;
   }
-  if (fieldMeta.exclusions && !fieldMeta.exclusions.isDefaultValue) {
-    patch.exclusions = values.exclusions
+  if (overrides.exclusions !== undefined) {
+    patch.exclusions = overrides.exclusions
       .split(',')
       .map((item) => item.trim())
       .filter(Boolean);
   }
   return patch;
+}
+
+export function remainingRootEditOverrides(
+  overrides: Partial<RootEditValues>,
+  submitted: RootEditValues,
+): Partial<RootEditValues> {
+  const remaining: Partial<RootEditValues> = {};
+  if (overrides.label !== undefined && overrides.label !== submitted.label) {
+    remaining.label = overrides.label;
+  }
+  if (overrides.serverPath !== undefined && overrides.serverPath !== submitted.serverPath) {
+    remaining.serverPath = overrides.serverPath;
+  }
+  if (overrides.exclusions !== undefined && overrides.exclusions !== submitted.exclusions) {
+    remaining.exclusions = overrides.exclusions;
+  }
+  return remaining;
 }
 
 export function sameRootFormValues(current: RootFormValues, submitted: RootFormValues): boolean {
@@ -34,21 +77,4 @@ export function sameRootFormValues(current: RootFormValues, submitted: RootFormV
     current.serverPath === submitted.serverPath &&
     current.exclusions === submitted.exclusions
   );
-}
-
-export function advanceRootEditDraft(
-  current: RootEditDraft | null,
-  submitted: RootEditDraft,
-): RootEditDraft | null {
-  if (
-    !current ||
-    current.id !== submitted.id ||
-    !sameRootFormValues(current.baseline, submitted.baseline)
-  ) {
-    return current;
-  }
-  if (sameRootFormValues(current.values, submitted.values)) {
-    return null;
-  }
-  return { ...current, baseline: submitted.values };
 }

@@ -11,7 +11,7 @@ import { ehDraftAtom, ehDefaults } from './eh-settings-state.js';
 import { deferredStoryResponse, installStoryRequest } from '../api/story-bridge.js';
 import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
 import type { EhSettings as EhSettingsData, Root } from '../api/queries.js';
-import { ReaderSettings, ReaderSettingsProvider } from './reader-settings.js';
+import { ReaderSettings } from './reader-settings.js';
 import { RootMappings } from './root-mappings.js';
 import type { DesktopConfigView, ReaderProfile } from '../../shared/ipc.js';
 
@@ -103,20 +103,15 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
     store.set(connectionDraftAtom, {
       connectionUrl: scenario === 'Connection' ? origin : '',
       connectionInitialized: scenario === 'Connection',
+      savePending: false,
     });
-    store.set(ehDraftAtom, {
-      ehDirty: {},
-      ehBaseline: sampleEhSettings,
-      ehOrigin: origin,
-    });
+    store.set(ehDraftAtom, {});
     return { queryClient, store };
   }, [scenario]);
 
   return (
     <QueryClientProvider client={queryClient}>
-      <Provider store={store}>
-        <ReaderSettingsProvider>{children}</ReaderSettingsProvider>
-      </Provider>
+      <Provider store={store}>{children}</Provider>
     </QueryClientProvider>
   );
 }

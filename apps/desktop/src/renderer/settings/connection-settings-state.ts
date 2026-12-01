@@ -4,14 +4,14 @@ import { sameServerOrigin } from '../domain/library-state.js';
 export type ConnectionDraft = {
   connectionUrl: string;
   connectionInitialized: boolean;
+  savePending: boolean;
 };
 
 export const connectionDraftAtom = atom<ConnectionDraft>({
   connectionUrl: '',
   connectionInitialized: false,
+  savePending: false,
 });
-
-export const connectionSavePendingAtom = atom(false);
 
 export function canChangeServer(
   currentUrl: string,
