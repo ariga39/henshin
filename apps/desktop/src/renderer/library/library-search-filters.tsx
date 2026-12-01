@@ -85,37 +85,39 @@ export function LibrarySearchFilters({ serverOrigin, connected, search, location
         </Button>
       ))}
     </div>
-    <Select value={search.rootId || 'all'} onValueChange={(value) => onChange({ rootId: value === 'all' ? '' : value, offset: 0 })}>
-      <SelectTrigger aria-label="Root" className="h-8 w-auto min-w-32 px-2"><SelectValue /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="all">All roots</SelectItem>{(rootsQuery.data ?? []).map((root) => <SelectItem key={root.id} value={root.id}>{root.label}</SelectItem>)}
-      </SelectContent>
-    </Select>
-    <Select value={search.status} onValueChange={(value) => onChange({ status: value === 'missing' ? 'missing' : 'active', offset: 0 })}>
-      <SelectTrigger aria-label="Status" className="h-8 w-auto min-w-24 px-2"><SelectValue /></SelectTrigger>
-      <SelectContent><SelectItem value="active">Active</SelectItem><SelectItem value="missing">Missing</SelectItem></SelectContent>
-    </Select>
-    <Select value={search.ehBindSource || 'all'} onValueChange={(value) => applyGalleryBindingFilter(value === 'auto' ? 'auto' : 'all')}>
-      <SelectTrigger aria-label="Gallery binding source" className="h-8 w-auto min-w-40 px-2"><SelectValue /></SelectTrigger>
-      <SelectContent><SelectItem value="all">All gallery bindings</SelectItem><SelectItem value="auto">Auto-matched only</SelectItem></SelectContent>
-    </Select>
-    <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={search.unbound} onChange={(event) => { applyGalleryBindingFilter(event.target.checked ? 'unbound' : 'all'); }} /> Unbound gallery</label>
-    <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={search.hasIndexError} onChange={(event) => onChange({ hasIndexError: event.target.checked, offset: 0 })} /> Indexing errors</label>
-    <Select value={search.sort} onValueChange={(value) => {
-      const sort = value === 'title' || value === 'openCount' || value === 'lastOpened' ? value : 'added';
-      onChange({ sort, offset: 0 });
-    }}>
-      <SelectTrigger aria-label="Sort entries" className="h-8 w-auto min-w-32 px-2"><SelectValue /></SelectTrigger>
-      <SelectContent>
-        <SelectItem value="added">Date added</SelectItem><SelectItem value="title">Title</SelectItem><SelectItem value="openCount">Open count</SelectItem><SelectItem value="lastOpened">Last opened</SelectItem>
-      </SelectContent>
-    </Select>
-    <Select value={search.order || 'default'} onValueChange={(value) => {
-      onChange({ order: value === 'asc' || value === 'desc' ? value : '', offset: 0 });
-    }}>
-      <SelectTrigger aria-label="Sort order" className="h-8 w-auto min-w-32 px-2"><SelectValue /></SelectTrigger>
-      <SelectContent><SelectItem value="default">Default order</SelectItem><SelectItem value="asc">Ascending</SelectItem><SelectItem value="desc">Descending</SelectItem></SelectContent>
-    </Select>
-    <Button type="button" variant="outline" onClick={() => void refreshServer()}>Refresh</Button>
+    <div className="my-2 flex flex-wrap items-center gap-[7px]">
+      <Select value={search.rootId || 'all'} onValueChange={(value) => onChange({ rootId: value === 'all' ? '' : value, offset: 0 })}>
+        <SelectTrigger aria-label="Root" className="h-8 w-auto min-w-32 px-2"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="all">All roots</SelectItem>{(rootsQuery.data ?? []).map((root) => <SelectItem key={root.id} value={root.id}>{root.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <Select value={search.status} onValueChange={(value) => onChange({ status: value === 'missing' ? 'missing' : 'active', offset: 0 })}>
+        <SelectTrigger aria-label="Status" className="h-8 w-auto min-w-24 px-2"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="active">Active</SelectItem><SelectItem value="missing">Missing</SelectItem></SelectContent>
+      </Select>
+      <Select value={search.ehBindSource || 'all'} onValueChange={(value) => applyGalleryBindingFilter(value === 'auto' ? 'auto' : 'all')}>
+        <SelectTrigger aria-label="Gallery binding source" className="h-8 w-auto min-w-40 px-2"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="all">All gallery bindings</SelectItem><SelectItem value="auto">Auto-matched only</SelectItem></SelectContent>
+      </Select>
+      <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={search.unbound} onChange={(event) => { applyGalleryBindingFilter(event.target.checked ? 'unbound' : 'all'); }} /> Unbound gallery</label>
+      <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={search.hasIndexError} onChange={(event) => onChange({ hasIndexError: event.target.checked, offset: 0 })} /> Indexing errors</label>
+      <Select value={search.sort} onValueChange={(value) => {
+        const sort = value === 'title' || value === 'openCount' || value === 'lastOpened' ? value : 'added';
+        onChange({ sort, offset: 0 });
+      }}>
+        <SelectTrigger aria-label="Sort entries" className="h-8 w-auto min-w-32 px-2"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="added">Date added</SelectItem><SelectItem value="title">Title</SelectItem><SelectItem value="openCount">Open count</SelectItem><SelectItem value="lastOpened">Last opened</SelectItem>
+        </SelectContent>
+      </Select>
+      <Select value={search.order || 'default'} onValueChange={(value) => {
+        onChange({ order: value === 'asc' || value === 'desc' ? value : '', offset: 0 });
+      }}>
+        <SelectTrigger aria-label="Sort order" className="h-8 w-auto min-w-32 px-2"><SelectValue /></SelectTrigger>
+        <SelectContent><SelectItem value="default">Default order</SelectItem><SelectItem value="asc">Ascending</SelectItem><SelectItem value="desc">Descending</SelectItem></SelectContent>
+      </Select>
+      <Button type="button" variant="outline" onClick={() => void refreshServer()}>Refresh</Button>
+    </div>
   </div>;
 }

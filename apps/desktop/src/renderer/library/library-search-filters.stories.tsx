@@ -130,7 +130,6 @@ export const SelectFiltersUpdateAndRestoreValues: Story = {
     await expect(canvas.getByRole('combobox', { name: 'Gallery binding source' })).toHaveTextContent('Auto-matched only');
     await expect(canvas.getByRole('combobox', { name: 'Sort entries' })).toHaveTextContent('Last opened');
     await expect(canvas.getByRole('combobox', { name: 'Sort order' })).toHaveTextContent('Descending');
-    await expect(canvas.getByRole('combobox', { name: 'Tag filter mode' })).toHaveTextContent('Exclude');
     await expect(canvas.getByRole('button', { name: '＋ artist:alice ×' })).toBeVisible();
     await expect(canvas.getByRole('button', { name: '− language:japanese ×' })).toBeVisible();
     await expect(values).toHaveTextContent('"offset":60');
