@@ -23,7 +23,7 @@ export function LibraryPage({ serverOrigin, connected, tokenConfigured, readers,
     activateBookSelection(store, serverOrigin, selectedEntryId);
   }, [selectedEntryId, serverOrigin, store]);
   useBlocker({
-    enableBeforeUnload: () => Boolean(store.get(bookDetailDirtyAtom)?.dirty),
+    enableBeforeUnload: false,
     shouldBlockFn: ({ current, next }) => {
       if (sameBookDetailSelection(
         { pathname: current.pathname, book: validateLibrarySearch(current.search).book },

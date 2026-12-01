@@ -1,13 +1,13 @@
-import React, { useContext, useEffect, useRef } from 'react';
+import React, { useCallback, useContext, useEffect, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Provider as JotaiProvider, useAtomValue, useSetAtom } from 'jotai';
-import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useRouter, useRouterState, useSearch } from '@tanstack/react-router';
+import { Provider as JotaiProvider, useAtomValue, useSetAtom, useStore } from 'jotai';
+import { createHashHistory, createRoute, createRouter, createRootRoute, Outlet, redirect, RouterProvider, useBlocker, useRouter, useRouterState, useSearch } from '@tanstack/react-router';
 import { errorAtom } from './shell-state.js';
 import { ShellFeedback } from './shell-feedback.js';
 import { ServerOriginStateProvider, shellStore } from './server-origin-state.js';
 import { serverOriginFromUrl } from './server-origin-store.js';
-import { selectedEntryIdAtom } from '../detail/book-detail-state.js';
+import { bookDetailDirtyAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
 import { desktopConfigAtom, desktopConfigStatusAtom, loadDesktopConfig } from './local-config-state.js';
 import { RootsScansPage } from '../roots-scans/roots-scans.js';
 import { LibraryScanRefresh } from '../library/library-scan-refresh.js';
@@ -114,6 +114,7 @@ function App() {
         </header>
 
         <ServerOriginStateProvider key={serverOrigin}>
+          <DirtyDraftUnloadGuard />
           <ServerOriginFeedback />
           <LibraryScanRefresh serverOrigin={serverOrigin} connected={connection.connected} filters={libraryFiltersFromSearch(pathname === '/library' ? validateLibrarySearch(location.search) : defaultLibrarySearch)} />
           <Outlet />
@@ -183,4 +184,13 @@ function ServerOriginFeedback() {
     <JotaiProvider store={shellStore}><ShellFeedback /></JotaiProvider>
     <ShellFeedback />
   </>;
+}
+
+const allowNavigation = () => false;
+
+function DirtyDraftUnloadGuard() {
+  const store = useStore();
+  const hasDirtyDraft = useCallback(() => Boolean(store.get(bookDetailDirtyAtom)?.dirty), [store]);
+  useBlocker({ shouldBlockFn: allowNavigation, enableBeforeUnload: hasDirtyDraft });
+  return null;
 }
