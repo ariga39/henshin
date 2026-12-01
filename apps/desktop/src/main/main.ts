@@ -64,6 +64,17 @@ async function waitForVisibleAppMarker(webContents: WebContents) {
 }
 const createWindow = () => {
   const window = new BrowserWindow({ width: 1240, height: 820, minWidth: 850, minHeight: 600, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  window.webContents.on('will-prevent-unload', event => {
+    const choice = dialog.showMessageBoxSync(window, {
+      type: 'warning',
+      title: 'Unsaved changes',
+      message: 'Discard unsaved personal changes?',
+      buttons: ['Keep editing', 'Discard changes'],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (choice === 1) { event.preventDefault(); }
+  });
   const appUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
   installExternalNavigationPolicy(window.webContents, appUrl, url => {
     void shell.openExternal(url);

@@ -40,6 +40,13 @@ void test('denies child windows and external in-app navigation while opening onl
   assert.equal(prevented, false);
   navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'file:///app/index.html#/settings');
   assert.equal(prevented, false);
+  navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'file:///app/index.html#/library?book=book-1&q=cat');
+  assert.equal(prevented, false);
+  navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'file:///app/index.html#/settings?section=reader');
+  assert.equal(prevented, false);
+  navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'file:///app/index.html#/unknown?book=book-1');
+  assert.equal(prevented, true);
+  prevented = false;
   navigationHandler?.({ preventDefault: () => { prevented = true; } }, 'https://example.com/');
   assert.equal(prevented, true);
   prevented = false;

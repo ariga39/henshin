@@ -65,7 +65,7 @@ flowchart LR
   - Connects to the user's independently running `henshin-server` over HTTP or HTTPS — never bundles or manages the server process.
   - Reads and writes one local JSON file: `desktop-config.json` (`0600` on Unix) under Electron `userData`. No second SQLite database on the desktop.
   - Exposes native folder/executable pickers, local path mapping resolution, external reader launch, and a thin API request bridge to the configured server.
-- **React UI**: React + TypeScript UI for browsing, searching, EH/ExHentai candidate lookup and metadata editing, managing roots/scans, and configuring device connection, mappings, and readers (starting with straightforward React state; additional libraries may be adopted only if concrete complexity warrants them).
+- **React UI**: TanStack Router stores library search and selected-book state in hash URLs and restores it through browser history; TanStack Query manages server data, and TanStack Form manages editable values. Origin-scoped Jotai drafts retain unsaved personal edits, while connection settings, local path mappings, and reader profiles are device-local.
 
 #### `desktop-config.json` Shape
 

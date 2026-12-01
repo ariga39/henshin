@@ -14,7 +14,7 @@ type Version = LibraryEntry & { versionId: string };
 type Candidate = Pick<LibraryEntry, 'id' | 'status' | 'relativePath'> & { title: string };
 const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : String(cause);
 
-export function BookDetailAttachment({ origin, connected, book, version, allowed }: { origin: string; connected: boolean; book: LibraryEntry; version: Version; allowed: boolean }) {
+export function BookDetailAttachment({ origin, connected, book, version, allowed, onAttached }: { origin: string; connected: boolean; book: LibraryEntry; version: Version; allowed: boolean; onAttached?: (sourceId: string, targetId: string) => void }) {
   const store = useStore();
   const jobQuery = useEhJob(origin, connected);
   const [query, setQuery] = useState('');
@@ -35,7 +35,7 @@ export function BookDetailAttachment({ origin, connected, book, version, allowed
   const mutation = useAttachEntry();
   const attach = (targetId: string) => {
     const action = captureBookDetailAction(store, origin, book.id, version.versionId);
-    mutation.mutate({ origin, action: { entryId: action.entryId, versionId: action.versionId, isCurrent: () => isCurrentBookDetailAction(store, action) }, targetId });
+    mutation.mutate({ origin, action: { entryId: action.entryId, versionId: action.versionId, isCurrent: () => isCurrentBookDetailAction(store, action) }, targetId, onAttached });
   };
   const search = () => {
     const next = query.trim();

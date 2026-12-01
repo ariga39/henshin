@@ -1,9 +1,8 @@
 import React, { useEffect } from 'react';
-import { useAtom, useAtomValue, useStore } from 'jotai';
+import { useAtom, useStore } from 'jotai';
 import { batchSelectedIdsAtom } from './library-batch-state.js';
 import { useEhJob } from '../api/eh-jobs.js';
-import { bookDetailSessionAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
-import { activateBookSelection, captureBookDetailOriginAction, confirmBookDetailDraftDiscard, isCurrentBookDetailAction } from '../detail/book-detail-actions.js';
+import { captureBookDetailOriginAction, isCurrentBookDetailAction } from '../detail/book-detail-actions.js';
 import { addLibraryTagFilter } from './library-browse-state.js';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
@@ -81,10 +80,8 @@ export function LibraryResults({ serverOrigin, connected, search, onChange }: { 
   );
   const batchBusy = jobQuery.data?.job?.status === 'running';
   const opening = useOpenBook();
-  const activeEntryId = useAtomValue(selectedEntryIdAtom);
   const selectEntry = (entry: LibraryListEntry) => {
-    if (entry.id === store.get(bookDetailSessionAtom).entryId || !confirmBookDetailDraftDiscard(store)) { return; }
-    activateBookSelection(store, serverOrigin, entry.id);
+    if (entry.id !== search.book) { onChange({ book: entry.id }); }
   };
 
   return <>
@@ -92,7 +89,7 @@ export function LibraryResults({ serverOrigin, connected, search, onChange }: { 
       : entriesQuery.isPending && connected ? <div className="p-[50px] text-center text-muted-foreground" role="status">Loading library…</div>
       : !connected || entries.length === 0 ? <LibraryEmptyState connected={connected} offset={offset} />
       : <div className="grid grid-cols-[repeat(auto-fill,minmax(170px,1fr))] gap-[17px]" aria-busy={entriesQuery.isFetching}>
-        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={activeEntryId === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} opening={opening.isPending && opening.variables?.bookId === entry.id} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => onChange(addLibraryTagFilter(search, tag))} onOpen={() => {
+        {entries.map((entry) => <LibraryBookCard key={entry.id} entry={entry} selected={selectedIds.includes(entry.id)} active={search.book === entry.id} disabled={batchBusy || entriesQuery.isPlaceholderData} opening={opening.isPending && opening.variables?.bookId === entry.id} onToggle={() => toggleSelected(entry.id)} onSelect={() => selectEntry(entry)} onTagClick={(tag) => onChange(addLibraryTagFilter(search, tag))} onOpen={() => {
           const scope = captureBookDetailOriginAction(serverOrigin);
           opening.mutate({ origin: serverOrigin, bookId: entry.id, isCurrent: () => isCurrentBookDetailAction(store, scope) });
         }} />)}

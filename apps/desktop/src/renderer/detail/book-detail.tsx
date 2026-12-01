@@ -5,11 +5,8 @@ import { Button } from '../../components/ui/button.js';
 import { InlineNotice } from '../../components/ui/inline-notice.js';
 import { ShellFeedback } from '../shell/shell-feedback.js';
 import { shellStore } from '../shell/server-origin-state.js';
-import {
-  selectedEntryIdAtom,
-  selectedVersionIdAtom,
-} from './book-detail-state.js';
-import { activateBookSelection, activateBookVersion, confirmBookDetailDraftDiscard } from './book-detail-actions.js';
+import { selectedVersionIdAtom } from './book-detail-state.js';
+import { activateBookVersion } from './book-detail-actions.js';
 import { canAttachSingleVersionSource, effectiveTitle } from '../domain/library-state.js';
 import { defaultVersionId } from '../../shared/versions.js';
 import { useEntryDetail } from '../api/books.js';
@@ -22,28 +19,30 @@ import { BookDetailFiles } from './book-detail-files.js';
 import type { ReaderProfile } from '../../shared/ipc.js';
 import type { LibrarySearch } from '../library/library-search.js';
 
-export function BookDetail({ serverOrigin, connected, narrow, readers, onFilterTag, getSearch, setOffset }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void }) {
-  const store = useStore();
-  const selectedEntryId = useAtomValue(selectedEntryIdAtom);
+export function BookDetail({ serverOrigin, connected, narrow, readers, selectedEntryId, onClose, onBookAttached, onFilterTag, getSearch, setOffset }: { serverOrigin: string; connected: boolean; narrow: boolean; readers: Array<ReaderProfile>; selectedEntryId: string | null; onClose: () => void; onBookAttached: (sourceId: string, targetId: string) => void; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void }) {
   const panelHasBeenOpened = useRef(false);
+  const previousEntryId = useRef(selectedEntryId);
   const claimInitialCloseFocus = useCallback(() => {
     if (panelHasBeenOpened.current) { return false; }
     panelHasBeenOpened.current = true;
     return true;
   }, []);
   const resetOpenFocus = useCallback(() => { panelHasBeenOpened.current = false; }, []);
-  const close = useCallback(() => {
-    if (!confirmBookDetailDraftDiscard(store)) { return; }
-    activateBookSelection(store, serverOrigin, null);
-  }, [serverOrigin, store]);
+  useEffect(() => {
+    if (previousEntryId.current && !selectedEntryId) {
+      document.getElementById(`library-detail-trigger-${previousEntryId.current}`)?.focus({ preventScroll: true });
+      resetOpenFocus();
+    }
+    previousEntryId.current = selectedEntryId;
+  }, [resetOpenFocus, selectedEntryId]);
 
-  return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { close(); } }}>
+  return <Dialog.Root open={Boolean(selectedEntryId)} modal={narrow} onOpenChange={(open) => { if (!open) { onClose(); } }}>
     <Dialog.Overlay className="fixed inset-0 z-40 bg-black/30 lg:hidden" />
-    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={close} narrow={narrow} readers={readers} onFilterTag={onFilterTag} getSearch={getSearch} setOffset={setOffset} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
+    {selectedEntryId && <SelectedBookDetail key={`${serverOrigin}\u0000${selectedEntryId}`} serverOrigin={serverOrigin} connected={connected} entryId={selectedEntryId} onClose={onClose} onBookAttached={onBookAttached} narrow={narrow} readers={readers} onFilterTag={onFilterTag} getSearch={getSearch} setOffset={setOffset} claimInitialCloseFocus={claimInitialCloseFocus} resetOpenFocus={resetOpenFocus} />}
   </Dialog.Root>;
 }
 
-function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow, readers, onFilterTag, getSearch, setOffset, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
+function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, onBookAttached, narrow, readers, onFilterTag, getSearch, setOffset, claimInitialCloseFocus, resetOpenFocus }: { serverOrigin: string; connected: boolean; entryId: string; onClose: () => void; onBookAttached: (sourceId: string, targetId: string) => void; narrow: boolean; readers: Array<ReaderProfile>; onFilterTag: (tag: string) => void; getSearch: () => LibrarySearch; setOffset: (offset: number) => void; claimInitialCloseFocus: () => boolean; resetOpenFocus: () => void }) {
   const store = useStore();
   const closeButton = useRef<HTMLButtonElement>(null);
   const versionId = useAtomValue(selectedVersionIdAtom);
@@ -75,10 +74,7 @@ function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow,
       onInteractOutside={(event) => { if (!narrow) { event.preventDefault(); } }}
       onCloseAutoFocus={(event) => {
         event.preventDefault();
-        if (store.get(selectedEntryIdAtom) === null) {
-          resetOpenFocus();
-          document.getElementById(`library-detail-trigger-${entryId}`)?.focus({ preventScroll: true });
-        }
+        // Focus restoration runs when the route effect observes the book parameter being removed.
       }}>
       <JotaiProvider store={shellStore}><ShellFeedback panel /></JotaiProvider>
       <ShellFeedback panel />
@@ -98,7 +94,7 @@ function SelectedBookDetail({ serverOrigin, connected, entryId, onClose, narrow,
             <BookDetailFiles origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} readers={readers} />
             <BookDetailGallery key={selectedVersion.versionId} origin={serverOrigin} connected={connected} book={book} version={selectedVersion} versions={versions} getSearch={getSearch} setOffset={setOffset} />
             <BookDetailPersonal origin={serverOrigin} book={book} version={selectedVersion} onFilterTag={onFilterTag} />
-            {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} connected={connected} book={book} version={selectedVersion}
+            {versions.length === 1 && <BookDetailAttachment origin={serverOrigin} connected={connected} book={book} version={selectedVersion} onAttached={onBookAttached}
               allowed={canAttachSingleVersionSource(book)} />}
           </div>
         </div>}

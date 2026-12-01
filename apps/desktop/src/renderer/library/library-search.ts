@@ -13,6 +13,7 @@ export type LibrarySearch = {
   ehBindSource: '' | 'auto';
   unbound: boolean;
   hasIndexError: boolean;
+  book?: string;
 };
 
 type LibrarySearchInput = {
@@ -27,6 +28,7 @@ type LibrarySearchInput = {
   ehBindSource?: unknown;
   unbound?: unknown;
   hasIndexError?: unknown;
+  book?: unknown;
 };
 
 export const defaultLibrarySearch: LibrarySearch = {
@@ -43,7 +45,7 @@ export function validateLibrarySearch(search: LibrarySearchInput): LibrarySearch
   const offsetValue = search.offset;
   const offset = typeof offsetValue === 'number' ? offsetValue
     : typeof offsetValue === 'string' && /^\d+$/.test(offsetValue) ? Number(offsetValue) : 0;
-  return {
+  const result: LibrarySearch = {
     q: text(search.q),
     includeTags: strings(search.includeTags),
     excludeTags: strings(search.excludeTags),
@@ -56,12 +58,15 @@ export function validateLibrarySearch(search: LibrarySearchInput): LibrarySearch
     unbound: search.ehBindSource !== 'auto' && (search.unbound === true || search.unbound === 'true'),
     hasIndexError: search.hasIndexError === true || search.hasIndexError === 'true',
   };
+  if (typeof search.book === 'string' && search.book.length > 0) { result.book = search.book; }
+  return result;
 }
 
 export function parseLibrarySearch(searchString: string): LibrarySearchInput {
   const params = new URLSearchParams(searchString.startsWith('?') ? searchString.slice(1) : searchString);
   return {
     q: params.get('q') ?? undefined,
+    book: params.get('book') ?? undefined,
     includeTags: params.getAll('includeTags'),
     excludeTags: params.getAll('excludeTags'),
     rootId: params.get('rootId') ?? undefined,
@@ -95,12 +100,19 @@ export function sameLibrarySearch(left: LibrarySearch, right: LibrarySearch): bo
     && left.hasIndexError === right.hasIndexError;
 }
 
+export function sameBookDetailSelection(current: { pathname: string; book?: string }, next: { pathname: string; book?: string }): boolean {
+  // Leaving the library route keeps the origin-scoped draft and its URL, so only a book change
+  // within the library requires an unsaved-draft prompt.
+  if (current.pathname !== '/library' || next.pathname !== '/library') { return true; }
+  return current.book === next.book;
+}
+
 export function stringifyLibrarySearch(search: Partial<LibrarySearch>): string {
   const params = new URLSearchParams();
   const values: Array<[keyof LibrarySearch, string | number | boolean | Array<string> | undefined]> = [
     ['q', search.q], ['includeTags', search.includeTags], ['excludeTags', search.excludeTags], ['rootId', search.rootId],
     ['status', search.status], ['sort', search.sort], ['order', search.order], ['offset', search.offset],
-    ['ehBindSource', search.ehBindSource], ['unbound', search.unbound], ['hasIndexError', search.hasIndexError],
+    ['ehBindSource', search.ehBindSource], ['unbound', search.unbound], ['hasIndexError', search.hasIndexError], ['book', search.book],
   ];
   for (const [key, value] of values) {
     if (value === undefined || value === null || value === '' || value === false) { continue; }
