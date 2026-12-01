@@ -1,9 +1,17 @@
 type Bounds = { top: number; bottom: number };
 const noSuggestions: Array<string> = [];
 
-export function nextSuggestionIndex(active: number, key: 'ArrowDown' | 'ArrowUp', count: number): number {
-  if (count === 0) { return -1; }
-  if (key === 'ArrowDown') { return Math.min(active + 1, count - 1); }
+export function nextSuggestionIndex(
+  active: number,
+  key: 'ArrowDown' | 'ArrowUp',
+  count: number,
+): number {
+  if (count === 0) {
+    return -1;
+  }
+  if (key === 'ArrowDown') {
+    return Math.min(active + 1, count - 1);
+  }
   return active < 0 ? count - 1 : Math.max(active - 1, 0);
 }
 

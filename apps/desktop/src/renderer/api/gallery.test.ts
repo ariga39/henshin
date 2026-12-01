@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QueryClient, QueryObserver } from '@tanstack/react-query';
-import { cacheSavedEhSettings, ehSettingsQueryOptions, refreshEhSettingsAfterSave } from './gallery.js';
+import {
+  cacheSavedEhSettings,
+  ehSettingsQueryOptions,
+  refreshEhSettingsAfterSave,
+} from './gallery.js';
 import type { EhSettings } from './queries.js';
 
 const settings = (site: EhSettings['site']): EhSettings => ({
@@ -48,7 +52,10 @@ void test('EH settings invalidation leaves other origins untouched and marks ina
   await refreshEhSettingsAfterSave(client, origin);
 
   assert.equal(client.getQueryState(ehSettingsQueryOptions(origin).queryKey)?.isInvalidated, true);
-  assert.equal(client.getQueryState(ehSettingsQueryOptions(otherOrigin).queryKey)?.isInvalidated, false);
+  assert.equal(
+    client.getQueryState(ehSettingsQueryOptions(otherOrigin).queryKey)?.isInvalidated,
+    false,
+  );
   assert.deepEqual(client.getQueryData(ehSettingsQueryOptions(origin).queryKey), current);
   client.clear();
 });
@@ -68,7 +75,13 @@ void test('successful EH settings response seeds only its origin before invalida
 
   assert.deepEqual(client.getQueryData(ehSettingsQueryOptions(origin).queryKey), authoritative);
   assert.equal(client.getQueryState(ehSettingsQueryOptions(origin).queryKey)?.isInvalidated, true);
-  assert.deepEqual(client.getQueryData(ehSettingsQueryOptions(otherOrigin).queryKey), otherSettings);
-  assert.equal(client.getQueryState(ehSettingsQueryOptions(otherOrigin).queryKey)?.isInvalidated, false);
+  assert.deepEqual(
+    client.getQueryData(ehSettingsQueryOptions(otherOrigin).queryKey),
+    otherSettings,
+  );
+  assert.equal(
+    client.getQueryState(ehSettingsQueryOptions(otherOrigin).queryKey)?.isInvalidated,
+    false,
+  );
   client.clear();
 });

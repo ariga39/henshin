@@ -3,7 +3,13 @@ import test from 'node:test';
 import { createElement, useContext } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createStore, Provider, useStore } from 'jotai';
-import { activateBookSelection, activateDetailOrigin, captureBookDetailAction, continueBookDetailAction, isCurrentBookDetailAction } from '../detail/book-detail-actions.js';
+import {
+  activateBookSelection,
+  activateDetailOrigin,
+  captureBookDetailAction,
+  continueBookDetailAction,
+  isCurrentBookDetailAction,
+} from '../detail/book-detail-actions.js';
 import { bookDetailPersonalDraftAtom, bookDetailSessionAtom } from '../detail/book-detail-state.js';
 import { batchSelectedIdsAtom } from '../library/library-batch-state.js';
 import { connectionDraftAtom } from '../settings/connection-settings-state.js';
@@ -12,7 +18,10 @@ import { ServerOriginStateProvider, ServerOriginStoreContext } from './server-or
 
 void test('server-origin stores isolate late library updates while device drafts remain separate', async () => {
   const deviceStore = createStore();
-  deviceStore.set(connectionDraftAtom, { connectionUrl: 'http://new.test', connectionInitialized: true });
+  deviceStore.set(connectionDraftAtom, {
+    connectionUrl: 'http://new.test',
+    connectionInitialized: true,
+  });
   const oldServerStores: Array<ReturnType<typeof createStore>> = [];
   function SeedOldServer() {
     const serverStore = useStore();
@@ -21,13 +30,20 @@ void test('server-origin stores isolate late library updates while device drafts
     serverStore.set(batchSelectedIdsAtom, ['old-entry']);
     activateBookSelection(serverStore, 'http://old.test', 'entry-1');
     serverStore.set(bookDetailPersonalDraftAtom, {
-      origin: 'http://old.test', entryId: 'entry-1',
-      values: { customTitle: 'Old title', note: '', localTags: [], hiddenTags: [] }, dirtyFields: ['customTitle'],
+      origin: 'http://old.test',
+      entryId: 'entry-1',
+      values: { customTitle: 'Old title', note: '', localTags: [], hiddenTags: [] },
+      dirtyFields: ['customTitle'],
     });
     return createElement('span', null, serverStore.get(batchSelectedIdsAtom));
   }
-  renderToStaticMarkup(createElement(Provider, { store: deviceStore },
-    createElement(ServerOriginStateProvider, null, createElement(SeedOldServer))));
+  renderToStaticMarkup(
+    createElement(
+      Provider,
+      { store: deviceStore },
+      createElement(ServerOriginStateProvider, null, createElement(SeedOldServer)),
+    ),
+  );
   const oldServerStore = oldServerStores[0];
   assert.ok(oldServerStore);
   const action = captureBookDetailAction(oldServerStore, 'http://old.test', 'entry-1');
@@ -39,22 +55,33 @@ void test('server-origin stores isolate late library updates while device drafts
     assert.equal(serverStore, useContext(ServerOriginStoreContext));
     return null;
   }
-  renderToStaticMarkup(createElement(Provider, { store: deviceStore },
-    createElement(ServerOriginStateProvider, null, createElement(CaptureNewServer))));
+  renderToStaticMarkup(
+    createElement(
+      Provider,
+      { store: deviceStore },
+      createElement(ServerOriginStateProvider, null, createElement(CaptureNewServer)),
+    ),
+  );
   const nextServerStore = nextServerStores[0];
   assert.ok(nextServerStore);
   assert.deepEqual(nextServerStore.get(batchSelectedIdsAtom), []);
   assert.equal(nextServerStore.get(bookDetailSessionAtom).entryId, null);
   assert.equal(nextServerStore.get(bookDetailPersonalDraftAtom), null);
   assert.deepEqual(deviceStore.get(connectionDraftAtom), {
-    connectionUrl: 'http://new.test', connectionInitialized: true,
+    connectionUrl: 'http://new.test',
+    connectionInitialized: true,
   });
-  assert.equal(serverOriginFromUrl('http://old.test/one'), serverOriginFromUrl('http://old.test/two'));
+  assert.equal(
+    serverOriginFromUrl('http://old.test/one'),
+    serverOriginFromUrl('http://old.test/two'),
+  );
 
   activateDetailOrigin(oldServerStore, '');
   assert.equal(isCurrentBookDetailAction(oldServerStore, action), false);
   let finishReply!: () => void;
-  const reply = new Promise<void>((resolve) => { finishReply = resolve; });
+  const reply = new Promise<void>((resolve) => {
+    finishReply = resolve;
+  });
   const lateUpdate = continueBookDetailAction(oldServerStore, action, reply, () => {
     oldServerStore.set(batchSelectedIdsAtom, ['late-entry']);
   });

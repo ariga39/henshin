@@ -7,11 +7,14 @@
     "node": ">=24.19.0"
   },
   "scripts": {
+    "format": "oxfmt apps scripts package.json tsconfig.base.json oxlint.config.mts .oxfmtrc.json",
+    "format:check": "oxfmt --check apps scripts package.json tsconfig.base.json oxlint.config.mts .oxfmtrc.json",
     "lint": "oxlint ."
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "^0.2.0",
     "@types/node": "26.6.5",
+    "oxfmt": "0.80.0",
     "oxlint": "^1.94.0",
     "tsrs": "^7.1.0-beta.tsrs2",
     "typescript": "5.9.3"

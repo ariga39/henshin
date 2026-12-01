@@ -9,7 +9,8 @@ import { build } from 'electron-builder';
 const appDir = import.meta.dirname;
 const repoRoot = path.resolve(appDir, '../..');
 const pkg = JSON.parse(await readFile(path.join(appDir, 'package.json'), 'utf8'));
-const platform = process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win' : 'linux';
+const platform =
+  process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win' : 'linux';
 const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : process.arch;
 if (!['darwin', 'win', 'linux'].includes(platform) || !['arm64', 'x64'].includes(arch)) {
   throw new Error(`Unsupported native desktop packaging target: ${platform}-${arch}`);
@@ -32,9 +33,16 @@ run(process.execPath, ['build.mjs']);
 await build({ projectDir: appDir });
 
 const ext = platform === 'linux' ? 'AppImage' : 'zip';
-const artifactPlatform = platform === 'darwin' ? 'darwin' : platform === 'win' ? 'windows' : 'linux';
-const artifact = path.join(repoRoot, 'dist/release', `Henshin-${pkg.version}-${artifactPlatform}-${arch}.${ext}`);
-const checksum = createHash('sha256').update(await readFile(artifact)).digest('hex');
+const artifactPlatform =
+  platform === 'darwin' ? 'darwin' : platform === 'win' ? 'windows' : 'linux';
+const artifact = path.join(
+  repoRoot,
+  'dist/release',
+  `Henshin-${pkg.version}-${artifactPlatform}-${arch}.${ext}`,
+);
+const checksum = createHash('sha256')
+  .update(await readFile(artifact))
+  .digest('hex');
 await writeFile(`${artifact}.sha256`, `${checksum}  ${path.basename(artifact)}\n`);
 const checksumLine = (await readFile(`${artifact}.sha256`, 'utf8')).trim();
 const [recordedChecksum, recordedArchive] = checksumLine.split(/\s+/, 2);
@@ -44,7 +52,7 @@ if (recordedChecksum !== checksum || recordedArchive !== path.basename(artifact)
 
 const unpack = await mkdtemp(path.join(tmpdir(), 'henshin-desktop-smoke-'));
 const userData = path.join(unpack, 'synthetic-user-data');
-await import('node:fs/promises').then(fs => fs.mkdir(userData, { recursive: true }));
+await import('node:fs/promises').then((fs) => fs.mkdir(userData, { recursive: true }));
 try {
   let appPath;
   let signingStatus;
@@ -61,7 +69,9 @@ try {
     signingStatus = reportWindowsSigning(appPath);
   } else {
     run(artifact, ['--appimage-extract'], { cwd: unpack });
-    await import('node:fs/promises').then(fs => fs.rename(path.join(unpack, 'squashfs-root'), path.join(unpack, 'appimage-root')));
+    await import('node:fs/promises').then((fs) =>
+      fs.rename(path.join(unpack, 'squashfs-root'), path.join(unpack, 'appimage-root')),
+    );
     appPath = path.join(unpack, 'appimage-root', 'henshin');
     signingStatus = reportLinuxSigning();
   }
@@ -72,18 +82,27 @@ try {
     throw new Error(`Desktop artifact contains a server binary: ${bundledServer.join(', ')}`);
   }
   const asarFiles = await findAsarFiles(unpack);
-  const bundledInAsar = asarFiles.flatMap(file => listPackage(file).filter(name => ['henshin-server', 'henshin-server.exe'].includes(path.posix.basename(name))));
+  const bundledInAsar = asarFiles.flatMap((file) =>
+    listPackage(file).filter((name) =>
+      ['henshin-server', 'henshin-server.exe'].includes(path.posix.basename(name)),
+    ),
+  );
   if (bundledInAsar.length) {
     throw new Error(`Desktop app.asar contains a server binary: ${bundledInAsar.join(', ')}`);
   }
   const executable = platform === 'darwin' ? path.join(appPath, 'Contents/MacOS/Henshin') : appPath;
   const workingDirectory = platform === 'linux' ? path.dirname(executable) : unpack;
   await smoke(executable, userData, workingDirectory, platform);
-  process.stdout.write(`Desktop artifact: ${artifact}\nChecksum: ${artifact}.sha256\nNative renderer smoke: passed (${platform}-${arch})\n`);
+  process.stdout.write(
+    `Desktop artifact: ${artifact}\nChecksum: ${artifact}.sha256\nNative renderer smoke: passed (${platform}-${arch})\n`,
+  );
 } finally {
-  await rm(unpack, platform === 'win'
-    ? { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }
-    : { recursive: true, force: true });
+  await rm(
+    unpack,
+    platform === 'win'
+      ? { recursive: true, force: true, maxRetries: 8, retryDelay: 250 }
+      : { recursive: true, force: true },
+  );
 }
 
 async function findServerFiles(dir) {
@@ -93,8 +112,7 @@ async function findServerFiles(dir) {
       const target = path.join(current, entry.name);
       if (entry.isDirectory()) {
         await walk(target);
-      }
-      else if (entry.name === 'henshin-server' || entry.name === 'henshin-server.exe') {
+      } else if (entry.name === 'henshin-server' || entry.name === 'henshin-server.exe') {
         found.push(target);
       }
     }
@@ -125,8 +143,7 @@ async function findAsarFiles(dir) {
       const target = path.join(current, entry.name);
       if (entry.isDirectory()) {
         await walk(target);
-      }
-      else if (entry.name === 'app.asar') {
+      } else if (entry.name === 'app.asar') {
         found.push(target);
       }
     }
@@ -143,11 +160,11 @@ async function smoke(executable, userDataDir, cwd, targetPlatform) {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
-  child.stdout.setEncoding('utf8').on('data', chunk => {
+  child.stdout.setEncoding('utf8').on('data', (chunk) => {
     stdout += chunk;
     process.stdout.write(chunk);
   });
-  child.stderr.setEncoding('utf8').on('data', chunk => process.stderr.write(chunk));
+  child.stderr.setEncoding('utf8').on('data', (chunk) => process.stderr.write(chunk));
   let result;
   try {
     result = await waitForExit(child, 30_000);
@@ -159,7 +176,9 @@ async function smoke(executable, userDataDir, cwd, targetPlatform) {
     throw result.error;
   }
   if (result.code !== 0) {
-    throw new Error(`Packaged desktop renderer smoke exited unsuccessfully (${result.signal ? `signal ${result.signal}` : `status ${result.code}`})`);
+    throw new Error(
+      `Packaged desktop renderer smoke exited unsuccessfully (${result.signal ? `signal ${result.signal}` : `status ${result.code}`})`,
+    );
   }
   if (!stdout.includes('HENSHIN_SMOKE_PASSED: renderer visibly committed')) {
     throw new Error('Packaged desktop renderer smoke exited without its success marker');
@@ -169,7 +188,7 @@ async function smoke(executable, userDataDir, cwd, targetPlatform) {
 function waitForExit(child, timeoutMs) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('startup probe timed out')), timeoutMs);
-    child.once('error', error => {
+    child.once('error', (error) => {
       clearTimeout(timeout);
       resolve({ error });
     });
@@ -185,21 +204,40 @@ async function stopProcessTree(child, targetPlatform) {
     return;
   }
   if (targetPlatform === 'win') {
-    const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    const result = spawnSync('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+    });
     if (result.error) {
       throw result.error;
     }
     if (result.status !== 0 && child.exitCode === null && child.signalCode === null) {
-      throw new Error(`Could not stop packaged Electron process tree (taskkill exited ${result.status})`);
+      throw new Error(
+        `Could not stop packaged Electron process tree (taskkill exited ${result.status})`,
+      );
     }
-    if (!await waitForExit(child, 5000).then(() => true, () => false)) {
+    if (
+      !(await waitForExit(child, 5000).then(
+        () => true,
+        () => false,
+      ))
+    ) {
       throw new Error('Timed out waiting for packaged Electron process tree to exit');
     }
   } else {
     child.kill('SIGTERM');
-    if (!await waitForExit(child, 3000).then(() => true, () => false)) {
+    if (
+      !(await waitForExit(child, 3000).then(
+        () => true,
+        () => false,
+      ))
+    ) {
       child.kill('SIGKILL');
-      if (!await waitForExit(child, 3000).then(() => true, () => false)) {
+      if (
+        !(await waitForExit(child, 3000).then(
+          () => true,
+          () => false,
+        ))
+      ) {
         throw new Error('Timed out waiting for packaged Electron process tree to exit');
       }
     }
@@ -210,20 +248,32 @@ function reportMacSigning(appPath) {
   const result = spawnSync('codesign', ['-dv', '--verbose=4', appPath], { encoding: 'utf8' });
   const details = `${result.stdout ?? ''}\n${result.stderr ?? ''}`;
   if (result.status === 0 && /Signature=adhoc/i.test(details)) {
-    const status = 'macOS code signing status: ad hoc; extracted Henshin.app passed codesign --verify --deep --strict. Not Developer ID signed or notarized.';
+    const status =
+      'macOS code signing status: ad hoc; extracted Henshin.app passed codesign --verify --deep --strict. Not Developer ID signed or notarized.';
     run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', appPath]);
     process.stdout.write(`Signing status: ad hoc (codesign inspection and strict verification)\n`);
     return status;
   } else {
-    throw new Error(`Expected an ad hoc signed macOS app bundle; codesign inspection reported: ${details.trim() || `exit ${result.status}`}`);
+    throw new Error(
+      `Expected an ad hoc signed macOS app bundle; codesign inspection reported: ${details.trim() || `exit ${result.status}`}`,
+    );
   }
 }
 
 function reportWindowsSigning(executable) {
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '$signature = Get-AuthenticodeSignature -LiteralPath $env:HENSHIN_SIGNING_PATH; if ($signature.SignerCertificate) { "$($signature.Status): $($signature.SignerCertificate.Subject)" } else { "$($signature.Status): no signer certificate" }'], {
-    encoding: 'utf8',
-    env: { ...process.env, HENSHIN_SIGNING_PATH: executable },
-  });
+  const result = spawnSync(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      '$signature = Get-AuthenticodeSignature -LiteralPath $env:HENSHIN_SIGNING_PATH; if ($signature.SignerCertificate) { "$($signature.Status): $($signature.SignerCertificate.Subject)" } else { "$($signature.Status): no signer certificate" }',
+    ],
+    {
+      encoding: 'utf8',
+      env: { ...process.env, HENSHIN_SIGNING_PATH: executable },
+    },
+  );
   if (result.status !== 0) {
     throw new Error(`Authenticode inspection failed: ${result.stderr}`);
   }
@@ -233,7 +283,8 @@ function reportWindowsSigning(executable) {
 }
 
 function reportLinuxSigning() {
-  const status = 'Linux AppImage signing status: unsigned; no AppImage signing option or key is configured for this build.';
+  const status =
+    'Linux AppImage signing status: unsigned; no AppImage signing option or key is configured for this build.';
   process.stdout.write(`Signing status: ${status}\n`);
   return status;
 }

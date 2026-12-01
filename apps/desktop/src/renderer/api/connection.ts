@@ -6,7 +6,9 @@ export function useServerCache() {
   const client = useQueryClient();
   return {
     reset: () => client.removeQueries({ queryKey: ['server'] }),
-    refreshRoots: (origin: string) => client.invalidateQueries({ queryKey: rootsQueryOptions(origin).queryKey }),
-    refreshEhSettings: (origin: string) => client.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey }),
+    refreshRoots: (origin: string) =>
+      client.invalidateQueries({ queryKey: rootsQueryOptions(origin).queryKey }),
+    refreshEhSettings: (origin: string) =>
+      client.invalidateQueries({ queryKey: ehSettingsQueryOptions(origin).queryKey }),
   };
 }

@@ -1,0 +1,5 @@
+{
+  "singleQuote": true,
+  "sortImports": false,
+  "sortPackageJson": false
+}

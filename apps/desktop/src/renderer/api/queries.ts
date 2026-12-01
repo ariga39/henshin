@@ -38,26 +38,50 @@ export type EhSettings = {
 };
 
 export const rootsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'roots'] as const;
-export const ehSettingsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'settings', 'eh'] as const;
+export const ehSettingsQueryKey = (serverOrigin: string) =>
+  ['server', serverOrigin, 'settings', 'eh'] as const;
 export const entriesQueryKey = (serverOrigin: string, filters: LibraryFilters) =>
   ['server', serverOrigin, 'entries', filters] as const;
-export const entriesQueryPrefix = (serverOrigin: string) => ['server', serverOrigin, 'entries'] as const;
+export const entriesQueryPrefix = (serverOrigin: string) =>
+  ['server', serverOrigin, 'entries'] as const;
 export const tagsQueryKey = (serverOrigin: string) => ['server', serverOrigin, 'tags'] as const;
 export const entryDetailQueryKey = (serverOrigin: string, entryId: string) =>
   ['server', serverOrigin, 'entry', entryId] as const;
-export const entryDetailsQueryPrefix = (serverOrigin: string) => ['server', serverOrigin, 'entry'] as const;
+export const entryDetailsQueryPrefix = (serverOrigin: string) =>
+  ['server', serverOrigin, 'entry'] as const;
 export const entryDetailQueryOptions = (serverOrigin: string, entryId: string) => ({
   queryKey: entryDetailQueryKey(serverOrigin, entryId),
   queryFn: (): Promise<LibraryEntry> => window.henshin.request<LibraryEntry>(entryPath(entryId)),
   enabled: Boolean(serverOrigin && entryId),
 });
-export const attachTargetsQueryKey = (serverOrigin: string, query: string, status: 'active' | 'missing') =>
-  ['server', serverOrigin, 'attach-targets', query, status] as const;
-export const attachTargetsQueryOptions = (serverOrigin: string, query: string, status: 'active' | 'missing') => {
-  const filters: LibraryFilters = { q: query, includeTags: [], excludeTags: [], rootId: '', status, sort: 'title', limit: 100, offset: 0 };
+export const attachTargetsQueryKey = (
+  serverOrigin: string,
+  query: string,
+  status: 'active' | 'missing',
+) => ['server', serverOrigin, 'attach-targets', query, status] as const;
+export const attachTargetsQueryOptions = (
+  serverOrigin: string,
+  query: string,
+  status: 'active' | 'missing',
+) => {
+  const filters: LibraryFilters = {
+    q: query,
+    includeTags: [],
+    excludeTags: [],
+    rootId: '',
+    status,
+    sort: 'title',
+    limit: 100,
+    offset: 0,
+  };
   return {
     queryKey: attachTargetsQueryKey(serverOrigin, query, status),
-    queryFn: async () => (await window.henshin.request<{ entries: Array<LibraryEntry> }>(`/api/entries?${libraryQuery(filters)}`)).entries,
+    queryFn: async () =>
+      (
+        await window.henshin.request<{ entries: Array<LibraryEntry> }>(
+          `/api/entries?${libraryQuery(filters)}`,
+        )
+      ).entries,
     enabled: Boolean(serverOrigin && query.trim()),
   };
 };
@@ -75,9 +99,10 @@ export const scansQueryOptions = (serverOrigin: string) => ({
 });
 export const entriesQueryOptions = (serverOrigin: string, filters: LibraryFilters) => ({
   queryKey: entriesQueryKey(serverOrigin, filters),
-  queryFn: async () => window.henshin.request<{ entries: Array<LibraryListEntry>; total: number }>(
-    `/api/entries?${libraryQuery(filters)}`,
-  ),
+  queryFn: async () =>
+    window.henshin.request<{ entries: Array<LibraryListEntry>; total: number }>(
+      `/api/entries?${libraryQuery(filters)}`,
+    ),
 });
 export type LibraryEntry = {
   id: string;

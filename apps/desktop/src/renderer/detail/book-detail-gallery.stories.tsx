@@ -59,12 +59,24 @@ const meta = {
   title: 'Library/Book detail/Gallery',
   component: BookDetailGallery,
   parameters: { layout: 'padded' },
-  args: { origin, connected: false, book, version, versions: [version], getSearch: () => defaultLibrarySearch, setOffset: () => undefined },
-  decorators: [(Story: () => ReactNode) => (
-    <QueryClientProvider client={new QueryClient()}>
-      <Provider store={store}><Story /></Provider>
-    </QueryClientProvider>
-  )],
+  args: {
+    origin,
+    connected: false,
+    book,
+    version,
+    versions: [version],
+    getSearch: () => defaultLibrarySearch,
+    setOffset: () => undefined,
+  },
+  decorators: [
+    (Story: () => ReactNode) => (
+      <QueryClientProvider client={new QueryClient()}>
+        <Provider store={store}>
+          <Story />
+        </Provider>
+      </QueryClientProvider>
+    ),
+  ],
 } satisfies Meta<typeof BookDetailGallery>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -74,10 +86,14 @@ export const AutoMatchedWithAlternatives: Story = {
     const canvas = within(canvasElement);
     const site = canvas.getByRole('combobox', { name: 'Site for this search' });
     await userEvent.click(site);
-    await userEvent.click(await within(document.body).findByRole('option', { name: 'exhentai.org' }));
+    await userEvent.click(
+      await within(document.body).findByRole('option', { name: 'exhentai.org' }),
+    );
     await expect(site).toHaveTextContent('exhentai.org');
     await userEvent.click(site);
-    await userEvent.click(await within(document.body).findByRole('option', { name: /Use server preference/ }));
+    await userEvent.click(
+      await within(document.body).findByRole('option', { name: /Use server preference/ }),
+    );
     await expect(site).toHaveTextContent(/Use server preference/);
   },
 };

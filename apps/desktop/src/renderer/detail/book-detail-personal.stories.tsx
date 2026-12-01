@@ -20,21 +20,36 @@ const book: LibraryEntry = {
 const store = createStore();
 activateBookSelection(store, 'http://storybook.invalid', book.id);
 activateBookVersion(store, 'http://storybook.invalid', book.id, book.id);
-store.set(bookDetailPersonalDraftAtom, { origin: 'http://storybook.invalid', entryId: book.id, values: {
-  customTitle: 'My reading title', note: 'Resume after the next volume.',
-  localTags: ['reading:later'], hiddenTags: ['artist:sample'],
-}, dirtyFields: ['customTitle', 'note', 'localTags', 'hiddenTags'] });
-store.set(bookDetailDirtyAtom, { origin: 'http://storybook.invalid', entryId: book.id, dirty: true });
+store.set(bookDetailPersonalDraftAtom, {
+  origin: 'http://storybook.invalid',
+  entryId: book.id,
+  values: {
+    customTitle: 'My reading title',
+    note: 'Resume after the next volume.',
+    localTags: ['reading:later'],
+    hiddenTags: ['artist:sample'],
+  },
+  dirtyFields: ['customTitle', 'note', 'localTags', 'hiddenTags'],
+});
+store.set(bookDetailDirtyAtom, {
+  origin: 'http://storybook.invalid',
+  entryId: book.id,
+  dirty: true,
+});
 
 const meta = {
   title: 'Library/Book detail/Personal details',
   component: BookDetailPersonal,
   args: { origin: 'http://storybook.invalid', book, version: book, onFilterTag: () => undefined },
-  decorators: [(Story: () => ReactNode) => (
-    <QueryClientProvider client={new QueryClient()}>
-      <Provider store={store}><Story /></Provider>
-    </QueryClientProvider>
-  )],
+  decorators: [
+    (Story: () => ReactNode) => (
+      <QueryClientProvider client={new QueryClient()}>
+        <Provider store={store}>
+          <Story />
+        </Provider>
+      </QueryClientProvider>
+    ),
+  ],
 } satisfies Meta<typeof BookDetailPersonal>;
 export default meta;
 type Story = StoryObj<typeof meta>;

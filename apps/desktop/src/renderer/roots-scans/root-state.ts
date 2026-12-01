@@ -13,20 +13,42 @@ export const rootEditDraftAtom = atom<RootEditDraft | null>(null);
 
 export function rootEditPatch(values: RootEditValues, fieldMeta: RootEditFieldMeta): RootEditPatch {
   const patch: RootEditPatch = {};
-  if (fieldMeta.label && !fieldMeta.label.isDefaultValue) { patch.label = values.label; }
-  if (fieldMeta.serverPath && !fieldMeta.serverPath.isDefaultValue) { patch.serverPath = values.serverPath; }
+  if (fieldMeta.label && !fieldMeta.label.isDefaultValue) {
+    patch.label = values.label;
+  }
+  if (fieldMeta.serverPath && !fieldMeta.serverPath.isDefaultValue) {
+    patch.serverPath = values.serverPath;
+  }
   if (fieldMeta.exclusions && !fieldMeta.exclusions.isDefaultValue) {
-    patch.exclusions = values.exclusions.split(',').map((item) => item.trim()).filter(Boolean);
+    patch.exclusions = values.exclusions
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
   }
   return patch;
 }
 
 export function sameRootFormValues(current: RootFormValues, submitted: RootFormValues): boolean {
-  return current.label === submitted.label && current.serverPath === submitted.serverPath && current.exclusions === submitted.exclusions;
+  return (
+    current.label === submitted.label &&
+    current.serverPath === submitted.serverPath &&
+    current.exclusions === submitted.exclusions
+  );
 }
 
-export function advanceRootEditDraft(current: RootEditDraft | null, submitted: RootEditDraft): RootEditDraft | null {
-  if (!current || current.id !== submitted.id || !sameRootFormValues(current.baseline, submitted.baseline)) { return current; }
-  if (sameRootFormValues(current.values, submitted.values)) { return null; }
+export function advanceRootEditDraft(
+  current: RootEditDraft | null,
+  submitted: RootEditDraft,
+): RootEditDraft | null {
+  if (
+    !current ||
+    current.id !== submitted.id ||
+    !sameRootFormValues(current.baseline, submitted.baseline)
+  ) {
+    return current;
+  }
+  if (sameRootFormValues(current.values, submitted.values)) {
+    return null;
+  }
   return { ...current, baseline: submitted.values };
 }

@@ -3,8 +3,16 @@ import path from 'node:path';
 import type { ReaderProfile } from '../shared/ipc.js';
 
 export type { ReaderProfile } from '../shared/ipc.js';
-export type DesktopConfig = { connection: { url: string; token: string }; mappings: Record<string, string>; readers: Array<ReaderProfile> };
-export const emptyConfig = (): DesktopConfig => ({ connection: { url: '', token: '' }, mappings: {}, readers: [] });
+export type DesktopConfig = {
+  connection: { url: string; token: string };
+  mappings: Record<string, string>;
+  readers: Array<ReaderProfile>;
+};
+export const emptyConfig = (): DesktopConfig => ({
+  connection: { url: '', token: '' },
+  mappings: {},
+  readers: [],
+});
 let configWriteQueue: Promise<void> = Promise.resolve();
 
 export function connectionForSave(
@@ -27,12 +35,21 @@ export function connectionForSave(
 
 export async function readConfig(userData: string): Promise<DesktopConfig> {
   try {
-    const value: unknown = JSON.parse(await readFile(path.join(userData, 'desktop-config.json'), 'utf8'));
+    const value: unknown = JSON.parse(
+      await readFile(path.join(userData, 'desktop-config.json'), 'utf8'),
+    );
     if (!value || typeof value !== 'object') {
       throw new Error('desktop-config.json must contain an object');
     }
     const v = value as Partial<DesktopConfig>;
-    if (!v.connection || typeof v.connection.url !== 'string' || typeof v.connection.token !== 'string' || !v.mappings || typeof v.mappings !== 'object' || !Array.isArray(v.readers)) {
+    if (
+      !v.connection ||
+      typeof v.connection.url !== 'string' ||
+      typeof v.connection.token !== 'string' ||
+      !v.mappings ||
+      typeof v.mappings !== 'object' ||
+      !Array.isArray(v.readers)
+    ) {
       throw new Error('desktop-config.json has an invalid shape');
     }
     return { connection: { ...v.connection }, mappings: { ...v.mappings }, readers: v.readers };

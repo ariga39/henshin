@@ -1,13 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canAttachSingleVersionSource, clampLibraryOffset, effectiveTagOrigins, effectiveTitle, ehLookupBody, ehLookupMessage, galleryBindingFilters, isComposingEnter, libraryQuery, reconcileUnbindPage, sameServerOrigin, scanObservation, shouldRefreshSelectedOnTabChange, shouldRemoveFromAutoFilter, shouldRemoveVersionFromAutoFilter } from './library-state.js';
+import {
+  canAttachSingleVersionSource,
+  clampLibraryOffset,
+  effectiveTagOrigins,
+  effectiveTitle,
+  ehLookupBody,
+  ehLookupMessage,
+  galleryBindingFilters,
+  isComposingEnter,
+  libraryQuery,
+  reconcileUnbindPage,
+  sameServerOrigin,
+  scanObservation,
+  shouldRefreshSelectedOnTabChange,
+  shouldRemoveFromAutoFilter,
+  shouldRemoveVersionFromAutoFilter,
+} from './library-state.js';
 import type { LibraryFilters } from './library-state.js';
 
 void test('library query preserves repeated tag filters and all list controls', () => {
-  const query = new URLSearchParams(libraryQuery({
-    q: '猫', includeTags: ['artist:foo', 'language:japanese'], excludeTags: ['female:sole female'],
-    rootId: 'root/1', status: 'missing', sort: 'lastOpened', limit: 25, offset: 50,
-  }));
+  const query = new URLSearchParams(
+    libraryQuery({
+      q: '猫',
+      includeTags: ['artist:foo', 'language:japanese'],
+      excludeTags: ['female:sole female'],
+      rootId: 'root/1',
+      status: 'missing',
+      sort: 'lastOpened',
+      limit: 25,
+      offset: 50,
+    }),
+  );
   assert.equal(query.get('q'), '猫');
   assert.deepEqual(query.getAll('includeTags'), ['artist:foo', 'language:japanese']);
   assert.deepEqual(query.getAll('excludeTags'), ['female:sole female']);
@@ -19,10 +43,19 @@ void test('library query preserves repeated tag filters and all list controls', 
 });
 
 void test('library query can restrict results to auto-matched galleries', () => {
-  const query = new URLSearchParams(libraryQuery({
-    q: '', includeTags: [], excludeTags: [], rootId: '', status: 'active', sort: 'added',
-    limit: 100, offset: 0, ehBindSource: 'auto',
-  }));
+  const query = new URLSearchParams(
+    libraryQuery({
+      q: '',
+      includeTags: [],
+      excludeTags: [],
+      rootId: '',
+      status: 'active',
+      sort: 'added',
+      limit: 100,
+      offset: 0,
+      ehBindSource: 'auto',
+    }),
+  );
   assert.equal(query.get('ehBindSource'), 'auto');
 });
 
@@ -32,14 +65,25 @@ void test('gallery binding filter selections are mutually exclusive', () => {
   assert.deepEqual(galleryBindingFilters('all'), { ehBindSource: '', unbound: false });
 
   const baseFilters: Omit<LibraryFilters, 'ehBindSource' | 'unbound'> = {
-    q: '', includeTags: [], excludeTags: [], rootId: '', status: 'active', sort: 'added', limit: 100, offset: 0,
+    q: '',
+    includeTags: [],
+    excludeTags: [],
+    rootId: '',
+    status: 'active',
+    sort: 'added',
+    limit: 100,
+    offset: 0,
   };
   const autoSelection = galleryBindingFilters('auto');
   const unboundSelection = galleryBindingFilters('unbound');
   const autoFilters: LibraryFilters = { ...baseFilters, unbound: autoSelection.unbound };
-  if (autoSelection.ehBindSource) { autoFilters.ehBindSource = autoSelection.ehBindSource; }
+  if (autoSelection.ehBindSource) {
+    autoFilters.ehBindSource = autoSelection.ehBindSource;
+  }
   const unboundFilters: LibraryFilters = { ...baseFilters, unbound: unboundSelection.unbound };
-  if (unboundSelection.ehBindSource) { unboundFilters.ehBindSource = unboundSelection.ehBindSource; }
+  if (unboundSelection.ehBindSource) {
+    unboundFilters.ehBindSource = unboundSelection.ehBindSource;
+  }
   const autoQuery = new URLSearchParams(libraryQuery(autoFilters));
   const unboundQuery = new URLSearchParams(libraryQuery(unboundFilters));
   assert.equal(autoQuery.get('ehBindSource'), 'auto');
@@ -55,11 +99,36 @@ void test('library offset stays on a populated page and clamps when the last pag
 
 void test('scan observation ticks while running and settles once after the final scan ends', () => {
   const initial = [{ id: 'scan-1', status: 'running', indexed: 2 }];
-  assert.deepEqual(scanObservation(false, '', initial), { running: true, progress: 'scan-1:2', tick: true, settled: false });
-  assert.deepEqual(scanObservation(true, 'scan-1:2', initial), { running: true, progress: 'scan-1:2', tick: false, settled: false });
-  assert.deepEqual(scanObservation(true, 'scan-1:2', [{ ...initial[0], indexed: 3 }]), { running: true, progress: 'scan-1:3', tick: true, settled: false });
-  assert.deepEqual(scanObservation(true, 'scan-1:3', [{ ...initial[0], status: 'complete' }]), { running: false, progress: '', tick: false, settled: true });
-  assert.deepEqual(scanObservation(false, '', [{ ...initial[0], status: 'complete' }]), { running: false, progress: '', tick: false, settled: false });
+  assert.deepEqual(scanObservation(false, '', initial), {
+    running: true,
+    progress: 'scan-1:2',
+    tick: true,
+    settled: false,
+  });
+  assert.deepEqual(scanObservation(true, 'scan-1:2', initial), {
+    running: true,
+    progress: 'scan-1:2',
+    tick: false,
+    settled: false,
+  });
+  assert.deepEqual(scanObservation(true, 'scan-1:2', [{ ...initial[0], indexed: 3 }]), {
+    running: true,
+    progress: 'scan-1:3',
+    tick: true,
+    settled: false,
+  });
+  assert.deepEqual(scanObservation(true, 'scan-1:3', [{ ...initial[0], status: 'complete' }]), {
+    running: false,
+    progress: '',
+    tick: false,
+    settled: true,
+  });
+  assert.deepEqual(scanObservation(false, '', [{ ...initial[0], status: 'complete' }]), {
+    running: false,
+    progress: '',
+    tick: false,
+    settled: false,
+  });
 });
 
 void test('returning to Library refreshes only the selected detail in the shell', () => {
@@ -72,21 +141,31 @@ void test('returning to Library refreshes only the selected detail in the shell'
 void test('ordinary lookup uses server preferences and bound entries request alternatives', () => {
   assert.deepEqual(ehLookupBody('auto', '', '', false), { mode: 'auto' });
   assert.deepEqual(ehLookupBody('auto', '', 'exhentai.org', true), {
-    mode: 'auto', autoBind: false,
+    mode: 'auto',
+    autoBind: false,
   });
   assert.deepEqual(ehLookupBody('title', '  手動検索  ', 'e-hentai.org', true, true), {
-    mode: 'title', autoBind: false, query: '手動検索', site: 'e-hentai.org', includeExpunged: true,
+    mode: 'title',
+    autoBind: false,
+    query: '手動検索',
+    site: 'e-hentai.org',
+    includeExpunged: true,
   });
   assert.deepEqual(ehLookupBody('title', '', '', false, false), {
-    mode: 'title', includeExpunged: false,
+    mode: 'title',
+    includeExpunged: false,
   });
   assert.deepEqual(ehLookupBody('cover', '', 'exhentai.org', false, true), {
-    mode: 'cover', site: 'exhentai.org',
+    mode: 'cover',
+    site: 'exhentai.org',
   });
 });
 
 void test('previewing an existing auto-match does not announce a new match', () => {
-  assert.equal(ehLookupMessage(true, 1), 'Auto-matched the first candidate. Confirm it or choose another gallery.');
+  assert.equal(
+    ehLookupMessage(true, 1),
+    'Auto-matched the first candidate. Confirm it or choose another gallery.',
+  );
   assert.equal(ehLookupMessage(false, 1), '');
   assert.equal(ehLookupMessage(undefined, 0), 'No matching galleries found.');
 });
@@ -103,16 +182,40 @@ void test('auto-only filter follows the projected active version when its bindin
     { versionId: 'older', status: 'missing', ehBindSource: 'auto' as const },
     { versionId: 'active', status: 'active', ehBindSource: 'auto' as const },
   ];
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'manual'), true);
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', null), true);
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'auto'), false);
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'older', 'manual'), false);
-  assert.equal(shouldRemoveVersionFromAutoFilter('', ['book'], 'book', versions, 'active', null), false);
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', [], 'book', versions, 'active', null), false);
+  assert.equal(
+    shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'manual'),
+    true,
+  );
+  assert.equal(
+    shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', null),
+    true,
+  );
+  assert.equal(
+    shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'active', 'auto'),
+    false,
+  );
+  assert.equal(
+    shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', versions, 'older', 'manual'),
+    false,
+  );
+  assert.equal(
+    shouldRemoveVersionFromAutoFilter('', ['book'], 'book', versions, 'active', null),
+    false,
+  );
+  assert.equal(
+    shouldRemoveVersionFromAutoFilter('auto', [], 'book', versions, 'active', null),
+    false,
+  );
 
   const allMissing = versions.map((version) => ({ ...version, status: 'missing' }));
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'older', 'manual'), true);
-  assert.equal(shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'active', 'manual'), false);
+  assert.equal(
+    shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'older', 'manual'),
+    true,
+  );
+  assert.equal(
+    shouldRemoveVersionFromAutoFilter('auto', ['book'], 'book', allMissing, 'active', 'manual'),
+    false,
+  );
   assert.equal(clampLibraryOffset(100, Math.max(0, 101 - 1), 100), 0);
 });
 
@@ -122,29 +225,45 @@ void test('unbind clamps refreshed filtered totals even for a nonrepresentative 
     { versionId: 'other', status: 'active', ehBindSource: 'auto' as const },
   ];
   assert.deepEqual(reconcileUnbindPage('', 100, 100, versions, 'other'), {
-    offset: 0, removedFromAutoFilter: false,
+    offset: 0,
+    removedFromAutoFilter: false,
   });
   assert.deepEqual(reconcileUnbindPage('auto', 100, 100, versions, 'other'), {
-    offset: 0, removedFromAutoFilter: false,
+    offset: 0,
+    removedFromAutoFilter: false,
   });
   assert.deepEqual(reconcileUnbindPage('auto', 100, 100, versions, 'representative'), {
-    offset: 0, removedFromAutoFilter: true,
+    offset: 0,
+    removedFromAutoFilter: true,
   });
 });
 
 void test('attach guidance excludes saved source fields and tags but permits previous opens', () => {
   const openedSource = {
-    versions: [{ versionId: 'v1' }], customTitle: null, note: '',
-    localTags: [], hiddenTags: [], openCount: 3, lastOpenedAt: 123,
+    versions: [{ versionId: 'v1' }],
+    customTitle: null,
+    note: '',
+    localTags: [],
+    hiddenTags: [],
+    openCount: 3,
+    lastOpenedAt: 123,
   };
   assert.equal(canAttachSingleVersionSource(openedSource), true);
-  assert.equal(canAttachSingleVersionSource({ ...openedSource, customTitle: 'Saved title' }), false);
+  assert.equal(
+    canAttachSingleVersionSource({ ...openedSource, customTitle: 'Saved title' }),
+    false,
+  );
   assert.equal(canAttachSingleVersionSource({ ...openedSource, note: 'Saved note' }), false);
-  assert.equal(canAttachSingleVersionSource({ ...openedSource, localTags: ['personal:tag'] }), false);
-  assert.equal(canAttachSingleVersionSource({ ...openedSource, hiddenTags: ['source:tag'] }), false);
+  assert.equal(
+    canAttachSingleVersionSource({ ...openedSource, localTags: ['personal:tag'] }),
+    false,
+  );
+  assert.equal(
+    canAttachSingleVersionSource({ ...openedSource, hiddenTags: ['source:tag'] }),
+    false,
+  );
   assert.equal(canAttachSingleVersionSource({ ...openedSource, versions: [{}, {}] }), false);
 });
-
 
 void test('same-server connection checks preserve the selected library and IME Enter is ignored', () => {
   assert.equal(sameServerOrigin('http://library.local:4317', 'http://library.local:4317/'), true);
@@ -156,17 +275,47 @@ void test('same-server connection checks preserve the selected library and IME E
 });
 
 void test('personal title precedence and effective tag origins are preserved', () => {
-  assert.equal(effectiveTitle({ customTitle: 'Personal', ehTitleJpn: 'Japanese', ehTitle: 'English', title: 'Filename' }), 'Personal');
-  assert.equal(effectiveTitle({ ehDisplayTitle: 'Server preferred', ehTitleJpn: 'Japanese', ehTitle: 'English', title: 'Filename' }), 'Server preferred');
-  assert.equal(effectiveTitle({ ehTitleJpn: 'Japanese', ehTitle: 'English', title: 'Filename' }), 'Japanese');
+  assert.equal(
+    effectiveTitle({
+      customTitle: 'Personal',
+      ehTitleJpn: 'Japanese',
+      ehTitle: 'English',
+      title: 'Filename',
+    }),
+    'Personal',
+  );
+  assert.equal(
+    effectiveTitle({
+      ehDisplayTitle: 'Server preferred',
+      ehTitleJpn: 'Japanese',
+      ehTitle: 'English',
+      title: 'Filename',
+    }),
+    'Server preferred',
+  );
+  assert.equal(
+    effectiveTitle({ ehTitleJpn: 'Japanese', ehTitle: 'English', title: 'Filename' }),
+    'Japanese',
+  );
   assert.equal(effectiveTitle({ ehTitle: 'English', title: 'Filename' }), 'English');
   assert.equal(effectiveTitle({ title: 'Filename' }), 'Filename');
-  assert.deepEqual(effectiveTagOrigins({ ehTags: ['eh:keep', 'eh:hidden'], localTags: ['local:keep', 'eh:hidden'], hiddenTags: ['eh:hidden'] }), {
-    eh: ['eh:keep'], local: ['local:keep'],
-  });
-  assert.deepEqual(effectiveTagOrigins({
-    ehTags: ['uploader:MixedCase', 'artist:Visible'],
-    localTags: ['personal:Visible'],
-    hiddenTags: ['UPLOADER:mixedcase'],
-  }), { eh: ['artist:Visible'], local: ['personal:Visible'] });
+  assert.deepEqual(
+    effectiveTagOrigins({
+      ehTags: ['eh:keep', 'eh:hidden'],
+      localTags: ['local:keep', 'eh:hidden'],
+      hiddenTags: ['eh:hidden'],
+    }),
+    {
+      eh: ['eh:keep'],
+      local: ['local:keep'],
+    },
+  );
+  assert.deepEqual(
+    effectiveTagOrigins({
+      ehTags: ['uploader:MixedCase', 'artist:Visible'],
+      localTags: ['personal:Visible'],
+      hiddenTags: ['UPLOADER:mixedcase'],
+    }),
+    { eh: ['artist:Visible'], local: ['personal:Visible'] },
+  );
 });

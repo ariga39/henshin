@@ -25,7 +25,9 @@ export function useOpenBook() {
       return openBook(client, request);
     },
     onSuccess: (result, request) => {
-      if (request.isCurrent && !request.isCurrent()) { return; }
+      if (request.isCurrent && !request.isCurrent()) {
+        return;
+      }
       setNotice(result.warning ?? 'Reader launched. Open count updated.');
     },
     onError: (cause, request) => {

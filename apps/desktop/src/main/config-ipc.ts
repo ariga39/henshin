@@ -1,6 +1,11 @@
 import { connectionForSave } from './config.js';
 import type { DesktopConfig } from './config.js';
-import type { ConnectionInput, DesktopConfigInput, DesktopConfigView, ReaderProfile } from '../shared/ipc.js';
+import type {
+  ConnectionInput,
+  DesktopConfigInput,
+  DesktopConfigView,
+  ReaderProfile,
+} from '../shared/ipc.js';
 
 type ConfigIpcHandlers = {
   'config:get': (_event: unknown) => DesktopConfigView;
@@ -23,7 +28,10 @@ export function createConfigIpcHandlers(
       setConfig(next);
       return next;
     });
-    writes = write.then(() => undefined, () => undefined);
+    writes = write.then(
+      () => undefined,
+      () => undefined,
+    );
     return write;
   };
   const configView = (): DesktopConfigView => {
@@ -38,27 +46,33 @@ export function createConfigIpcHandlers(
   const handlers: ConfigIpcHandlers = {
     'config:get': () => configView(),
     'config:save': async (_event, input) => {
-      await update(current => ({
+      await update((current) => ({
         ...input,
-        connection: connectionForSave(current.connection, { ...input.connection, token: input.connection.token ?? '' }),
+        connection: connectionForSave(current.connection, {
+          ...input.connection,
+          token: input.connection.token ?? '',
+        }),
         mappings: input.mappings,
         readers: input.readers,
       }));
       return configView();
     },
     'connection:save': async (_event, connection) => {
-      await update(current => ({
+      await update((current) => ({
         ...current,
         connection: connectionForSave(current.connection, connection),
       }));
       return configView();
     },
     'root:map': async (_event, rootId, folder) => {
-      await update(current => ({ ...current, mappings: { ...current.mappings, [rootId]: folder } }));
+      await update((current) => ({
+        ...current,
+        mappings: { ...current.mappings, [rootId]: folder },
+      }));
       return getConfig().mappings;
     },
     'reader:save': async (_event, readers) => {
-      await update(current => ({ ...current, readers }));
+      await update((current) => ({ ...current, readers }));
       return getConfig().readers;
     },
   };

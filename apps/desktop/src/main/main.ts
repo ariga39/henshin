@@ -14,7 +14,12 @@ import { createCoverRequestHandler } from './coverProtocol.js';
 import { resolveLocalPath } from './paths.js';
 import { launchReader } from './reader.js';
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'henshin-cover', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'henshin-cover',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+  },
+]);
 let config: DesktopConfig;
 const smokeMode = process.env.HENSHIN_SMOKE === '1';
 const smokeMarkerTimeoutMs = 5000;
@@ -56,15 +61,26 @@ async function waitForVisibleAppMarker(webContents: WebContents) {
     if (await hasVisibleAppMarker(webContents)) {
       return;
     }
-    await new Promise<void>(resolve => {
+    await new Promise<void>((resolve) => {
       setTimeout(resolve, smokeMarkerPollMs);
     });
   }
   throw new Error('renderer shell marker did not become visible within 5 seconds');
 }
 const createWindow = () => {
-  const window = new BrowserWindow({ width: 1240, height: 820, minWidth: 850, minHeight: 600, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true } });
-  window.webContents.on('will-prevent-unload', event => {
+  const window = new BrowserWindow({
+    width: 1240,
+    height: 820,
+    minWidth: 850,
+    minHeight: 600,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  window.webContents.on('will-prevent-unload', (event) => {
     const choice = dialog.showMessageBoxSync(window, {
       type: 'warning',
       title: 'Unsaved changes',
@@ -73,10 +89,12 @@ const createWindow = () => {
       defaultId: 0,
       cancelId: 0,
     });
-    if (choice === 1) { event.preventDefault(); }
+    if (choice === 1) {
+      event.preventDefault();
+    }
   });
   const appUrl = pathToFileURL(path.join(__dirname, 'index.html')).href;
-  installExternalNavigationPolicy(window.webContents, appUrl, url => {
+  installExternalNavigationPolicy(window.webContents, appUrl, (url) => {
     void shell.openExternal(url);
   });
   if (smokeMode) {
@@ -89,30 +107,42 @@ const createWindow = () => {
     window.webContents.on('render-process-gone', (_event, details) => {
       failSmoke(`renderer process exited: ${details.reason}`);
     });
-    window.webContents.on('console-message', details => {
+    window.webContents.on('console-message', (details) => {
       if (details.level === 'error') {
-        failSmoke(`renderer console error at ${details.sourceId}:${details.lineNumber}: ${details.message}`);
+        failSmoke(
+          `renderer console error at ${details.sourceId}:${details.lineNumber}: ${details.message}`,
+        );
       }
     });
     window.webContents.once('did-finish-load', () => {
-      void waitForVisibleAppMarker(window.webContents).then(() => {
-        setTimeout(() => {
-          if (smokeFinished) {
-            return;
-          }
-          void hasVisibleAppMarker(window.webContents).then(isVisible => {
-            if (!isVisible) {
-              failSmoke('renderer shell marker disappeared during startup observation');
-              return;
-            }
+      void waitForVisibleAppMarker(window.webContents)
+        .then(() => {
+          setTimeout(() => {
             if (smokeFinished) {
               return;
             }
-            smokeFinished = true;
-            process.stdout.write('HENSHIN_SMOKE_PASSED: renderer visibly committed\n', () => app.exit(0));
-          }).catch((error: unknown) => failSmoke(error instanceof Error ? error.message : String(error)));
-        }, smokeObservationMs);
-      }).catch((error: unknown) => failSmoke(error instanceof Error ? error.message : String(error)));
+            void hasVisibleAppMarker(window.webContents)
+              .then((isVisible) => {
+                if (!isVisible) {
+                  failSmoke('renderer shell marker disappeared during startup observation');
+                  return;
+                }
+                if (smokeFinished) {
+                  return;
+                }
+                smokeFinished = true;
+                process.stdout.write('HENSHIN_SMOKE_PASSED: renderer visibly committed\n', () =>
+                  app.exit(0),
+                );
+              })
+              .catch((error: unknown) =>
+                failSmoke(error instanceof Error ? error.message : String(error)),
+              );
+          }, smokeObservationMs);
+        })
+        .catch((error: unknown) =>
+          failSmoke(error instanceof Error ? error.message : String(error)),
+        );
     });
   }
   void window.loadFile(path.join(__dirname, 'index.html'));
@@ -120,53 +150,74 @@ const createWindow = () => {
 
 async function startApplication() {
   await app.whenReady();
-  try { config = await readConfig(app.getPath('userData')); }
-  catch (error) {
+  try {
+    config = await readConfig(app.getPath('userData'));
+  } catch (error) {
     config = emptyConfig();
     const message = error instanceof Error ? error.message : String(error);
-    await dialog.showMessageBox({ type: 'error', title: 'Henshin configuration could not be read', message, detail: 'The app will open with empty settings. Save the connection and local settings to replace the damaged configuration.' });
+    await dialog.showMessageBox({
+      type: 'error',
+      title: 'Henshin configuration could not be read',
+      message,
+      detail:
+        'The app will open with empty settings. Save the connection and local settings to replace the damaged configuration.',
+    });
   }
   const handleCoverRequest = createCoverRequestHandler(() => config.connection);
   protocol.handle('henshin-cover', (requestUrl) => handleCoverRequest(requestUrl.url));
-  const configHandlers = createConfigIpcHandlers(() => config, next => { config = next; }, persist);
+  const configHandlers = createConfigIpcHandlers(
+    () => config,
+    (next) => {
+      config = next;
+    },
+    persist,
+  );
   ipcMain.handle('config:get', configHandlers['config:get']);
   ipcMain.handle('config:save', configHandlers['config:save']);
   ipcMain.handle('connection:save', configHandlers['connection:save']);
   registerConnectionIpcHandler(ipcMain, () => config);
   ipcMain.handle('root:map', configHandlers['root:map']);
   ipcMain.handle('reader:save', configHandlers['reader:save']);
-  ipcMain.handle('api:request', async (_event, endpoint: string, method: string = 'GET', body?: unknown) => {
-    const init: RequestInit = { method };
-    if (body !== undefined) {
-      init.body = JSON.stringify(body);
-    }
-    return request(config.connection, endpoint, init);
-  });
-  ipcMain.handle('dialog:directory', async () => (await dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths[0] ?? null);
-  ipcMain.handle('dialog:executable', async () => (await dialog.showOpenDialog({ properties: ['openFile'] })).filePaths[0] ?? null);
+  ipcMain.handle(
+    'api:request',
+    async (_event, endpoint: string, method: string = 'GET', body?: unknown) => {
+      const init: RequestInit = { method };
+      if (body !== undefined) {
+        init.body = JSON.stringify(body);
+      }
+      return request(config.connection, endpoint, init);
+    },
+  );
+  ipcMain.handle(
+    'dialog:directory',
+    async () =>
+      (await dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths[0] ?? null,
+  );
+  ipcMain.handle(
+    'dialog:executable',
+    async () => (await dialog.showOpenDialog({ properties: ['openFile'] })).filePaths[0] ?? null,
+  );
   ipcMain.handle('entry:open', async (_event, entry: EntryToOpen) => {
-    const reader = config.readers.find(candidate => candidate.id === entry.readerId) ?? config.readers.find(candidate => candidate.isDefault);
+    const reader =
+      config.readers.find((candidate) => candidate.id === entry.readerId) ??
+      config.readers.find((candidate) => candidate.isDefault);
     if (!reader) {
       throw new Error('Add or select a reader in Settings first.');
     }
     const file = await resolveLocalPath(config.mappings, entry.rootId, entry.relativePath);
-    await launchReader(reader, file, filePath => shell.openPath(filePath));
+    await launchReader(reader, file, (filePath) => shell.openPath(filePath));
     try {
       const stats = await request<{
         open_count: number;
         last_opened_at: number | null;
-      }>(
-        config.connection,
-        `/api/entries/${encodeURIComponent(entry.id)}/open`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            eventId: randomUUID(),
-            openedAt: Math.floor(Date.now() / 1000),
-            versionId: entry.versionId,
-          }),
-        },
-      );
+      }>(config.connection, `/api/entries/${encodeURIComponent(entry.id)}/open`, {
+        method: 'POST',
+        body: JSON.stringify({
+          eventId: randomUUID(),
+          openedAt: Math.floor(Date.now() / 1000),
+          versionId: entry.versionId,
+        }),
+      });
       return {
         stats: {
           openCount: stats.open_count,
@@ -181,9 +232,11 @@ async function startApplication() {
   createWindow();
 }
 void startApplication();
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') {
-  app.quit();
-} });
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
+});
 app.on('activate', () => {
   if (BrowserWindow.getAllWindows().length === 0) {
     createWindow();
