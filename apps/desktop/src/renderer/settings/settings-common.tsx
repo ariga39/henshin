@@ -13,8 +13,8 @@ export function Field({ label, children }: { label: string; children: ReactNode 
 }
 
 export function Check({ label, checked, onChange, disabled = false }: { label: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean }) {
-  return <label className="flex items-start gap-2 text-sm text-stone-700">
-    <input type="checkbox" className="mt-0.5 size-4 accent-stone-800" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+  return <label className="flex items-start gap-2 text-sm text-foreground">
+    <input type="checkbox" className="mt-0.5 size-4 accent-primary" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
     <span>{label}</span>
   </label>;
 }

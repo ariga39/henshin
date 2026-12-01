@@ -142,8 +142,8 @@ export function EhSettings({ serverOrigin, connected }: { serverOrigin: string; 
       <CardDescription>Choose how Henshin looks up and refreshes gallery metadata.</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-4">
-      {!connected && <p className="text-sm text-stone-500">Connect to a server to load lookup settings.</p>}
-      {connected && settingsQuery.isPending && <p role="status" className="text-sm text-stone-500">Loading lookup settings…</p>}
+      {!connected && <p className="text-sm text-muted-foreground">Connect to a server to load lookup settings.</p>}
+      {connected && settingsQuery.isPending && <p role="status" className="text-sm text-muted-foreground">Loading lookup settings…</p>}
       {connected && settingsQuery.isError && <p role="alert" className="text-sm text-destructive">Could not load lookup settings: {errorMessage(settingsQuery.error)}</p>}
       <Field label="Default site">
         <Select
@@ -185,7 +185,7 @@ export function EhSettings({ serverOrigin, connected }: { serverOrigin: string; 
           }}
         />
       </Field>
-      <p className="text-sm text-stone-600">
+      <p className="text-sm text-muted-foreground">
         Credentials: {settings.credentialsConfigured ? 'Configured' : 'Not configured'}
       </p>
       <Field label="Named EH login cookies">
@@ -203,7 +203,7 @@ export function EhSettings({ serverOrigin, connected }: { serverOrigin: string; 
         disabled={!preferencesReady}
         onChange={(value) => change('sendCookiesToEHentai', value, () => form.setFieldValue('sendCookiesToEHentai', value))}
       />
-      <p className="text-xs text-stone-500">
+      <p className="text-xs text-muted-foreground">
         This opt-in applies only to searches on e-hentai.org. Cookies are write-only and are never returned to the desktop.
       </p>
       <div className="flex flex-wrap items-center gap-2">
@@ -211,7 +211,7 @@ export function EhSettings({ serverOrigin, connected }: { serverOrigin: string; 
         <Button variant="outline" disabled={saving || !preferencesReady || !settings.credentialsConfigured} onClick={() => void save(true)}>
           Clear credentials
         </Button>
-        {message && <span className="text-sm text-stone-600" role="status">{message}</span>}
+        {message && <span className="text-sm text-muted-foreground" role="status">{message}</span>}
       </div>
     </CardContent>
   </Card>;

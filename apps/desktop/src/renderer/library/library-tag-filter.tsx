@@ -87,7 +87,7 @@ export function LibraryTagFilter({ serverOrigin, connected, search, onChange }: 
     }
   };
 
-  return <div className="mb-[10px] flex items-center gap-2">
+  return <div className="mb-2.5 flex items-center gap-2">
     <Select value={tagMode} onValueChange={(value) => setTagMode(value === 'exclude' ? 'exclude' : 'include')}>
       <SelectTrigger aria-label="Tag filter mode" className="h-9 w-auto min-w-28"><SelectValue /></SelectTrigger>
       <SelectContent><SelectItem value="include">Include all</SelectItem><SelectItem value="exclude">Exclude</SelectItem></SelectContent>

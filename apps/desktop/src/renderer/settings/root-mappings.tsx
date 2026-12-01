@@ -43,15 +43,15 @@ export function RootMappings() {
       <CardDescription>Choose the local folder that corresponds to each server root.</CardDescription>
     </CardHeader>
     <CardContent className="grid gap-3">
-      {!connected ? <p className="text-sm text-stone-500">Connect to the server to load roots.</p>
-      : rootsQuery.isPending ? <p role="status" className="text-sm text-stone-500">Loading roots…</p>
+      {!connected ? <p className="text-sm text-muted-foreground">Connect to the server to load roots.</p>
+      : rootsQuery.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading roots…</p>
       : rootsQuery.isError ? <p role="alert" className="text-sm text-destructive">Could not load roots: {rootsQuery.error instanceof Error ? rootsQuery.error.message : String(rootsQuery.error)}</p>
       : roots.length === 0 ? (
-        <p className="text-sm text-stone-500">No server roots configured.</p>
+        <p className="text-sm text-muted-foreground">No server roots configured.</p>
       ) : roots.map((root) => (
-        <div className="flex flex-wrap items-center gap-3 border-t border-stone-100 pt-3" key={root.id}>
+        <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3" key={root.id}>
           <strong className="min-w-32 flex-1">{root.label}</strong>
-          <span className="min-w-36 flex-1 break-all text-sm text-stone-500">
+          <span className="min-w-36 flex-1 break-all text-sm text-muted-foreground">
             {config.mappings[root.id] || 'Not mapped'}
           </span>
           <Button
