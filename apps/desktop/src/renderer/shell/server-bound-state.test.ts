@@ -37,8 +37,7 @@ void test('server-origin stores isolate late library updates while device drafts
     serverStore.set(bookDetailPersonalDraftAtom, {
       origin: 'http://old.test',
       entryId: 'entry-1',
-      values: { customTitle: 'Old title', note: '', localTags: [], hiddenTags: [] },
-      dirtyFields: ['customTitle'],
+      overrides: { customTitle: 'Old title' },
     });
     return createElement('span', null, serverStore.get(batchSelectedIdsAtom));
   }

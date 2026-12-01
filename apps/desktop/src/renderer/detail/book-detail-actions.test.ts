@@ -77,29 +77,22 @@ void test('book selection owns draft clearing and preserves same-book edits', ()
   const draft: BookDetailPersonalDraft = {
     origin: 'http://server-a',
     entryId: 'book-a',
-    values: {
-      customTitle: '',
-      note: 'Keep this edit.',
-      localTags: [],
-      hiddenTags: [],
-    },
-    dirtyFields: ['note'],
+    overrides: { note: 'Keep this edit.' },
   };
   store.set(bookDetailPersonalDraftAtom, draft);
-  store.set(bookDetailDirtyAtom, { origin: draft.origin, entryId: draft.entryId, dirty: true });
 
   activateBookSelection(store, 'http://server-a', 'book-a');
   assert.equal(store.get(bookDetailPersonalDraftAtom), draft);
+  assert.equal(store.get(bookDetailDirtyAtom), true);
 
   activateBookSelection(store, 'http://server-a', 'book-b');
   assert.equal(store.get(bookDetailPersonalDraftAtom), null);
-  assert.equal(store.get(bookDetailDirtyAtom), null);
+  assert.equal(store.get(bookDetailDirtyAtom), false);
 });
 
 void test('a pending personal save prompts before discarding its draft', () => {
   const store = createStore();
   activateBookSelection(store, 'http://server-a', 'book-a');
-  store.set(bookDetailDirtyAtom, { origin: 'http://server-a', entryId: 'book-a', dirty: false });
   setDetailBusy(store, detailBusyScope('http://server-a', 'book-a'), 'save', true);
 
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');

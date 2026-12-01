@@ -268,7 +268,7 @@ const allowNavigation = () => false;
 
 function DirtyDraftUnloadGuard() {
   const store = useStore();
-  const hasDirtyDraft = useCallback(() => Boolean(store.get(bookDetailDirtyAtom)?.dirty), [store]);
+  const hasDirtyDraft = useCallback(() => store.get(bookDetailDirtyAtom), [store]);
   useBlocker({ shouldBlockFn: allowNavigation, enableBeforeUnload: hasDirtyDraft });
   return null;
 }

@@ -4,7 +4,7 @@ import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
 import { BookDetailPersonal } from './book-detail-personal.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
-import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom } from './book-detail-state.js';
+import { bookDetailPersonalDraftAtom } from './book-detail-state.js';
 import type { LibraryEntry } from '../api/queries.js';
 
 const book: LibraryEntry = {
@@ -23,18 +23,12 @@ activateBookVersion(store, 'http://storybook.invalid', book.id, book.id);
 store.set(bookDetailPersonalDraftAtom, {
   origin: 'http://storybook.invalid',
   entryId: book.id,
-  values: {
+  overrides: {
     customTitle: 'My reading title',
     note: 'Resume after the next volume.',
     localTags: ['reading:later'],
     hiddenTags: ['artist:sample'],
   },
-  dirtyFields: ['customTitle', 'note', 'localTags', 'hiddenTags'],
-});
-store.set(bookDetailDirtyAtom, {
-  origin: 'http://storybook.invalid',
-  entryId: book.id,
-  dirty: true,
 });
 
 const meta = {

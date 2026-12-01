@@ -1,6 +1,5 @@
 import type { createStore } from 'jotai';
 import {
-  bookDetailDirtyAtom,
   bookDetailLookupQueryAtom,
   bookDetailPersonalDraftAtom,
   bookDetailSessionAtom,
@@ -59,7 +58,6 @@ export function activateBookSelection(
   });
   resetLookup(store);
   store.set(bookDetailPersonalDraftAtom, null);
-  store.set(bookDetailDirtyAtom, null);
 }
 
 export function activateBookVersion(
@@ -141,12 +139,12 @@ export async function continueBookDetailAction<T>(
 }
 
 export function confirmBookDetailDraftDiscard(store: DetailStore): boolean {
-  const dirty = store.get(bookDetailDirtyAtom);
+  const draft = store.get(bookDetailPersonalDraftAtom);
   const session = store.get(bookDetailSessionAtom);
   const savePending =
     session.entryId !== null &&
     Boolean(store.get(detailBusyAtom)[detailBusyScope(session.origin, session.entryId)]?.save);
   const hasUnsavedDraft =
-    dirty?.dirty && dirty.origin === session.origin && dirty.entryId === session.entryId;
+    draft !== null && draft.origin === session.origin && draft.entryId === session.entryId;
   return !(hasUnsavedDraft || savePending) || window.confirm('Discard unsaved personal changes?');
 }

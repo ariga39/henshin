@@ -1,32 +1,33 @@
 import { useForm, useStore as useFormStore } from '@tanstack/react-form';
 import { useAtomValue, useSetAtom, useStore } from 'jotai';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '../../components/ui/button.js';
 import { Badge } from '../../components/ui/badge.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { Textarea } from '../../components/ui/textarea.js';
 import {
-  bookDetailDirtyAtom,
   bookDetailPersonalDraftAtom,
+  clearPersonalPending,
   detailBusyAtom,
   detailBusyScope,
+  personalDirtyFields,
+  personalDirtyValues,
+  personalFields,
+  personalPendingPatch,
+  personalValuesWithOverrides,
+  reconcilePersonalValues,
+  remainingPersonalEdits,
+  samePersonalField,
   setDetailBusy,
+  setPersonalPending,
+  writePersonalDraft,
 } from './book-detail-state.js';
-import type { BookDetailPersonalField } from './book-detail-state.js';
 import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
 import { effectiveTagOrigins, isComposingEnter } from '../domain/library-state.js';
-import type { EntryPersonalFields } from '../domain/library-state.js';
 import { useSavePersonalEntry } from '../api/books.js';
 import type { LibraryEntry } from '../api/queries.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
-
-const personalFields = [
-  'customTitle',
-  'note',
-  'localTags',
-  'hiddenTags',
-] as const satisfies ReadonlyArray<BookDetailPersonalField>;
 
 export function BookDetailPersonal({
   origin,
@@ -53,167 +54,83 @@ export function BookDetailPersonal({
     }),
     [customTitle, hiddenTags, localTags, note],
   );
-  const savedDraft = snapshot?.origin === origin && snapshot.entryId === book.id ? snapshot : null;
+  const savedOverrides =
+    snapshot?.origin === origin && snapshot.entryId === book.id ? snapshot.overrides : undefined;
   const [tagInput, setTagInput] = useState('');
-  const hydrated = useRef(false);
-  // useForm updates options before this effect; retain the prior query snapshot to detect refreshes while touched.
-  const lastInitial = useRef(initial);
-  const appliedDirtyFields = useRef<Array<BookDetailPersonalField>>([]);
   const mutation = useSavePersonalEntry();
+  const scope = detailBusyScope(origin, book.id);
+  const busyState = useAtomValue(detailBusyAtom)[scope];
+  const saving = Boolean(busyState?.save);
+  const attaching = Boolean(busyState?.attach);
   const form = useForm({
-    defaultValues: initial,
-    onSubmit: async ({ value }) => save(value),
+    defaultValues: personalValuesWithOverrides(initial, savedOverrides ?? {}),
+    onSubmit: async () => save(),
     listeners: {
       onChange: ({ formApi }) => {
-        const scope = { origin, entryId: book.id };
-        const values = clonePersonalValues(formApi.state.values);
-        const dirtyFields = personalFields.filter(
-          (field) => formApi.getFieldMeta(field)?.isDefaultValue === false,
+        const baseline = personalValuesWithOverrides(initial, personalPendingPatch(store, scope));
+        writePersonalDraft(
+          store,
+          origin,
+          book.id,
+          personalDirtyValues(formApi.state.values, baseline),
         );
-        setPersonalDraft(store, { ...scope, values, dirtyFields });
-        store.set(bookDetailDirtyAtom, { ...scope, dirty: dirtyFields.length > 0 });
       },
     },
   });
   const values = useFormStore(form.store, (state) => state.values);
-  const fieldMeta = useFormStore(form.store, (state) => state.fieldMeta);
-  const dirtyFields = personalFields.filter((field) => fieldMeta[field]?.isDefaultValue === false);
-  const isDirty = dirtyFields.length > 0;
-  const busyState = useAtomValue(detailBusyAtom)[detailBusyScope(origin, book.id)];
-  const saving = Boolean(busyState?.save);
-  const attaching = Boolean(busyState?.attach);
-  const disabled = saving || attaching;
+  const isDirty = Boolean(savedOverrides && personalDirtyFields(savedOverrides).length);
   const tags = effectiveTagOrigins({
     ehTags: version.ehTags ?? [],
     localTags: values.localTags,
     hiddenTags: values.hiddenTags,
   });
 
-  useLayoutEffect(() => {
-    const scope = { origin, entryId: book.id };
-    if (!hydrated.current) {
-      hydrated.current = true;
-      lastInitial.current = initial;
-      appliedDirtyFields.current = savedDraft?.dirtyFields ?? [];
-      if (savedDraft?.dirtyFields.length) {
-        const dirtyFields = new Set(savedDraft.dirtyFields);
-        if (dirtyFields.has('customTitle')) {
-          form.setFieldValue('customTitle', savedDraft.values.customTitle);
-        }
-        if (dirtyFields.has('note')) {
-          form.setFieldValue('note', savedDraft.values.note);
-        }
-        if (dirtyFields.has('localTags')) {
-          form.setFieldValue('localTags', [...savedDraft.values.localTags]);
-        }
-        if (dirtyFields.has('hiddenTags')) {
-          form.setFieldValue('hiddenTags', [...savedDraft.values.hiddenTags]);
-        }
-      }
-      const dirtyFields = personalFields.filter(
-        (field) => form.getFieldMeta(field)?.isDefaultValue === false,
-      );
-      setPersonalDraft(store, {
-        ...scope,
-        values: clonePersonalValues(form.state.values),
-        dirtyFields,
-      });
-      store.set(bookDetailDirtyAtom, { ...scope, dirty: dirtyFields.length > 0 });
-      return;
-    }
-    const baselineChanged = lastInitial.current !== initial;
-    const acknowledged = appliedDirtyFields.current.some(
-      (field) => !savedDraft?.dirtyFields.includes(field),
+  useEffect(() => {
+    const draft = store.get(bookDetailPersonalDraftAtom);
+    const overrides =
+      draft?.origin === origin && draft.entryId === book.id ? draft.overrides : undefined;
+    const current = form.state.values;
+    const baseline = personalValuesWithOverrides(initial, personalPendingPatch(store, scope));
+    const next = reconcilePersonalValues(
+      current,
+      overrides ? personalDirtyFields(overrides) : [],
+      baseline,
     );
-    appliedDirtyFields.current = savedDraft?.dirtyFields ?? [];
-    if (baselineChanged || acknowledged) {
-      lastInitial.current = initial;
-      form.reset(initial);
-      if (savedDraft?.dirtyFields.length) {
-        const dirtyFields = new Set(savedDraft.dirtyFields);
-        if (dirtyFields.has('customTitle')) {
-          form.setFieldValue('customTitle', savedDraft.values.customTitle);
-        }
-        if (dirtyFields.has('note')) {
-          form.setFieldValue('note', savedDraft.values.note);
-        }
-        if (dirtyFields.has('localTags')) {
-          form.setFieldValue('localTags', [...savedDraft.values.localTags]);
-        }
-        if (dirtyFields.has('hiddenTags')) {
-          form.setFieldValue('hiddenTags', [...savedDraft.values.hiddenTags]);
-        }
+    for (const field of personalFields) {
+      if (!samePersonalField(field, current, next.values)) {
+        form.setFieldValue(field, next.values[field], {
+          dontUpdateMeta: true,
+          dontRunListeners: true,
+        });
       }
-      const dirtyFields = personalFields.filter(
-        (field) => form.getFieldMeta(field)?.isDefaultValue === false,
-      );
-      setPersonalDraft(store, {
-        ...scope,
-        values: clonePersonalValues(form.state.values),
-        dirtyFields,
-      });
-      store.set(bookDetailDirtyAtom, { ...scope, dirty: dirtyFields.length > 0 });
-      return;
     }
-    const dirtyFields = personalFields.filter(
-      (field) => form.getFieldMeta(field)?.isDefaultValue === false,
-    );
-    if (!dirtyFields.length) {
-      if (form.state.values !== initial) {
-        form.reset(initial);
-      }
-      setPersonalDraft(store, { ...scope, values: clonePersonalValues(initial), dirtyFields: [] });
-      store.set(bookDetailDirtyAtom, { ...scope, dirty: false });
-    } else {
-      setPersonalDraft(store, {
-        ...scope,
-        values: clonePersonalValues(form.state.values),
-        dirtyFields,
-      });
-      store.set(bookDetailDirtyAtom, { ...scope, dirty: dirtyFields.length > 0 });
-    }
-  }, [book.id, fieldMeta, form, initial, origin, savedDraft, store]);
+    writePersonalDraft(store, origin, book.id, next.overrides);
+  }, [book.id, form, initial, origin, saving, scope, store]);
 
-  async function save(submitted: EntryPersonalFields) {
-    const patch: Partial<EntryPersonalFields> = {};
-    const dirtyFields = new Set(
-      personalFields.filter((field) => form.getFieldMeta(field)?.isDefaultValue === false),
-    );
-    if (dirtyFields.has('customTitle')) {
-      patch.customTitle = submitted.customTitle;
+  async function save() {
+    if (store.get(detailBusyAtom)[scope]?.save) {
+      return;
     }
-    if (dirtyFields.has('note')) {
-      patch.note = submitted.note;
-    }
-    if (dirtyFields.has('localTags')) {
-      patch.localTags = [...submitted.localTags];
-    }
-    if (dirtyFields.has('hiddenTags')) {
-      patch.hiddenTags = [...submitted.hiddenTags];
-    }
+    const draft = store.get(bookDetailPersonalDraftAtom);
+    const patch = draft?.origin === origin && draft.entryId === book.id ? draft.overrides : {};
     if (!Object.keys(patch).length) {
       return;
     }
 
     const action = captureBookDetailAction(store, origin, book.id);
-    const scope = detailBusyScope(origin, book.id);
+    setPersonalPending(store, scope, patch);
     setDetailBusy(store, scope, 'save', true);
     try {
-      const updated = await mutation.mutateAsync({ origin, entryId: book.id, patch });
+      await mutation.mutateAsync({ origin, entryId: book.id, patch });
       if (!isCurrentBookDetailAction(store, action)) {
         return;
       }
-      const saved: EntryPersonalFields = {
-        customTitle: updated.customTitle ?? '',
-        note: updated.note ?? '',
-        localTags: [...(updated.localTags ?? [])],
-        hiddenTags: [...(updated.hiddenTags ?? [])],
-      };
-      setPersonalDraft(store, { origin, entryId: book.id, values: saved, dirtyFields: [] });
-      const dirty = store.get(bookDetailDirtyAtom);
-      if (dirty?.origin === origin && dirty.entryId === book.id) {
-        store.set(bookDetailDirtyAtom, { ...dirty, dirty: false });
-      }
+      const current = store.get(bookDetailPersonalDraftAtom);
+      const remaining =
+        current?.origin === origin && current.entryId === book.id
+          ? remainingPersonalEdits(current.overrides, patch)
+          : {};
+      writePersonalDraft(store, origin, book.id, remaining);
       setError('');
       setNotice('Personal details saved.');
     } catch (error) {
@@ -221,6 +138,7 @@ export function BookDetailPersonal({
         setError(error instanceof Error ? error.message : String(error));
       }
     } finally {
+      clearPersonalPending(store, scope);
       setDetailBusy(store, scope, 'save', false);
     }
   }
@@ -248,7 +166,7 @@ export function BookDetailPersonal({
             <Input
               id="detail-custom-title"
               value={field.state.value}
-              disabled={disabled}
+              disabled={attaching}
               onChange={(event) => field.handleChange(event.target.value)}
               placeholder="Use source title when empty"
             />
@@ -263,7 +181,7 @@ export function BookDetailPersonal({
               id="detail-note"
               rows={4}
               value={field.state.value}
-              disabled={disabled}
+              disabled={attaching}
               onChange={(event) => field.handleChange(event.target.value)}
             />
           )}
@@ -291,7 +209,7 @@ export function BookDetailPersonal({
                 type="button"
                 variant="outline"
                 size="xs"
-                disabled={disabled}
+                disabled={attaching}
                 onClick={() => form.setFieldValue('hiddenTags', [...values.hiddenTags, tag])}
               >
                 Hide
@@ -318,7 +236,7 @@ export function BookDetailPersonal({
                 variant="outline"
                 size="xs"
                 aria-label={`Remove ${tag}`}
-                disabled={disabled}
+                disabled={attaching}
                 onClick={() =>
                   form.setFieldValue(
                     'localTags',
@@ -340,7 +258,7 @@ export function BookDetailPersonal({
                 type="button"
                 variant="outline"
                 size="xs"
-                disabled={disabled}
+                disabled={attaching}
                 onClick={() =>
                   form.setFieldValue(
                     'hiddenTags',
@@ -359,7 +277,7 @@ export function BookDetailPersonal({
           aria-label="Add personal tag"
           placeholder="Add personal tag"
           value={tagInput}
-          disabled={disabled}
+          disabled={attaching}
           onChange={(event) => setTagInput(event.target.value)}
           onKeyDown={(event) => {
             if (
@@ -377,7 +295,7 @@ export function BookDetailPersonal({
         <Button
           type="button"
           variant="outline"
-          disabled={disabled || !tagInput.trim()}
+          disabled={attaching || !tagInput.trim()}
           onClick={() => {
             addTag(tagInput.trim());
             setTagInput('');
@@ -389,7 +307,7 @@ export function BookDetailPersonal({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          disabled={!isDirty || saving || disabled}
+          disabled={!isDirty || saving || attaching}
           onClick={() => void form.handleSubmit()}
         >
           {saving ? 'Saving…' : 'Save'}
@@ -397,17 +315,10 @@ export function BookDetailPersonal({
         <Button
           type="button"
           variant="outline"
-          disabled={!isDirty || saving || disabled}
+          disabled={!isDirty || saving || attaching}
           onClick={() => {
-            lastInitial.current = initial;
             form.reset(initial);
-            store.set(bookDetailPersonalDraftAtom, {
-              origin,
-              entryId: book.id,
-              values: clonePersonalValues(initial),
-              dirtyFields: [],
-            });
-            store.set(bookDetailDirtyAtom, { origin, entryId: book.id, dirty: false });
+            writePersonalDraft(store, origin, book.id, {});
           }}
         >
           Discard
@@ -415,43 +326,4 @@ export function BookDetailPersonal({
       </div>
     </section>
   );
-}
-
-function clonePersonalValues(values: EntryPersonalFields): EntryPersonalFields {
-  return { ...values, localTags: [...values.localTags], hiddenTags: [...values.hiddenTags] };
-}
-
-function sameTags(left: Array<string>, right: Array<string>): boolean {
-  return left.length === right.length && left.every((tag, index) => tag === right[index]);
-}
-
-function samePersonalValues(left: EntryPersonalFields, right: EntryPersonalFields): boolean {
-  return (
-    left.customTitle === right.customTitle &&
-    left.note === right.note &&
-    sameTags(left.localTags, right.localTags) &&
-    sameTags(left.hiddenTags, right.hiddenTags)
-  );
-}
-
-function setPersonalDraft(
-  store: ReturnType<typeof useStore>,
-  next: {
-    origin: string;
-    entryId: string;
-    values: EntryPersonalFields;
-    dirtyFields: Array<BookDetailPersonalField>;
-  },
-) {
-  const current = store.get(bookDetailPersonalDraftAtom);
-  if (
-    current?.origin === next.origin &&
-    current.entryId === next.entryId &&
-    samePersonalValues(current.values, next.values) &&
-    current.dirtyFields.length === next.dirtyFields.length &&
-    current.dirtyFields.every((field, index) => field === next.dirtyFields[index])
-  ) {
-    return;
-  }
-  store.set(bookDetailPersonalDraftAtom, next);
 }

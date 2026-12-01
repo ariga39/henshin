@@ -43,6 +43,7 @@ await Promise.all([
       'src/renderer/settings/eh-settings-state.test.ts',
       'src/renderer/settings/reader-settings-state.test.ts',
       'src/renderer/detail/book-detail-actions.test.ts',
+      'src/renderer/detail/book-detail-personal-state.test.ts',
       'src/renderer/detail/gallery-reconciliation.test.ts',
       'src/renderer/api/open-book.test.ts',
       'src/renderer/api/eh-jobs.test.ts',
