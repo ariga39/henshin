@@ -74,8 +74,9 @@ export function remainingRootEditOverrides(
 export function rootEditOverridesAfterFailure(
   submitted: Partial<RootEditValues>,
   current: Partial<RootEditValues>,
+  server: RootEditValues,
 ): Partial<RootEditValues> {
-  return { ...submitted, ...current };
+  return rootEditOverrides(rootEditValues(server, { ...submitted, ...current }, null), server);
 }
 
 export function sameRootFormValues(current: RootFormValues, submitted: RootFormValues): boolean {

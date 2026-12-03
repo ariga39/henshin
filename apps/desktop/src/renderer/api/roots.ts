@@ -6,7 +6,15 @@ export const rootsMutationKey = (origin: string) =>
   ['server', origin, 'roots', 'mutation'] as const;
 
 export function useRoots(origin: string, enabled = Boolean(origin)) {
-  return useQuery({ ...rootsQueryOptions(origin), enabled: enabled && Boolean(origin) });
+  const client = useQueryClient();
+  const query = useQuery({ ...rootsQueryOptions(origin), enabled: enabled && Boolean(origin) });
+  return {
+    ...query,
+    getLatestRoot: (id: string) =>
+      client
+        .getQueryData<Array<Root>>(rootsQueryOptions(origin).queryKey)
+        ?.find((root) => root.id === id),
+  };
 }
 
 export function useScans(origin: string, enabled = Boolean(origin), pollWhileRunning = false) {

@@ -6,6 +6,7 @@ import {
   bookDetailPersonalDraftAtom,
   personalDirtyFields,
   personalDirtyValues,
+  personalEditsAfterFailure,
   personalValuesWithOverrides,
   remainingPersonalEdits,
   writePersonalDraft,
@@ -114,6 +115,22 @@ void test('a remounted edit and a pre-save revert both survive the pending save 
   }
 });
 
+void test('a failed save drops a revert to server data and retains a newer edit', () => {
+  const baseline = personal({ note: 'old' });
+  assert.deepEqual(
+    personalEditsAfterFailure({ note: 'draft note' }, { note: 'old' }, baseline),
+    {},
+  );
+  assert.deepEqual(
+    personalEditsAfterFailure({ note: 'draft note' }, { note: 'newer note' }, baseline),
+    { note: 'newer note' },
+  );
+  assert.deepEqual(
+    personalEditsAfterFailure({ note: 'draft note' }, {}, personal({ note: 'draft note' })),
+    {},
+  );
+});
+
 void test('a draft write clears only its own scope and leaves other books untouched', () => {
   const store = createStore();
   writePersonalDraft(store, 'http://server-a', 'book-a', { note: 'Keep this edit.' });
@@ -128,4 +145,12 @@ void test('a draft write clears only its own scope and leaves other books untouc
   writePersonalDraft(store, 'http://server-a', 'book-a', {});
   assert.equal(store.get(bookDetailPersonalDraftAtom), null);
   assert.equal(store.get(bookDetailDirtyAtom), false);
+
+  writePersonalDraft(store, 'http://server-b', 'book-a', { note: 'Other origin edit.' });
+  writePersonalDraft(store, 'http://server-a', 'book-a', {});
+  assert.deepEqual(store.get(bookDetailPersonalDraftAtom), {
+    origin: 'http://server-b',
+    entryId: 'book-a',
+    overrides: { note: 'Other origin edit.' },
+  });
 });

@@ -58,3 +58,11 @@ export function remainingEhEdits(draft: EhEdits, submitted: EhEdits): EhEdits {
   }
   return remaining;
 }
+
+export function ehEditsAfterFailure(
+  submitted: EhEdits,
+  current: EhEdits,
+  server: EhSettingsValues,
+): EhEdits {
+  return ehEdits(ehValues(server, null, { ...submitted, ...current }), server);
+}

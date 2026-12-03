@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   ehDefaults,
   ehEdits,
+  ehEditsAfterFailure,
   ehSettingFields,
   ehValues,
   remainingEhEdits,
@@ -50,9 +51,18 @@ void test('a completed save clears acknowledged fields and keeps later edits', (
   );
 });
 
-void test('a failed save restores its submitted values without replacing later edits', () => {
+void test('a failed save drops reverts to server data and keeps genuine newer edits', () => {
   const pending = { language: 'Japanese', interval: 8 };
-  const later = { language: 'French' };
+  const server = { ...ehDefaults, language: 'French' };
 
-  assert.deepEqual({ ...pending, ...later }, { language: 'French', interval: 8 });
+  assert.deepEqual(ehEditsAfterFailure(pending, { language: 'French' }, server), {
+    interval: 8,
+  });
+  assert.deepEqual(ehEditsAfterFailure(pending, { language: 'Italian', interval: 4 }, server), {
+    language: 'Italian',
+  });
+  assert.deepEqual(
+    ehEditsAfterFailure({ language: 'Japanese' }, {}, { ...ehDefaults, language: 'Japanese' }),
+    {},
+  );
 });

@@ -148,6 +148,17 @@ export function remainingPersonalEdits(
   return remaining;
 }
 
+export function personalEditsAfterFailure(
+  submitted: Partial<EntryPersonalFields>,
+  current: Partial<EntryPersonalFields>,
+  server: EntryPersonalFields,
+): Partial<EntryPersonalFields> {
+  return personalDirtyValues(
+    personalValuesWithOverrides(server, { ...submitted, ...current }),
+    server,
+  );
+}
+
 export function writePersonalDraft(
   store: Store,
   origin: string,

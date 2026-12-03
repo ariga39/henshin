@@ -61,15 +61,14 @@ void test('a late root save clears acknowledged fields and keeps later edits', (
   );
 });
 
-void test('a failed root save retries only submitted fields and keeps edits made while pending', () => {
+void test('a failed root save drops a revert and keeps edits made while pending', () => {
   const submitted = { label: 'Renamed' };
   const editedWhilePending = { label: baseline.label, serverPath: '/nas/newer' };
-  const failedDraft = rootEditOverridesAfterFailure(submitted, editedWhilePending);
+  const failedDraft = rootEditOverridesAfterFailure(submitted, editedWhilePending, baseline);
   const refreshed = { ...baseline, serverPath: '/nas/refreshed', exclusions: 'new, server' };
 
-  assert.deepEqual(failedDraft, { label: baseline.label, serverPath: '/nas/newer' });
+  assert.deepEqual(failedDraft, { serverPath: '/nas/newer' });
   assert.deepEqual(rootEditPatch(failedDraft), {
-    label: baseline.label,
     serverPath: '/nas/newer',
   });
   assert.deepEqual(rootEditValues(refreshed, failedDraft, null), {
@@ -79,10 +78,22 @@ void test('a failed root save retries only submitted fields and keeps edits made
   });
 });
 
-void test('a failed root save retains the sparse submitted patch', () => {
-  const failedDraft = rootEditOverridesAfterFailure({ label: 'Renamed' }, {});
+void test('a failed root save drops a reverted submitted value and keeps newer edits', () => {
+  const failedDraft = rootEditOverridesAfterFailure(
+    { label: 'Renamed' },
+    { label: 'Comics', exclusions: 'archive' },
+    baseline,
+  );
 
-  assert.deepEqual(rootEditPatch(failedDraft), { label: 'Renamed' });
+  assert.deepEqual(failedDraft, { exclusions: 'archive' });
+  assert.deepEqual(rootEditPatch(failedDraft), { exclusions: ['archive'] });
+  assert.deepEqual(rootEditOverridesAfterFailure({ label: 'Renamed' }, {}, baseline), {
+    label: 'Renamed',
+  });
+  assert.deepEqual(
+    rootEditOverridesAfterFailure({ label: 'Renamed' }, {}, { ...baseline, label: 'Renamed' }),
+    {},
+  );
 });
 
 void test('the add form still recognizes a completed submission', () => {

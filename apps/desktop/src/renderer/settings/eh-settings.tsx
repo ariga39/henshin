@@ -15,6 +15,7 @@ import type { EhSettingsValues } from '../domain/library-state.js';
 import type { EhSettings as EhSettingsData } from '../api/queries.js';
 import {
   ehDraftAtom,
+  ehEditsAfterFailure,
   ehEdits,
   ehPendingAtom,
   ehValues,
@@ -75,7 +76,9 @@ export function EhSettings({
       setMessage(clearCredentials ? 'Credentials cleared.' : 'Settings saved.');
     } catch (error) {
       if (!clearCredentials) {
-        setDraft((current) => ({ ...submitted, ...current }));
+        const latest = settingsQuery.getLatest();
+        const serverValues = ehValues(latest ? preferences(latest) : server, null, {});
+        setDraft((current) => ehEditsAfterFailure(submitted, current, serverValues));
       }
       setMessage(errorMessage(error));
     } finally {

@@ -125,6 +125,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
                 <EditRootForm
                   key={rootEdit.id}
                   draft={rootEdit}
+                  getLatestRoot={rootsQuery.getLatestRoot}
                   serverValues={rootFormValues(root)}
                   rootWritePending={rootWritePending}
                   onCancel={() => setRootEdit(null)}
@@ -230,12 +231,14 @@ function AddRootForm({
 
 function EditRootForm({
   draft,
+  getLatestRoot,
   serverValues,
   rootWritePending,
   onCancel,
   onSubmit,
 }: {
   draft: RootEditDraft;
+  getLatestRoot: (id: string) => Root | undefined;
   serverValues: RootEditValues;
   rootWritePending: boolean;
   onCancel: () => void;
@@ -273,9 +276,14 @@ function EditRootForm({
     } catch {
       const current = store.get(rootEditDraftAtom);
       if (current?.id === draft.id) {
+        const latestRoot = getLatestRoot(draft.id);
         store.set(rootEditDraftAtom, {
           id: draft.id,
-          overrides: rootEditOverridesAfterFailure(submittedOverrides, current.overrides),
+          overrides: rootEditOverridesAfterFailure(
+            submittedOverrides,
+            current.overrides,
+            latestRoot ? rootFormValues(latestRoot) : serverValues,
+          ),
         });
       }
     } finally {

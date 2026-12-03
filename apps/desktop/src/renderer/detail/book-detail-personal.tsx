@@ -12,6 +12,7 @@ import {
   detailBusyScope,
   personalDirtyFields,
   personalDirtyValues,
+  personalEditsAfterFailure,
   personalValuesWithOverrides,
   remainingPersonalEdits,
   setDetailBusy,
@@ -107,7 +108,21 @@ export function BookDetailPersonal({
         const current = store.get(bookDetailPersonalDraftAtom);
         const currentOverrides =
           current?.origin === origin && current.entryId === book.id ? current.overrides : {};
-        writePersonalDraft(store, origin, book.id, { ...patch, ...currentOverrides });
+        const latestBook = mutation.getLatestEntry(origin, book.id);
+        const serverValues = latestBook
+          ? {
+              customTitle: latestBook.customTitle ?? '',
+              note: latestBook.note ?? '',
+              localTags: [...(latestBook.localTags ?? [])],
+              hiddenTags: [...(latestBook.hiddenTags ?? [])],
+            }
+          : initial;
+        writePersonalDraft(
+          store,
+          origin,
+          book.id,
+          personalEditsAfterFailure(patch, currentOverrides, serverValues),
+        );
         setError(error instanceof Error ? error.message : String(error));
       }
     } finally {
