@@ -94,7 +94,7 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
         }
         return sampleEhSettings;
       }
-      return {};
+      throw new Error(`Unexpected story request: ${method} ${path}`);
     };
     return { initialStore, request, config };
   }, [scenario]);

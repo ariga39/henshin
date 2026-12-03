@@ -76,7 +76,7 @@ function QueryFixture({ children, scenario }: PropsWithChildren<{ scenario: stri
         }
         return { scans };
       }
-      return {};
+      throw new Error(`Unexpected story request: ${method} ${path}`);
     };
     return { initialStore, request };
   }, [scenario]);
