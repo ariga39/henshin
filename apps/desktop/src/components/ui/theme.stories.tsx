@@ -84,8 +84,8 @@ function Theme() {
               1px border
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-16 border-t-2 border-input" />
-              2px input border
+              <span className="w-16 border-t border-input" />
+              1px input border
             </div>
             <div className="flex items-center gap-2">
               <span className="w-16 border-t-[3px] border-ring" />

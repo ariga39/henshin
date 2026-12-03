@@ -13,7 +13,7 @@ function LabelExamples() {
         <input id="label-enabled" type="checkbox" className="size-4 accent-primary" />
         <Label htmlFor="label-enabled">Enable automatic refresh</Label>
       </div>
-      <div className="flex items-center gap-2" data-disabled="true">
+      <div className="group flex items-center gap-2" data-disabled="true">
         <input id="label-disabled" type="checkbox" disabled className="size-4" />
         <Label htmlFor="label-disabled">Unavailable option</Label>
       </div>
