@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'r
 import { useStore } from 'jotai';
 import { useBlocker, useNavigate, useRouter, useRouterState } from '@tanstack/react-router';
 import { BookDetail } from '../detail/book-detail.js';
-import { bookDetailDirtyAtom, bookDetailPersonalDraftAtom } from '../detail/book-detail-state.js';
+import { bookDetailPersonalDraftAtom } from '../detail/book-detail-state.js';
 import {
   activateBookSelection,
   confirmBookDetailDraftDiscard,
@@ -48,13 +48,12 @@ export function LibraryPage({
       ) {
         return false;
       }
-      if (!store.get(bookDetailDirtyAtom)?.dirty) {
+      if (!store.get(bookDetailPersonalDraftAtom)) {
         return false;
       }
       if (!confirmBookDetailDraftDiscard(store)) {
         return true;
       }
-      store.set(bookDetailDirtyAtom, null);
       store.set(bookDetailPersonalDraftAtom, null);
       return false;
     },

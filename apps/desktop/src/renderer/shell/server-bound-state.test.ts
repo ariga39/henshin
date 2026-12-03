@@ -21,6 +21,7 @@ void test('server-origin stores isolate late library updates while device drafts
   deviceStore.set(connectionDraftAtom, {
     connectionUrl: 'http://new.test',
     connectionInitialized: true,
+    savePending: false,
   });
   const oldServerStores: Array<ReturnType<typeof createStore>> = [];
   function SeedOldServer() {
@@ -37,8 +38,7 @@ void test('server-origin stores isolate late library updates while device drafts
     serverStore.set(bookDetailPersonalDraftAtom, {
       origin: 'http://old.test',
       entryId: 'entry-1',
-      values: { customTitle: 'Old title', note: '', localTags: [], hiddenTags: [] },
-      dirtyFields: ['customTitle'],
+      overrides: { customTitle: 'Old title' },
     });
     return createElement('span', null, serverStore.get(batchSelectedIdsAtom));
   }
@@ -76,6 +76,7 @@ void test('server-origin stores isolate late library updates while device drafts
   assert.deepEqual(deviceStore.get(connectionDraftAtom), {
     connectionUrl: 'http://new.test',
     connectionInitialized: true,
+    savePending: false,
   });
   assert.equal(
     serverOriginFromUrl('http://old.test/one'),

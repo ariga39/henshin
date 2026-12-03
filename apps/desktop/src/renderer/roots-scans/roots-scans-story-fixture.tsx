@@ -64,16 +64,7 @@ function QueryFixture({ children, scenario }: PropsWithChildren<{ scenario: stri
       scenario === 'Editing offline root'
         ? {
             id: sampleRoot.id,
-            baseline: {
-              label: sampleRoot.label,
-              serverPath: sampleRoot.serverPath,
-              exclusions: '.incoming, extras',
-            },
-            values: {
-              label: 'Comics at home',
-              serverPath: sampleRoot.serverPath,
-              exclusions: '.incoming, extras',
-            },
+            overrides: { label: 'Comics at home' },
           }
         : null,
     );

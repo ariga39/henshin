@@ -1,19 +1,22 @@
 import { useForm, useStore } from '@tanstack/react-form';
-import { useAtom, useStore as useJotaiStore } from 'jotai';
-import { useLayoutEffect, useRef } from 'react';
+import { useAtom, useAtomValue, useStore as useJotaiStore } from 'jotai';
 import { Card, CardContent, CardHeader, CardTitle } from '../../components/ui/card.js';
 import { Button } from '../../components/ui/button.js';
 import { Input } from '../../components/ui/input.js';
 import { Label } from '../../components/ui/label.js';
 import { errorAtom, noticeAtom } from '../shell/shell-state.js';
 import {
-  advanceRootEditDraft,
   newRootDraftAtom,
+  remainingRootEditOverrides,
   rootEditDraftAtom,
+  rootEditOverrides,
+  rootEditOverridesAfterFailure,
   rootEditPatch,
+  rootEditPendingAtom,
+  rootEditValues,
   sameRootFormValues,
 } from './root-state.js';
-import type { NewRootDraft, RootEditDraft, RootEditPatch } from './root-state.js';
+import type { NewRootDraft, RootEditDraft, RootEditPatch, RootEditValues } from './root-state.js';
 import { useRootMutation, useRoots } from '../api/roots.js';
 import type { Root } from '../api/queries.js';
 
@@ -54,12 +57,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
     }
   };
   const startEditing = (root: Root) => {
-    const baseline = {
-      label: root.label,
-      serverPath: root.serverPath,
-      exclusions: root.exclusions.join(', '),
-    };
-    setRootEdit({ id: root.id, baseline, values: baseline });
+    setRootEdit({ id: root.id, overrides: {} });
   };
 
   return (
@@ -127,6 +125,8 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
                 <EditRootForm
                   key={rootEdit.id}
                   draft={rootEdit}
+                  getLatestRoot={rootsQuery.getLatestRoot}
+                  serverValues={rootFormValues(root)}
                   rootWritePending={rootWritePending}
                   onCancel={() => setRootEdit(null)}
                   onSubmit={async (draft, body) => {
@@ -231,54 +231,67 @@ function AddRootForm({
 
 function EditRootForm({
   draft,
+  getLatestRoot,
+  serverValues,
   rootWritePending,
   onCancel,
   onSubmit,
 }: {
   draft: RootEditDraft;
+  getLatestRoot: (id: string) => Root | undefined;
+  serverValues: RootEditValues;
   rootWritePending: boolean;
   onCancel: () => void;
   onSubmit: (draft: RootEditDraft, body: RootEditPatch) => Promise<void>;
 }) {
-  const [, setDraft] = useAtom(rootEditDraftAtom);
   const store = useJotaiStore();
-  const appliedBaseline = useRef(draft.baseline);
-  const form = useForm({
-    defaultValues: draft.baseline,
-    listeners: { onChange: ({ formApi }) => setDraft({ ...draft, values: formApi.state.values }) },
-    onSubmit: async ({ value, formApi }) => {
-      const submitted = { ...draft, values: value };
-      try {
-        await onSubmit(submitted, rootEditPatch(value, formApi.state.fieldMeta));
-        const current = store.get(rootEditDraftAtom);
-        const advanced = advanceRootEditDraft(current, submitted);
-        if (advanced !== current) {
-          store.set(rootEditDraftAtom, advanced);
-        }
-      } catch {
-        // The mutation error handler shows the server message and keeps the draft available.
+  const pending = useAtomValue(rootEditPendingAtom);
+  const pendingValues = pending?.id === draft.id ? pending.values : null;
+  const baseline = rootEditValues(serverValues, {}, pendingValues);
+  const values = rootEditValues(serverValues, draft.overrides, pendingValues);
+  const isDirty = Object.keys(draft.overrides).length > 0;
+  const setField = (field: keyof RootEditValues, value: string) => {
+    store.set(rootEditDraftAtom, {
+      id: draft.id,
+      overrides: rootEditOverrides({ ...values, [field]: value }, baseline),
+    });
+  };
+  const submit = async () => {
+    if (rootWritePending || !isDirty) {
+      return;
+    }
+    const submitted = values;
+    const submittedOverrides = draft.overrides;
+    store.set(rootEditPendingAtom, { id: draft.id, values: submitted });
+    try {
+      await onSubmit(draft, rootEditPatch(draft.overrides));
+      const current = store.get(rootEditDraftAtom);
+      if (current?.id === draft.id) {
+        const remaining = remainingRootEditOverrides(current.overrides, submitted);
+        store.set(
+          rootEditDraftAtom,
+          Object.keys(remaining).length ? { id: draft.id, overrides: remaining } : null,
+        );
       }
-    },
-  });
-  const values = useStore(form.baseStore, (state) => state.values);
-  const isSubmitting = useStore(form.store, (state) => state.isSubmitting);
-  const isDirty = useStore(form.store, (state) => state.isDirty);
-
-  useLayoutEffect(() => {
-    if (!sameRootFormValues(appliedBaseline.current, draft.baseline)) {
-      appliedBaseline.current = draft.baseline;
-      form.reset(draft.baseline);
+    } catch {
+      const current = store.get(rootEditDraftAtom);
+      if (current?.id === draft.id) {
+        const latestRoot = getLatestRoot(draft.id);
+        store.set(rootEditDraftAtom, {
+          id: draft.id,
+          overrides: rootEditOverridesAfterFailure(
+            submittedOverrides,
+            current.overrides,
+            latestRoot ? rootFormValues(latestRoot) : serverValues,
+          ),
+        });
+      }
+    } finally {
+      if (store.get(rootEditPendingAtom)?.id === draft.id) {
+        store.set(rootEditPendingAtom, null);
+      }
     }
-    if (form.state.values.label !== draft.values.label) {
-      form.setFieldValue('label', draft.values.label);
-    }
-    if (form.state.values.serverPath !== draft.values.serverPath) {
-      form.setFieldValue('serverPath', draft.values.serverPath);
-    }
-    if (form.state.values.exclusions !== draft.values.exclusions) {
-      form.setFieldValue('exclusions', draft.values.exclusions);
-    }
-  }, [draft, form, values]);
+  };
 
   return (
     <form
@@ -286,34 +299,26 @@ function EditRootForm({
       onSubmit={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        if (!rootWritePending) {
-          void form.handleSubmit();
-        }
+        void submit();
       }}
     >
-      <form.Field name="label">
-        {(field) => <Field label="Label" value={field.state.value} set={field.handleChange} />}
-      </form.Field>
-      <form.Field name="serverPath">
-        {(field) => (
-          <Field label="Server path" value={field.state.value} set={field.handleChange} />
-        )}
-      </form.Field>
-      <form.Field name="exclusions">
-        {(field) => (
-          <Field
-            label="Excluded folders (comma separated)"
-            value={field.state.value}
-            set={field.handleChange}
-          />
-        )}
-      </form.Field>
+      <Field label="Label" value={values.label} set={(value) => setField('label', value)} />
+      <Field
+        label="Server path"
+        value={values.serverPath}
+        set={(value) => setField('serverPath', value)}
+      />
+      <Field
+        label="Excluded folders (comma separated)"
+        value={values.exclusions}
+        set={(value) => setField('exclusions', value)}
+      />
       <p className="w-full text-xs leading-[normal] text-muted-foreground">
         Change this only when the same collection moves to a new path. To use a different
         collection, add it as a new root.
       </p>
       <div className="flex flex-wrap items-center gap-[10px]">
-        <Button type="submit" disabled={isSubmitting || rootWritePending || !isDirty}>
+        <Button type="submit" disabled={rootWritePending || !isDirty}>
           Save changes
         </Button>
         <Button type="button" variant="outline" onClick={onCancel}>
@@ -322,6 +327,14 @@ function EditRootForm({
       </div>
     </form>
   );
+}
+
+function rootFormValues(root: Root): RootEditValues {
+  return {
+    label: root.label,
+    serverPath: root.serverPath,
+    exclusions: root.exclusions.join(', '),
+  };
 }
 
 function Field({

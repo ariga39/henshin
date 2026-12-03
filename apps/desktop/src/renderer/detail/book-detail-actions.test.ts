@@ -17,6 +17,7 @@ import {
   confirmBookDetailDraftDiscard,
   continueBookDetailAction,
   isCurrentBookDetailAction,
+  isCurrentBookDetailEntry,
 } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
 
@@ -77,29 +78,37 @@ void test('book selection owns draft clearing and preserves same-book edits', ()
   const draft: BookDetailPersonalDraft = {
     origin: 'http://server-a',
     entryId: 'book-a',
-    values: {
-      customTitle: '',
-      note: 'Keep this edit.',
-      localTags: [],
-      hiddenTags: [],
-    },
-    dirtyFields: ['note'],
+    overrides: { note: 'Keep this edit.' },
   };
   store.set(bookDetailPersonalDraftAtom, draft);
-  store.set(bookDetailDirtyAtom, { origin: draft.origin, entryId: draft.entryId, dirty: true });
 
   activateBookSelection(store, 'http://server-a', 'book-a');
   assert.equal(store.get(bookDetailPersonalDraftAtom), draft);
+  assert.equal(store.get(bookDetailDirtyAtom), true);
 
   activateBookSelection(store, 'http://server-a', 'book-b');
   assert.equal(store.get(bookDetailPersonalDraftAtom), null);
-  assert.equal(store.get(bookDetailDirtyAtom), null);
+  assert.equal(store.get(bookDetailDirtyAtom), false);
+});
+
+void test('a remounted same-book route accepts its save reconciliation without accepting another book', () => {
+  const store = createStore();
+  activateBookSelection(store, 'http://server-a', 'book-a');
+  const action = captureBookDetailAction(store, 'http://server-a', 'book-a');
+
+  activateBookSelection(store, 'http://server-a', null);
+  activateBookSelection(store, 'http://server-a', 'book-a');
+
+  assert.equal(isCurrentBookDetailAction(store, action), false);
+  assert.equal(isCurrentBookDetailEntry(store, 'http://server-a', 'book-a'), true);
+  assert.equal(isCurrentBookDetailEntry(store, 'http://server-b', 'book-a'), false);
+  activateBookSelection(store, 'http://server-a', 'book-b');
+  assert.equal(isCurrentBookDetailEntry(store, 'http://server-a', 'book-a'), false);
 });
 
 void test('a pending personal save prompts before discarding its draft', () => {
   const store = createStore();
   activateBookSelection(store, 'http://server-a', 'book-a');
-  store.set(bookDetailDirtyAtom, { origin: 'http://server-a', entryId: 'book-a', dirty: false });
   setDetailBusy(store, detailBusyScope('http://server-a', 'book-a'), 'save', true);
 
   const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');

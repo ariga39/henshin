@@ -95,9 +95,14 @@ export function savePersonalEntryMutationOptions(client: QueryClient) {
 
 export function useSavePersonalEntry() {
   const client = useQueryClient();
-  return useMutation<LibraryEntry, Error, SavePersonalEntryVariables>(
+  const mutation = useMutation<LibraryEntry, Error, SavePersonalEntryVariables>(
     savePersonalEntryMutationOptions(client),
   );
+  return {
+    ...mutation,
+    getLatestEntry: (origin: string, entryId: string) =>
+      client.getQueryData<LibraryEntry>(entryDetailQueryKey(origin, entryId)),
+  };
 }
 
 type AttachEntryVariables = {

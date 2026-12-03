@@ -1,71 +1,68 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { FormApi } from '@tanstack/react-form';
 import {
   ehDefaults,
-  ehDirtyValues,
-  ehDraftAtom,
+  ehEdits,
+  ehEditsAfterFailure,
   ehSettingFields,
-  resetEhDraftForOrigin,
-  shouldResetEhSettingField,
+  ehValues,
+  remainingEhEdits,
 } from './eh-settings-state.js';
 import type { EhSettingsValues } from '../domain/library-state.js';
 
-void test('EH route snapshot stores only preferences that Form marks dirty', () => {
+void test('EH draft renders server values merged with only edited fields', () => {
   assert.deepEqual(ehSettingFields, Object.keys(ehDefaults));
-  assert.deepEqual(ehDraftAtom.init, {
-    ehOrigin: '',
-    ehBaseline: ehDefaults,
-    ehDirty: {},
-  });
-
-  const baseline = { ...ehDefaults, language: 'French' };
-  assert.deepEqual(resetEhDraftForOrigin('http://alpha.test', baseline), {
-    ehOrigin: 'http://alpha.test',
-    ehBaseline: baseline,
-    ehDirty: {},
+  assert.deepEqual(ehValues({ ...ehDefaults, language: 'French' }, null, { interval: 8 }), {
+    ...ehDefaults,
+    language: 'French',
+    interval: 8,
   });
 });
 
-void test('a reverted preference is omitted from a later partial save after a remote change', () => {
+void test('a reverted preference is omitted from a later partial save', () => {
   const baseline: EhSettingsValues = { ...ehDefaults, language: 'French' };
-  const form = new FormApi({ defaultValues: baseline });
+  const change = (language: string) => ehEdits({ ...baseline, language }, baseline);
 
-  form.setFieldValue('language', 'Japanese');
-  assert.equal(form.getFieldMeta('language')?.isDirty, true);
-  form.setFieldValue('language', 'French');
-  if (
-    shouldResetEhSettingField('language', 'French', form.options.defaultValues ?? baseline, false)
-  ) {
-    form.resetField('language');
-  }
-  assert.equal(form.getFieldMeta('language')?.isDirty, false);
+  assert.deepEqual(change('Japanese'), { language: 'Japanese' });
+  assert.deepEqual(change('French'), {});
+});
 
-  // Another client changes the server value, but this form has not refetched.
-  form.setFieldValue('interval', 8);
+void test('a pending save compares edits with the submitted patch, not the old server values', () => {
+  const pending = { language: 'Japanese' };
+  const baseline = ehValues({ ...ehDefaults, language: 'French' }, pending, {});
+
+  assert.deepEqual(ehEdits({ ...baseline, language: 'French' }, baseline), {
+    language: 'French',
+  });
+  assert.deepEqual(ehEdits({ ...baseline, language: 'Japanese' }, baseline), {});
+  assert.deepEqual(ehEdits({ ...baseline, language: 'Italian' }, baseline), {
+    language: 'Italian',
+  });
+});
+
+void test('a completed save clears acknowledged fields and keeps later edits', () => {
+  assert.deepEqual(remainingEhEdits({ language: 'Japanese' }, { language: 'Japanese' }), {});
+  assert.deepEqual(remainingEhEdits({ language: 'French' }, { language: 'Japanese' }), {
+    language: 'French',
+  });
   assert.deepEqual(
-    ehDirtyValues(form.state.values, (field) => form.getFieldMeta(field)?.isDirty === true),
-    { interval: 8 },
+    remainingEhEdits({ language: 'French', interval: 8 }, { language: 'Japanese', interval: 8 }),
+    { language: 'French' },
   );
 });
 
-void test('a deliberate revert during submit stays dirty across the save response', () => {
-  const baseline = { ...ehDefaults };
-  const form = new FormApi({ defaultValues: baseline });
+void test('a failed save drops reverts to server data and keeps genuine newer edits', () => {
+  const pending = { language: 'Japanese', interval: 8 };
+  const server = { ...ehDefaults, language: 'French' };
 
-  form.setFieldValue('language', 'Japanese');
-  const submitted = ehDirtyValues(
-    form.state.values,
-    (field) => form.getFieldMeta(field)?.isDirty === true,
-  );
-  assert.deepEqual(submitted, { language: 'Japanese' });
-
-  form.setFieldValue('language', '');
-  if (shouldResetEhSettingField('language', '', form.options.defaultValues ?? baseline, true)) {
-    form.resetField('language');
-  }
+  assert.deepEqual(ehEditsAfterFailure(pending, { language: 'French' }, server), {
+    interval: 8,
+  });
+  assert.deepEqual(ehEditsAfterFailure(pending, { language: 'Italian', interval: 4 }, server), {
+    language: 'Italian',
+  });
   assert.deepEqual(
-    ehDirtyValues(form.state.values, (field) => form.getFieldMeta(field)?.isDirty === true),
-    { language: '' },
+    ehEditsAfterFailure({ language: 'Japanese' }, {}, { ...ehDefaults, language: 'Japanese' }),
+    {},
   );
 });

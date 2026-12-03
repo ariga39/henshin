@@ -4,7 +4,6 @@ import type { Meta, StoryObj } from '@storybook/react';
 import type { ReactNode } from 'react';
 import { BookDetailAttachment } from './book-detail-attachment.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
-import { bookDetailPersonalDraftAtom } from './book-detail-state.js';
 import type { LibraryEntry } from '../api/queries.js';
 
 const book: LibraryEntry = {
@@ -20,17 +19,6 @@ const version = { ...book, versionId: book.id };
 const store = createStore();
 activateBookSelection(store, 'http://storybook.invalid', book.id);
 activateBookVersion(store, 'http://storybook.invalid', book.id, version.versionId);
-store.set(bookDetailPersonalDraftAtom, {
-  origin: 'http://storybook.invalid',
-  entryId: book.id,
-  values: {
-    customTitle: '',
-    note: '',
-    localTags: [],
-    hiddenTags: [],
-  },
-  dirtyFields: [],
-});
 
 const meta = {
   title: 'Library/Book detail/Attachment',

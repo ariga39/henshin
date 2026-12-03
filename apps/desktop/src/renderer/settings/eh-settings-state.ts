@@ -1,11 +1,7 @@
 import { atom } from 'jotai';
 import type { EhSettingsValues } from '../domain/library-state.js';
 
-export type EhDraft = {
-  ehOrigin: string;
-  ehBaseline: EhSettingsValues;
-  ehDirty: Partial<EhSettingsValues>;
-};
+export type EhEdits = Partial<EhSettingsValues>;
 
 export const ehDefaults: EhSettingsValues = {
   site: 'e-hentai.org',
@@ -31,34 +27,42 @@ export const ehSettingFields = [
   'sendCookiesToEHentai',
 ] as const satisfies ReadonlyArray<keyof EhSettingsValues>;
 
-export const ehDraftAtom = atom<EhDraft>({
-  ehOrigin: '',
-  ehBaseline: ehDefaults,
-  ehDirty: {},
-});
+export const ehDraftAtom = atom<EhEdits>({});
+export const ehPendingAtom = atom<EhEdits | null>(null);
 
-export function resetEhDraftForOrigin(origin: string, baseline = ehDefaults): EhDraft {
-  return { ehOrigin: origin, ehBaseline: baseline, ehDirty: {} };
+export function ehValues(
+  server: Partial<EhSettingsValues> | undefined,
+  pending: EhEdits | null,
+  draft: EhEdits,
+): EhSettingsValues {
+  return { ...ehDefaults, ...server, ...pending, ...draft };
 }
 
-export function shouldResetEhSettingField(
-  field: keyof EhSettingsValues,
-  value: EhSettingsValues[keyof EhSettingsValues],
-  baseline: EhSettingsValues,
-  savePending: boolean,
-): boolean {
-  return !savePending && value === baseline[field];
-}
-
-export function ehDirtyValues(
-  values: EhSettingsValues,
-  isDirty: (field: keyof EhSettingsValues) => boolean,
-): Partial<EhSettingsValues> {
-  const dirty: Partial<EhSettingsValues> = {};
+export function ehEdits(values: EhSettingsValues, baseline: EhSettingsValues): EhEdits {
+  const edits: EhEdits = {};
   for (const field of ehSettingFields) {
-    if (isDirty(field)) {
-      Object.assign(dirty, { [field]: values[field] });
+    if (values[field] !== baseline[field]) {
+      Object.assign(edits, { [field]: values[field] });
     }
   }
-  return dirty;
+  return edits;
+}
+
+export function remainingEhEdits(draft: EhEdits, submitted: EhEdits): EhEdits {
+  const remaining: EhEdits = {};
+  for (const field of ehSettingFields) {
+    if (!(field in draft) || (field in submitted && draft[field] === submitted[field])) {
+      continue;
+    }
+    Object.assign(remaining, { [field]: draft[field] });
+  }
+  return remaining;
+}
+
+export function ehEditsAfterFailure(
+  submitted: EhEdits,
+  current: EhEdits,
+  server: EhSettingsValues,
+): EhEdits {
+  return ehEdits(ehValues(server, null, { ...submitted, ...current }), server);
 }

@@ -28,10 +28,12 @@ void test('connection draft state is owned independently', () => {
   store.set(connectionDraftAtom, {
     connectionUrl: 'http://alpha.test',
     connectionInitialized: true,
+    savePending: false,
   });
   assert.deepEqual(store.get(connectionDraftAtom), {
     connectionUrl: 'http://alpha.test',
     connectionInitialized: true,
+    savePending: false,
   });
 });
 

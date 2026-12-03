@@ -43,7 +43,15 @@ export const ehSettingsSaveMutationKey = (origin: string) =>
   ['server', origin, 'settings', 'eh', 'save'] as const;
 
 export function useEhSettings(origin: string, enabled = Boolean(origin)) {
-  return useQuery({ ...ehSettingsQueryOptions(origin), enabled: enabled && Boolean(origin) });
+  const client = useQueryClient();
+  const query = useQuery({
+    ...ehSettingsQueryOptions(origin),
+    enabled: enabled && Boolean(origin),
+  });
+  return {
+    ...query,
+    getLatest: () => client.getQueryData<EhSettings>(ehSettingsQueryOptions(origin).queryKey),
+  };
 }
 
 export type GalleryAction = { origin: string; entryId: string; versionId: string };
