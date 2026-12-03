@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   remainingRootEditOverrides,
   rootEditOverrides,
+  rootEditOverridesAfterFailure,
   rootEditPatch,
   rootEditValues,
   sameRootFormValues,
@@ -58,6 +59,30 @@ void test('a late root save clears acknowledged fields and keeps later edits', (
     remainingRootEditOverrides({ label: 'Comics', serverPath: '/nas/moved' }, submitted),
     { label: 'Comics', serverPath: '/nas/moved' },
   );
+});
+
+void test('a failed root save retries only submitted fields and keeps edits made while pending', () => {
+  const submitted = { label: 'Renamed' };
+  const editedWhilePending = { label: baseline.label, serverPath: '/nas/newer' };
+  const failedDraft = rootEditOverridesAfterFailure(submitted, editedWhilePending);
+  const refreshed = { ...baseline, serverPath: '/nas/refreshed', exclusions: 'new, server' };
+
+  assert.deepEqual(failedDraft, { label: baseline.label, serverPath: '/nas/newer' });
+  assert.deepEqual(rootEditPatch(failedDraft), {
+    label: baseline.label,
+    serverPath: '/nas/newer',
+  });
+  assert.deepEqual(rootEditValues(refreshed, failedDraft, null), {
+    ...refreshed,
+    label: baseline.label,
+    serverPath: '/nas/newer',
+  });
+});
+
+void test('a failed root save retains the sparse submitted patch', () => {
+  const failedDraft = rootEditOverridesAfterFailure({ label: 'Renamed' }, {});
+
+  assert.deepEqual(rootEditPatch(failedDraft), { label: 'Renamed' });
 });
 
 void test('the add form still recognizes a completed submission', () => {

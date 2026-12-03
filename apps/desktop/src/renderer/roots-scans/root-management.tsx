@@ -10,6 +10,7 @@ import {
   remainingRootEditOverrides,
   rootEditDraftAtom,
   rootEditOverrides,
+  rootEditOverridesAfterFailure,
   rootEditPatch,
   rootEditPendingAtom,
   rootEditValues,
@@ -257,6 +258,7 @@ function EditRootForm({
       return;
     }
     const submitted = values;
+    const submittedOverrides = draft.overrides;
     store.set(rootEditPendingAtom, { id: draft.id, values: submitted });
     try {
       await onSubmit(draft, rootEditPatch(draft.overrides));
@@ -273,7 +275,7 @@ function EditRootForm({
       if (current?.id === draft.id) {
         store.set(rootEditDraftAtom, {
           id: draft.id,
-          overrides: { ...submitted, ...current.overrides },
+          overrides: rootEditOverridesAfterFailure(submittedOverrides, current.overrides),
         });
       }
     } finally {

@@ -71,6 +71,13 @@ export function remainingRootEditOverrides(
   return remaining;
 }
 
+export function rootEditOverridesAfterFailure(
+  submitted: Partial<RootEditValues>,
+  current: Partial<RootEditValues>,
+): Partial<RootEditValues> {
+  return { ...submitted, ...current };
+}
+
 export function sameRootFormValues(current: RootFormValues, submitted: RootFormValues): boolean {
   return (
     current.label === submitted.label &&
