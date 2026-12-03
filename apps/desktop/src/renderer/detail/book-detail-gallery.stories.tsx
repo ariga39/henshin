@@ -1,13 +1,12 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createStore, Provider } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
-import type { ReactNode } from 'react';
 import { expect, userEvent, within } from 'storybook/test';
 import { BookDetailGallery } from './book-detail-gallery.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { lookupSessionAtom } from './book-detail-state.js';
 import type { LibraryEntry } from '../api/queries.js';
 import { defaultLibrarySearch } from '../library/library-search.js';
+import { AppStoryProvider } from '../story-harness.js';
+import type { StoryStore } from '../story-harness.js';
 
 const book: LibraryEntry = {
   id: 'book-1',
@@ -30,30 +29,31 @@ const version = {
   ehDisplayTitle: 'Sample Gallery',
 };
 const origin = 'http://storybook.invalid';
-const store = createStore();
-activateBookSelection(store, origin, book.id);
-activateBookVersion(store, origin, book.id, version.versionId);
-store.set(lookupSessionAtom, {
-  scope: { origin, entryId: book.id, versionId: version.versionId },
-  pending: false,
-  candidates: [
-    {
-      gid: version.ehGid,
-      token: version.ehToken,
-      domain: version.ehDomain,
-      url: 'https://e-hentai.org/g/123456/sample-token/',
-      title: 'Sample Gallery',
-    },
-    {
-      gid: '789012',
-      token: 'alternate-token',
-      domain: 'e-hentai.org',
-      url: 'https://e-hentai.org/g/789012/alternate-token/',
-      title: 'Another possible match',
-    },
-  ],
-  message: 'Auto-matched the first candidate. Confirm it or choose another gallery.',
-});
+const initializeStore = (store: StoryStore) => {
+  activateBookSelection(store, origin, book.id);
+  activateBookVersion(store, origin, book.id, version.versionId);
+  store.set(lookupSessionAtom, {
+    scope: { origin, entryId: book.id, versionId: version.versionId },
+    pending: false,
+    candidates: [
+      {
+        gid: version.ehGid,
+        token: version.ehToken,
+        domain: version.ehDomain,
+        url: 'https://e-hentai.org/g/123456/sample-token/',
+        title: 'Sample Gallery',
+      },
+      {
+        gid: '789012',
+        token: 'alternate-token',
+        domain: 'e-hentai.org',
+        url: 'https://e-hentai.org/g/789012/alternate-token/',
+        title: 'Another possible match',
+      },
+    ],
+    message: 'Auto-matched the first candidate. Confirm it or choose another gallery.',
+  });
+};
 
 const meta = {
   title: 'Library/Book detail/Gallery',
@@ -69,12 +69,10 @@ const meta = {
     setOffset: () => undefined,
   },
   decorators: [
-    (Story: () => ReactNode) => (
-      <QueryClientProvider client={new QueryClient()}>
-        <Provider store={store}>
-          <Story />
-        </Provider>
-      </QueryClientProvider>
+    (Story) => (
+      <AppStoryProvider initialStore={initializeStore}>
+        <Story />
+      </AppStoryProvider>
     ),
   ],
 } satisfies Meta<typeof BookDetailGallery>;

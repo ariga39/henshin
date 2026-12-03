@@ -1,19 +1,20 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Decorator, Meta, StoryObj } from '@storybook/react';
 import { expect, userEvent, within } from 'storybook/test';
-import { createStore, Provider } from 'jotai';
 import { useMemo } from 'react';
 import type { PropsWithChildren } from 'react';
 import { ConnectionSettings } from './connection-settings.js';
 import { connectionDraftAtom } from './connection-settings-state.js';
 import { EhSettings } from './eh-settings.js';
 import { ehDraftAtom, ehDefaults } from './eh-settings-state.js';
-import { deferredStoryResponse, installStoryRequest } from '../api/story-bridge.js';
+import { deferredStoryResponse } from '../api/story-bridge.js';
+import type { StoryRequestHandler } from '../api/story-bridge.js';
 import { desktopConfigAtom, desktopConfigStatusAtom } from '../shell/local-config-state.js';
 import type { EhSettings as EhSettingsData, Root } from '../api/queries.js';
 import { ReaderSettings } from './reader-settings.js';
 import { RootMappings } from './root-mappings.js';
 import type { DesktopConfigView, ReaderProfile } from '../../shared/ipc.js';
+import { AppStoryProvider } from '../story-harness.js';
+import type { StoryStore } from '../story-harness.js';
 
 const origin = 'http://settings-story.local';
 const sampleReader: ReaderProfile = {
@@ -51,20 +52,7 @@ const withSettingsFixture: Decorator = (Story, context) => (
 );
 
 function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: string }>) {
-  const { queryClient, store } = useMemo(() => {
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: {
-          retry: false,
-          staleTime: Infinity,
-          refetchOnMount: false,
-          refetchOnWindowFocus: false,
-          refetchOnReconnect: false,
-        },
-        mutations: { retry: false },
-      },
-    });
-    const store = createStore();
+  const fixture = useMemo(() => {
     const inactiveConnection =
       scenario === 'Gallery preferences malformed URL' || scenario === 'Mapping malformed URL'
         ? { url: 'http://[invalid', tokenConfigured: true }
@@ -77,9 +65,17 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
         ? { ...sampleConfig, connection: inactiveConnection }
         : sampleConfig;
 
-    store.set(desktopConfigAtom, config);
-    store.set(desktopConfigStatusAtom, 'ready');
-    installStoryRequest(async (path, method) => {
+    const initialStore = (store: StoryStore) => {
+      store.set(desktopConfigAtom, config);
+      store.set(desktopConfigStatusAtom, 'ready');
+      store.set(connectionDraftAtom, {
+        connectionUrl: scenario === 'Connection' ? origin : '',
+        connectionInitialized: scenario === 'Connection',
+        savePending: false,
+      });
+      store.set(ehDraftAtom, {});
+    };
+    const request: StoryRequestHandler = async (path, method) => {
       if (path === '/api/roots' && method === 'GET') {
         if (scenario === 'Mapping loading') {
           return deferredStoryResponse();
@@ -99,20 +95,22 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
         return sampleEhSettings;
       }
       return {};
-    });
-    store.set(connectionDraftAtom, {
-      connectionUrl: scenario === 'Connection' ? origin : '',
-      connectionInitialized: scenario === 'Connection',
-      savePending: false,
-    });
-    store.set(ehDraftAtom, {});
-    return { queryClient, store };
+    };
+    return { initialStore, request, config };
   }, [scenario]);
+  const shellState = useMemo(
+    () => ({ config: fixture.config, configStatus: 'ready' as const }),
+    [fixture.config],
+  );
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <Provider store={store}>{children}</Provider>
-    </QueryClientProvider>
+    <AppStoryProvider
+      request={fixture.request}
+      initialStore={fixture.initialStore}
+      shellState={shellState}
+    >
+      {children}
+    </AppStoryProvider>
   );
 }
 

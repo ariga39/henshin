@@ -1,12 +1,12 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Meta, StoryObj } from '@storybook/react';
 import { expect, userEvent, within } from 'storybook/test';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { LibrarySearchFilters } from './library-search-filters.js';
 import { defaultLibrarySearch } from './library-search.js';
 import type { LibrarySearch } from './library-search.js';
+import { AppStoryProvider } from '../story-harness.js';
+import type { StoryRequestHandler } from '../api/story-bridge.js';
 
-const requests: Array<string> = [];
 const restoredSearch: LibrarySearch = {
   ...defaultLibrarySearch,
   q: 'chapter 2',
@@ -19,51 +19,12 @@ const restoredSearch: LibrarySearch = {
   offset: 60,
   ehBindSource: 'auto',
 };
-Object.defineProperty(window, 'henshin', {
-  configurable: true,
-  value: {
-    request: async (path: string) => {
-      requests.push(path);
-      window.dispatchEvent(new Event('tag-request'));
-      if (path === '/api/roots') {
-        return {
-          roots: [
-            { id: 'manga-root', label: 'Manga' },
-            { id: 'archive-root', label: 'Archive' },
-          ],
-        };
-      }
-      if (path.startsWith('/api/tags?')) {
-        const query = new URLSearchParams(path.split('?')[1]).get('q')?.toLowerCase() ?? '';
-        if (query === 'error') {
-          throw new Error('Suggestion request failed');
-        }
-        const tags = ['artist:alice', 'artist:alicia', 'language:japanese', 'language:中文'];
-        return { tags: tags.filter((tag) => tag.includes(query)).slice(0, 50) };
-      }
-      if (path === '/api/tags') {
-        return { tags: ['full-dictionary-request'] };
-      }
-      throw new Error(`Unexpected story request: ${path}`);
-    },
-  },
-});
-
 function SearchFiltersStory() {
-  const [queryClient] = useState(
-    () => new QueryClient({ defaultOptions: { queries: { retry: false } } }),
-  );
-  const [requestLog, setRequestLog] = useState<Array<string>>([...requests]);
   const [search, setSearch] = useState<LibrarySearch>({ ...defaultLibrarySearch, offset: 30 });
   const [locationKey, setLocationKey] = useState('initial-location');
   const [historyTraversalKey, setHistoryTraversalKey] = useState<string>();
-  useEffect(() => {
-    const update = () => setRequestLog([...requests]);
-    window.addEventListener('tag-request', update);
-    return () => window.removeEventListener('tag-request', update);
-  }, []);
   return (
-    <QueryClientProvider client={queryClient}>
+    <AppStoryProvider request={tagFilterRequest}>
       <button
         type="button"
         onClick={() => {
@@ -84,12 +45,32 @@ function SearchFiltersStory() {
         onChange={(next) => setSearch((current) => ({ ...current, ...next }))}
       />
       <pre aria-label="Search values">{JSON.stringify(search)}</pre>
-      <pre aria-label="Request log">
-        {requestLog.length ? requestLog.join('\n') : 'No requests'}
-      </pre>
-    </QueryClientProvider>
+    </AppStoryProvider>
   );
 }
+
+const tagFilterRequest: StoryRequestHandler = async (path) => {
+  if (path === '/api/roots') {
+    return {
+      roots: [
+        { id: 'manga-root', label: 'Manga', serverPath: '/manga', exclusions: [] },
+        { id: 'archive-root', label: 'Archive', serverPath: '/archive', exclusions: [] },
+      ],
+    };
+  }
+  if (path.startsWith('/api/tags?')) {
+    const query = new URLSearchParams(path.split('?')[1]).get('q')?.toLowerCase() ?? '';
+    if (query === 'error') {
+      throw new Error('Suggestion request failed');
+    }
+    const tags = ['artist:alice', 'artist:alicia', 'language:japanese', 'language:中文'];
+    return { tags: tags.filter((tag) => tag.includes(query)).slice(0, 50) };
+  }
+  if (path === '/api/tags') {
+    return { tags: ['full-dictionary-request'] };
+  }
+  throw new Error(`Unexpected story request: ${path}`);
+};
 
 const meta = {
   title: 'Library/Tag filter',
