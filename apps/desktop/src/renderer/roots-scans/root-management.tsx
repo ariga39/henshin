@@ -88,7 +88,7 @@ export function RootManagementFeature({ serverOrigin }: { serverOrigin: string }
             </p>
           )}
           {roots.map((root) => (
-            <div className="border-t border-[#eee] py-3" key={root.id}>
+            <div className="border-t border-border py-3" key={root.id}>
               <div className="flex flex-wrap items-center gap-[10px]">
                 <strong>{root.label}</strong>
                 <span className="text-xs leading-[normal] text-muted-foreground">

@@ -54,10 +54,10 @@ export function LibraryBookCard({
 }) {
   return (
     <article
-      className={`overflow-hidden rounded-xl border bg-white ${active ? 'border-primary ring-2 ring-primary' : 'border-[#e8e4de]'}`}
+      className={`overflow-hidden rounded-xl border bg-white ${active ? 'border-primary ring-2 ring-primary' : 'border-border'}`}
     >
       <label
-        className="flex items-center gap-1.5 px-[10px] py-2 text-xs leading-[normal] text-[#69655f]"
+        className="flex items-center gap-1.5 px-[10px] py-2 text-xs leading-[normal] text-muted-foreground"
         onClick={(event) => event.stopPropagation()}
       >
         <input
@@ -79,13 +79,13 @@ export function LibraryBookCard({
       >
         {entry.coverKey ? (
           <img
-            className="h-[220px] w-full bg-[#e7e3dc] object-cover"
+            className="h-[220px] w-full bg-muted object-cover"
             src={coverSrc ?? coverUrl(entry.coverKey)}
             alt=""
           />
         ) : (
           <div
-            className="grid h-[220px] place-items-center bg-[#e7e3dc] text-xs leading-[normal] text-muted-foreground"
+            className="grid h-[220px] place-items-center bg-muted text-xs leading-[normal] text-muted-foreground"
             aria-hidden="true"
           >
             No cover
