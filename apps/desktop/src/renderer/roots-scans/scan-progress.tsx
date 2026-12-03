@@ -74,7 +74,7 @@ export function ScanProgressFeature({ serverOrigin }: { serverOrigin: string }) 
           <p className="text-xs leading-[normal] text-muted-foreground">No scans yet.</p>
         ) : (
           scans.map((scan) => (
-            <div className="border-t border-[#eee] py-3" key={scan.id}>
+            <div className="border-t border-border py-3" key={scan.id}>
               <strong>{roots.find((root) => root.id === scan.rootId)?.label ?? scan.rootId}</strong>{' '}
               <Badge>{scan.status}</Badge>
               <div className="text-xs leading-[normal] text-muted-foreground">
