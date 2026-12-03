@@ -1,11 +1,10 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createStore, Provider } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
-import type { ReactNode } from 'react';
 import { BookDetailPersonal } from './book-detail-personal.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { bookDetailPersonalDraftAtom } from './book-detail-state.js';
 import type { LibraryEntry } from '../api/queries.js';
+import { AppStoryProvider } from '../story-harness.js';
+import type { StoryStore } from '../story-harness.js';
 
 const book: LibraryEntry = {
   id: 'book-1',
@@ -17,31 +16,30 @@ const book: LibraryEntry = {
   openCount: 4,
   ehTags: ['artist:sample', 'language:english'],
 };
-const store = createStore();
-activateBookSelection(store, 'http://storybook.invalid', book.id);
-activateBookVersion(store, 'http://storybook.invalid', book.id, book.id);
-store.set(bookDetailPersonalDraftAtom, {
-  origin: 'http://storybook.invalid',
-  entryId: book.id,
-  overrides: {
-    customTitle: 'My reading title',
-    note: 'Resume after the next volume.',
-    localTags: ['reading:later'],
-    hiddenTags: ['artist:sample'],
-  },
-});
+const initializeStore = (store: StoryStore) => {
+  activateBookSelection(store, 'http://storybook.invalid', book.id);
+  activateBookVersion(store, 'http://storybook.invalid', book.id, book.id);
+  store.set(bookDetailPersonalDraftAtom, {
+    origin: 'http://storybook.invalid',
+    entryId: book.id,
+    overrides: {
+      customTitle: 'My reading title',
+      note: 'Resume after the next volume.',
+      localTags: ['reading:later'],
+      hiddenTags: ['artist:sample'],
+    },
+  });
+};
 
 const meta = {
   title: 'Library/Book detail/Personal details',
   component: BookDetailPersonal,
   args: { origin: 'http://storybook.invalid', book, version: book, onFilterTag: () => undefined },
   decorators: [
-    (Story: () => ReactNode) => (
-      <QueryClientProvider client={new QueryClient()}>
-        <Provider store={store}>
-          <Story />
-        </Provider>
-      </QueryClientProvider>
+    (Story) => (
+      <AppStoryProvider initialStore={initializeStore}>
+        <Story />
+      </AppStoryProvider>
     ),
   ],
 } satisfies Meta<typeof BookDetailPersonal>;

@@ -1,13 +1,13 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createStore, Provider, useAtomValue } from 'jotai';
+import { useAtomValue } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
-import type { ReactNode } from 'react';
 import { expect, userEvent, within } from 'storybook/test';
 import { BookDetailFiles } from './book-detail-files.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import { selectedVersionIdAtom } from './book-detail-state.js';
 import type { LibraryEntry } from '../api/queries.js';
 import type { ReaderProfile } from '../../shared/ipc.js';
+import { AppStoryProvider } from '../story-harness.js';
+import type { StoryStore } from '../story-harness.js';
 
 const book: LibraryEntry = {
   id: 'book-1',
@@ -29,13 +29,13 @@ const second = {
   relativePath: 'Manga/Older.zip',
   indexError: 'Archive failed to open.',
 };
-const queryClient = new QueryClient();
-const store = createStore();
 const readers: Array<ReaderProfile> = [
   { id: 'reader-1', name: 'Sample reader', mode: 'system', args: [], isDefault: true },
 ];
-activateBookSelection(store, 'http://storybook.invalid', book.id);
-activateBookVersion(store, 'http://storybook.invalid', book.id, first.versionId);
+const initializeStore = (store: StoryStore) => {
+  activateBookSelection(store, 'http://storybook.invalid', book.id);
+  activateBookVersion(store, 'http://storybook.invalid', book.id, first.versionId);
+};
 
 function InteractiveFilesStory() {
   const selectedVersionId = useAtomValue(selectedVersionIdAtom);
@@ -60,15 +60,13 @@ const meta = {
   title: 'Library/Book detail/Files and reader',
   component: InteractiveFilesStory,
   decorators: [
-    (Story: () => ReactNode) => (
-      <QueryClientProvider client={queryClient}>
-        <Provider store={store}>
-          <Story />
-        </Provider>
-      </QueryClientProvider>
+    (Story) => (
+      <AppStoryProvider initialStore={initializeStore}>
+        <Story />
+      </AppStoryProvider>
     ),
   ],
-} satisfies Meta<typeof BookDetailFiles>;
+} satisfies Meta<typeof InteractiveFilesStory>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 

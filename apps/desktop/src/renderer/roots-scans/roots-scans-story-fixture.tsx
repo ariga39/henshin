@@ -1,11 +1,12 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Decorator } from '@storybook/react';
-import { createStore, Provider } from 'jotai';
 import { useMemo } from 'react';
 import type { PropsWithChildren } from 'react';
-import { deferredStoryResponse, installStoryRequest } from '../api/story-bridge.js';
+import { deferredStoryResponse } from '../api/story-bridge.js';
+import type { StoryRequestHandler } from '../api/story-bridge.js';
 import type { Root, Scan } from '../api/queries.js';
 import { newRootDraftAtom, rootEditDraftAtom } from './root-state.js';
+import { AppStoryProvider } from '../story-harness.js';
+import type { StoryStore } from '../story-harness.js';
 
 const origin = 'http://roots-scans-story.local';
 const sampleRoot: Root = {
@@ -44,33 +45,19 @@ export const withRootsScansFixture: Decorator = (Story, context) => (
 );
 
 function QueryFixture({ children, scenario }: PropsWithChildren<{ scenario: string }>) {
-  const { queryClient, store } = useMemo(() => {
-    const queryClient = new QueryClient({
-      defaultOptions: {
-        queries: {
-          retry: false,
-          staleTime: Infinity,
-          refetchOnMount: false,
-          refetchOnWindowFocus: false,
-          refetchOnReconnect: false,
-        },
-        mutations: { retry: false },
-      },
-    });
-    const store = createStore();
-    store.set(newRootDraftAtom, { label: '', serverPath: '', exclusions: '' });
-    store.set(
-      rootEditDraftAtom,
-      scenario === 'Editing offline root'
-        ? {
-            id: sampleRoot.id,
-            overrides: { label: 'Comics at home' },
-          }
-        : null,
-    );
+  const fixture = useMemo(() => {
     const roots = scenario === 'Empty' ? [] : [sampleRoot];
     const scans = scenario === 'Failed scan' ? [failedScan] : [runningScan];
-    installStoryRequest(async (path, method) => {
+    const initialStore = (store: StoryStore) => {
+      store.set(newRootDraftAtom, { label: '', serverPath: '', exclusions: '' });
+      store.set(
+        rootEditDraftAtom,
+        scenario === 'Editing offline root'
+          ? { id: sampleRoot.id, overrides: { label: 'Comics at home' } }
+          : null,
+      );
+    };
+    const request: StoryRequestHandler = async (path, method) => {
       if (path === '/api/roots' && method === 'GET') {
         if (scenario === 'Loading roots') {
           return deferredStoryResponse();
@@ -89,15 +76,15 @@ function QueryFixture({ children, scenario }: PropsWithChildren<{ scenario: stri
         }
         return { scans };
       }
-      return {};
-    });
-    return { queryClient, store };
+      throw new Error(`Unexpected story request: ${method} ${path}`);
+    };
+    return { initialStore, request };
   }, [scenario]);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <Provider store={store}>{children}</Provider>
-    </QueryClientProvider>
+    <AppStoryProvider request={fixture.request} initialStore={fixture.initialStore}>
+      {children}
+    </AppStoryProvider>
   );
 }
 

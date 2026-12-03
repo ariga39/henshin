@@ -1,10 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { createStore, Provider } from 'jotai';
 import type { Meta, StoryObj } from '@storybook/react';
-import type { ReactNode } from 'react';
 import { BookDetailAttachment } from './book-detail-attachment.js';
 import { activateBookSelection, activateBookVersion } from './book-detail-actions.js';
 import type { LibraryEntry } from '../api/queries.js';
+import { AppStoryProvider } from '../story-harness.js';
+import type { StoryStore } from '../story-harness.js';
 
 const book: LibraryEntry = {
   id: 'book-1',
@@ -16,21 +15,20 @@ const book: LibraryEntry = {
   openCount: 4,
 };
 const version = { ...book, versionId: book.id };
-const store = createStore();
-activateBookSelection(store, 'http://storybook.invalid', book.id);
-activateBookVersion(store, 'http://storybook.invalid', book.id, version.versionId);
+const initializeStore = (store: StoryStore) => {
+  activateBookSelection(store, 'http://storybook.invalid', book.id);
+  activateBookVersion(store, 'http://storybook.invalid', book.id, version.versionId);
+};
 
 const meta = {
   title: 'Library/Book detail/Attachment',
   component: BookDetailAttachment,
   args: { origin: 'http://storybook.invalid', connected: false, book, version, allowed: true },
   decorators: [
-    (Story: () => ReactNode) => (
-      <QueryClientProvider client={new QueryClient()}>
-        <Provider store={store}>
-          <Story />
-        </Provider>
-      </QueryClientProvider>
+    (Story) => (
+      <AppStoryProvider initialStore={initializeStore}>
+        <Story />
+      </AppStoryProvider>
     ),
   ],
 } satisfies Meta<typeof BookDetailAttachment>;

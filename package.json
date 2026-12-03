@@ -9,7 +9,9 @@
   "scripts": {
     "format": "oxfmt apps scripts package.json tsconfig.base.json oxlint.config.mts .oxfmtrc.json",
     "format:check": "oxfmt --check apps scripts package.json tsconfig.base.json oxlint.config.mts .oxfmtrc.json",
-    "lint": "oxlint ."
+    "lint": "oxlint .",
+    "storybook": "pnpm --filter @henshin/desktop storybook",
+    "storybook:build": "pnpm --filter @henshin/desktop storybook:build"
   },
   "devDependencies": {
     "@cloudflare/oxlint-config": "^0.2.0",
