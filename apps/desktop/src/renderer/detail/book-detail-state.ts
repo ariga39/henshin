@@ -30,7 +30,7 @@ export type BookDetailPersonalPending = {
   scope: string;
   patch: Partial<EntryPersonalFields>;
 };
-export const bookDetailPersonalPendingAtom = atom<BookDetailPersonalPending | null>(null);
+export const bookDetailPersonalPendingAtom = atom<Record<string, BookDetailPersonalPending>>({});
 export const bookDetailDirtyAtom = atom((get) => get(bookDetailPersonalDraftAtom) !== null);
 export type LookupSession = {
   scope: { origin: string; entryId: string; versionId: string } | null;
@@ -48,6 +48,32 @@ export type DetailBusyKind = 'save' | 'attach' | 'gallery';
 export const detailBusyAtom = atom<Record<string, Partial<Record<DetailBusyKind, boolean>>>>({});
 export const detailBusyScope = (origin: string, entryId: string, versionId = '') =>
   `${origin}\u0000${entryId}\u0000${versionId}`;
+export function setBookDetailPersonalPending(
+  store: Store,
+  scope: string,
+  patch: Partial<EntryPersonalFields>,
+): void {
+  store.set(bookDetailPersonalPendingAtom, (current) => ({
+    ...current,
+    [scope]: { scope, patch },
+  }));
+}
+
+export function clearBookDetailPersonalPending(
+  store: Store,
+  scope: string,
+  patch: Partial<EntryPersonalFields>,
+): void {
+  store.set(bookDetailPersonalPendingAtom, (current) => {
+    if (current[scope]?.patch !== patch) {
+      return current;
+    }
+    const next = { ...current };
+    delete next[scope];
+    return next;
+  });
+}
+
 export function setDetailBusy(store: Store, scope: string, kind: DetailBusyKind, busy: boolean) {
   store.set(detailBusyAtom, (current) => {
     const next = { ...current };

@@ -8,6 +8,7 @@ import { Textarea } from '../../components/ui/textarea.js';
 import {
   bookDetailPersonalDraftAtom,
   bookDetailPersonalPendingAtom,
+  clearBookDetailPersonalPending,
   detailBusyAtom,
   detailBusyScope,
   personalDirtyFields,
@@ -16,9 +17,10 @@ import {
   personalValuesWithOverrides,
   remainingPersonalEdits,
   setDetailBusy,
+  setBookDetailPersonalPending,
   writePersonalDraft,
 } from './book-detail-state.js';
-import { captureBookDetailAction, isCurrentBookDetailAction } from './book-detail-actions.js';
+import { isCurrentBookDetailEntry } from './book-detail-actions.js';
 import { effectiveTagOrigins, isComposingEnter } from '../domain/library-state.js';
 import type { EntryPersonalFields } from '../domain/library-state.js';
 import { useSavePersonalEntry } from '../api/books.js';
@@ -54,7 +56,7 @@ export function BookDetailPersonal({
   const scope = detailBusyScope(origin, book.id);
   const savedOverrides =
     snapshot?.origin === origin && snapshot.entryId === book.id ? snapshot.overrides : {};
-  const pendingPatch = pendingState?.scope === scope ? pendingState.patch : {};
+  const pendingPatch = pendingState[scope]?.patch ?? {};
   const baseline = personalValuesWithOverrides(initial, pendingPatch);
   const values = personalValuesWithOverrides(baseline, savedOverrides);
   const [tagInput, setTagInput] = useState('');
@@ -87,12 +89,11 @@ export function BookDetailPersonal({
       return;
     }
 
-    const action = captureBookDetailAction(store, origin, book.id);
-    store.set(bookDetailPersonalPendingAtom, { scope, patch });
+    setBookDetailPersonalPending(store, scope, patch);
     setDetailBusy(store, scope, 'save', true);
     try {
       await mutation.mutateAsync({ origin, entryId: book.id, patch });
-      if (!isCurrentBookDetailAction(store, action)) {
+      if (!isCurrentBookDetailEntry(store, origin, book.id)) {
         return;
       }
       const current = store.get(bookDetailPersonalDraftAtom);
@@ -104,7 +105,7 @@ export function BookDetailPersonal({
       setError('');
       setNotice('Personal details saved.');
     } catch (error) {
-      if (isCurrentBookDetailAction(store, action)) {
+      if (isCurrentBookDetailEntry(store, origin, book.id)) {
         const current = store.get(bookDetailPersonalDraftAtom);
         const currentOverrides =
           current?.origin === origin && current.entryId === book.id ? current.overrides : {};
@@ -126,9 +127,7 @@ export function BookDetailPersonal({
         setError(error instanceof Error ? error.message : String(error));
       }
     } finally {
-      if (store.get(bookDetailPersonalPendingAtom)?.scope === scope) {
-        store.set(bookDetailPersonalPendingAtom, null);
-      }
+      clearBookDetailPersonalPending(store, scope, patch);
       setDetailBusy(store, scope, 'save', false);
     }
   }

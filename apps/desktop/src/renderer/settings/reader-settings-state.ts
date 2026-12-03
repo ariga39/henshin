@@ -10,11 +10,16 @@ export type ReaderSettingsDraft = {
   values: ReaderFormValues;
   revision: number;
   saving: boolean;
+  defaultBaseline: boolean;
   defaultDirty: boolean;
   message: string;
 };
 
 export const readerSettingsDraftAtom = atom<ReaderSettingsDraft | null>(null);
+
+export function readerDefaultIsDirty(values: ReaderFormValues, baseline: boolean): boolean {
+  return values.reader.isDefault !== baseline;
+}
 
 export type ReaderListAction = 'form' | 'default' | 'delete';
 

@@ -21,6 +21,7 @@ import {
   createNewReaderValues,
   deleteReaderProfiles,
   readerFormValuesForProfile,
+  readerDefaultIsDirty,
   readerSettingsDraftAtom,
   readerValidationError,
   reconcileReaderFormAfterListWrite,
@@ -39,10 +40,12 @@ export function ReaderSettings({ className }: { className?: string }) {
   const [draft, setDraft] = useAtom(readerSettingsDraftAtom);
   useEffect(() => {
     if (configStatus === 'ready' && !draft) {
+      const values = createInitialReaderValues(config.readers);
       setDraft({
-        values: createInitialReaderValues(config.readers),
+        values,
         revision: 0,
         saving: false,
+        defaultBaseline: values.reader.isDefault,
         defaultDirty: false,
         message: '',
       });
@@ -99,7 +102,7 @@ function ReaderEditor({ className, draft }: { className?: string; draft: ReaderS
             ? {
                 ...current,
                 values: formApi.state.values,
-                defaultDirty: formApi.getFieldMeta('reader.isDefault')?.isDirty === true,
+                defaultDirty: readerDefaultIsDirty(formApi.state.values, current.defaultBaseline),
               }
             : current,
         );
@@ -116,6 +119,7 @@ function ReaderEditor({ className, draft }: { className?: string; draft: ReaderS
             ...current,
             values: next,
             revision: current.revision + 1,
+            defaultBaseline: next.reader.isDefault,
             defaultDirty: false,
           }
         : current,

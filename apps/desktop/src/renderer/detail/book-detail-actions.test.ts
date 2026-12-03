@@ -17,6 +17,7 @@ import {
   confirmBookDetailDraftDiscard,
   continueBookDetailAction,
   isCurrentBookDetailAction,
+  isCurrentBookDetailEntry,
 } from './book-detail-actions.js';
 import { recordLookupFeedback } from './book-detail-state.js';
 
@@ -88,6 +89,21 @@ void test('book selection owns draft clearing and preserves same-book edits', ()
   activateBookSelection(store, 'http://server-a', 'book-b');
   assert.equal(store.get(bookDetailPersonalDraftAtom), null);
   assert.equal(store.get(bookDetailDirtyAtom), false);
+});
+
+void test('a remounted same-book route accepts its save reconciliation without accepting another book', () => {
+  const store = createStore();
+  activateBookSelection(store, 'http://server-a', 'book-a');
+  const action = captureBookDetailAction(store, 'http://server-a', 'book-a');
+
+  activateBookSelection(store, 'http://server-a', null);
+  activateBookSelection(store, 'http://server-a', 'book-a');
+
+  assert.equal(isCurrentBookDetailAction(store, action), false);
+  assert.equal(isCurrentBookDetailEntry(store, 'http://server-a', 'book-a'), true);
+  assert.equal(isCurrentBookDetailEntry(store, 'http://server-b', 'book-a'), false);
+  activateBookSelection(store, 'http://server-a', 'book-b');
+  assert.equal(isCurrentBookDetailEntry(store, 'http://server-a', 'book-a'), false);
 });
 
 void test('a pending personal save prompts before discarding its draft', () => {

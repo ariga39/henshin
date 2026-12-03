@@ -5,6 +5,7 @@ import {
   createInitialReaderValues,
   deleteReaderProfiles,
   readerFormValuesForProfile,
+  readerDefaultIsDirty,
   readerValidationError,
   reconcileReaderFormAfterListWrite,
   upsertReaderProfile,
@@ -35,6 +36,22 @@ void test('reader names are required in both modes and executable mode requires 
     undefined,
   );
   assert.equal(readerValidationError({ ...reader, mode: 'system', name: 'System app' }), undefined);
+});
+
+void test('default intent survives remount and unrelated edits, then clears on manual revert', () => {
+  const original = readerFormValuesForProfile({
+    id: 'a',
+    name: 'Reader A',
+    mode: 'system',
+    args: [],
+    isDefault: true,
+  });
+  const toggled = { ...original, reader: { ...original.reader, isDefault: false } };
+  const remounted = { ...toggled, reader: { ...toggled.reader, name: 'Edited A' } };
+
+  assert.equal(readerDefaultIsDirty(toggled, original.reader.isDefault), true);
+  assert.equal(readerDefaultIsDirty(remounted, original.reader.isDefault), true);
+  assert.equal(readerDefaultIsDirty(original, original.reader.isDefault), false);
 });
 
 void test('deleting the default promotes the first remaining reader', () => {

@@ -125,6 +125,15 @@ export function isCurrentBookDetailAction(
   );
 }
 
+export function isCurrentBookDetailEntry(
+  store: DetailStore,
+  origin: string,
+  entryId: string,
+): boolean {
+  const current = store.get(bookDetailSessionAtom);
+  return current.origin === origin && current.entryId === entryId;
+}
+
 export async function continueBookDetailAction<T>(
   store: DetailStore,
   scope: BookDetailActionScope,

@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import { createStore } from 'jotai';
 import {
   bookDetailDirtyAtom,
+  bookDetailPersonalPendingAtom,
   bookDetailPersonalDraftAtom,
+  clearBookDetailPersonalPending,
+  detailBusyScope,
   personalDirtyFields,
   personalDirtyValues,
   personalEditsAfterFailure,
   personalValuesWithOverrides,
   remainingPersonalEdits,
+  setBookDetailPersonalPending,
   writePersonalDraft,
 } from './book-detail-state.js';
 import type { EntryPersonalFields } from '../domain/library-state.js';
@@ -153,4 +157,37 @@ void test('a draft write clears only its own scope and leaves other books untouc
     entryId: 'book-a',
     overrides: { note: 'Other origin edit.' },
   });
+});
+
+void test('pending personal writes remain isolated by origin and book through remounts', () => {
+  const store = createStore();
+  const scopeA = detailBusyScope('http://server-a', 'book-a');
+  const scopeB = detailBusyScope('http://server-a', 'book-b');
+  const scopeOtherOrigin = detailBusyScope('http://server-b', 'book-a');
+  const patchA = { note: 'A sent' };
+  const patchB = { note: 'B sent' };
+  const patchOtherOrigin = { note: 'Other server sent' };
+  const newerPatchA = { note: 'A sent again' };
+
+  setBookDetailPersonalPending(store, scopeA, patchA);
+  setBookDetailPersonalPending(store, scopeB, patchB);
+  setBookDetailPersonalPending(store, scopeOtherOrigin, patchOtherOrigin);
+  assert.deepEqual(store.get(bookDetailPersonalPendingAtom)[scopeA]?.patch, patchA);
+  assert.deepEqual(store.get(bookDetailPersonalPendingAtom)[scopeB]?.patch, patchB);
+  assert.deepEqual(
+    store.get(bookDetailPersonalPendingAtom)[scopeOtherOrigin]?.patch,
+    patchOtherOrigin,
+  );
+
+  setBookDetailPersonalPending(store, scopeA, newerPatchA);
+  clearBookDetailPersonalPending(store, scopeA, patchA);
+  assert.deepEqual(store.get(bookDetailPersonalPendingAtom)[scopeA]?.patch, newerPatchA);
+
+  clearBookDetailPersonalPending(store, scopeB, patchB);
+  assert.deepEqual(store.get(bookDetailPersonalPendingAtom)[scopeA]?.patch, newerPatchA);
+  assert.equal(store.get(bookDetailPersonalPendingAtom)[scopeB], undefined);
+  assert.deepEqual(
+    store.get(bookDetailPersonalPendingAtom)[scopeOtherOrigin]?.patch,
+    patchOtherOrigin,
+  );
 });
