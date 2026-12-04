@@ -95,6 +95,9 @@ async function smoke(executable, cwd) {
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
+  const closed = new Promise((resolve) => {
+    proc.once('close', resolve);
+  });
   let stdout = '';
   let stderr = '';
   proc.stdout.setEncoding('utf8');
@@ -105,7 +108,10 @@ async function smoke(executable, cwd) {
   proc.stderr.on('data', (chunk) => {
     stderr += chunk;
   });
-  const diagnostics = () => `stdout:\n${stdout}\nstderr:\n${stderr}`;
+  const syntheticCookieValue = 'synthetic-smoke-cookie-marker';
+  const syntheticCookie = `session=${syntheticCookieValue}`;
+  const diagnostics = () =>
+    `stdout:\n${stdout.replaceAll(syntheticCookieValue, '[redacted]')}\nstderr:\n${stderr.replaceAll(syntheticCookieValue, '[redacted]')}`;
   try {
     const deadline = Date.now() + 15_000;
     let address;
@@ -152,19 +158,45 @@ async function smoke(executable, cwd) {
     ) {
       throw new Error(`Unexpected health response: ${JSON.stringify(health)}`);
     }
+
+    const settingsUrl = `http://${address}/api/settings/eh`;
+    const authorization = { authorization: 'Bearer synthetic-ci-token' };
+    const savedResponse = await fetch(settingsUrl, {
+      method: 'PUT',
+      headers: { ...authorization, 'content-type': 'application/json' },
+      body: JSON.stringify({ site: 'exhentai.org', cookieHeader: syntheticCookie }),
+      signal: AbortSignal.timeout(1000),
+    });
+    const savedBody = await savedResponse.text();
+    if (!savedResponse.ok || savedBody.includes(syntheticCookieValue)) {
+      throw new Error('Settings save smoke failed or echoed the synthetic cookie');
+    }
+    const savedSettings = JSON.parse(savedBody);
+    if (savedSettings.credentialsConfigured !== true) {
+      throw new Error('Settings save smoke did not configure credentials');
+    }
+
+    const fetchedResponse = await fetch(settingsUrl, {
+      headers: authorization,
+      signal: AbortSignal.timeout(1000),
+    });
+    const fetchedBody = await fetchedResponse.text();
+    if (!fetchedResponse.ok || fetchedBody.includes(syntheticCookieValue)) {
+      throw new Error('Settings fetch smoke failed or echoed the synthetic cookie');
+    }
+    const fetchedSettings = JSON.parse(fetchedBody);
+    if (fetchedSettings.credentialsConfigured !== true) {
+      throw new Error('Settings fetch smoke did not retain configured credentials');
+    }
   } finally {
     proc.kill('SIGTERM');
-    await new Promise((resolve) => {
-      if (proc.exitCode === null) {
-        proc.once('exit', resolve);
-        setTimeout(() => {
-          proc.kill('SIGKILL');
-          resolve();
-        }, 3000).unref();
-      } else {
-        resolve();
-      }
-    });
+    const forceKill = setTimeout(() => proc.kill('SIGKILL'), 3000);
+    forceKill.unref();
+    await closed;
+    clearTimeout(forceKill);
+    if (stdout.includes(syntheticCookieValue) || stderr.includes(syntheticCookieValue)) {
+      throw new Error('Extracted server output echoed the synthetic cookie');
+    }
   }
 }
 
