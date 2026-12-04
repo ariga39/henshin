@@ -158,13 +158,12 @@ export const PopulatedPage: Story = {
     />
   ),
   play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
     await expect(
-      within(canvasElement).getByRole('button', {
-        name: /Show details for Active detail selection/,
-      }),
+      await canvas.findByRole('button', { name: /Show details for Active detail selection/ }),
     ).toHaveAttribute('aria-pressed', 'true');
     await expect(
-      within(canvasElement).getByRole('checkbox', { name: 'Select Selected for batch lookup' }),
+      await canvas.findByRole('checkbox', { name: 'Select Selected for batch lookup' }),
     ).toBeChecked();
   },
 };
@@ -172,8 +171,9 @@ export const PopulatedPage: Story = {
 export const FirstPage: Story = {
   render: () => <ResultsStory request={listRequest('normal', 108)} />,
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByText('Showing 1–100 of 108')).toBeVisible();
-    await expect(within(canvasElement).getByRole('button', { name: 'Previous' })).toBeDisabled();
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('Showing 1–100 of 108')).toBeVisible();
+    await expect(await canvas.findByRole('button', { name: 'Previous' })).toBeDisabled();
   },
 };
 export const MiddlePage: Story = {
@@ -184,8 +184,10 @@ export const MiddlePage: Story = {
     />
   ),
   play: async ({ canvasElement }) => {
-    await expect(within(canvasElement).getByRole('button', { name: 'Previous' })).toBeEnabled();
-    await expect(within(canvasElement).getByRole('button', { name: 'Next' })).toBeEnabled();
+    const canvas = within(canvasElement);
+    await expect(await canvas.findByText('Showing 101–200 of 250')).toBeVisible();
+    await expect(await canvas.findByRole('button', { name: 'Previous' })).toBeEnabled();
+    await expect(await canvas.findByRole('button', { name: 'Next' })).toBeEnabled();
   },
 };
 export const LastPage: Story = {
@@ -197,12 +199,12 @@ export const LastPage: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByText('Showing 101–108 of 108')).toBeVisible();
-    await expect(canvas.getByRole('button', { name: 'Next' })).toBeDisabled();
-    await userEvent.click(canvas.getByRole('button', { name: 'Previous' }));
-    await expect(canvas.getByText('Showing 1–100 of 108')).toBeVisible();
-    await userEvent.click(canvas.getByRole('button', { name: 'Next' }));
-    await expect(canvas.getByText('Showing 101–108 of 108')).toBeVisible();
+    await expect(await canvas.findByText('Showing 101–108 of 108')).toBeVisible();
+    await expect(await canvas.findByRole('button', { name: 'Next' })).toBeDisabled();
+    await userEvent.click(await canvas.findByRole('button', { name: 'Previous' }));
+    await expect(await canvas.findByText('Showing 1–100 of 108')).toBeVisible();
+    await userEvent.click(await canvas.findByRole('button', { name: 'Next' }));
+    await expect(await canvas.findByText('Showing 101–108 of 108')).toBeVisible();
   },
 };
 export const Loading: Story = { render: () => <ResultsStory request={listRequest('loading')} /> };

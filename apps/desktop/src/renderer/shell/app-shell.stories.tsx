@@ -62,5 +62,16 @@ export const NarrowNavigation: Story = {
       <ShellStory {...args} />
     </div>
   ),
-  globals: { viewport: { value: '420-900' } },
+  parameters: {
+    viewport: {
+      options: {
+        narrowNavigation: {
+          name: 'Narrow navigation (420 × 900)',
+          styles: { width: '420px', height: '900px' },
+          type: 'mobile',
+        },
+      },
+    },
+  },
+  globals: { viewport: { value: 'narrowNavigation' } },
 };
