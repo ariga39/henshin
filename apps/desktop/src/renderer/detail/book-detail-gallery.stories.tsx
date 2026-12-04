@@ -7,6 +7,8 @@ import type { LibraryEntry } from '../api/queries.js';
 import { defaultLibrarySearch } from '../library/library-search.js';
 import { AppStoryProvider } from '../story-harness.js';
 import type { StoryStore } from '../story-harness.js';
+import type { StoryRequestHandler } from '../api/story-bridge.js';
+import { ehDefaults } from '../settings/eh-settings-state.js';
 
 const book: LibraryEntry = {
   id: 'book-1',
@@ -29,6 +31,12 @@ const version = {
   ehDisplayTitle: 'Sample Gallery',
 };
 const origin = 'http://storybook.invalid';
+const request: StoryRequestHandler = async (path, method) => {
+  if (path === '/api/settings/eh' && method === 'GET') {
+    return { ...ehDefaults, credentialsConfigured: false };
+  }
+  throw new Error(`Unexpected story request: ${method} ${path}`);
+};
 const initializeStore = (store: StoryStore) => {
   activateBookSelection(store, origin, book.id);
   activateBookVersion(store, origin, book.id, version.versionId);
@@ -70,7 +78,7 @@ const meta = {
   },
   decorators: [
     (Story) => (
-      <AppStoryProvider initialStore={initializeStore}>
+      <AppStoryProvider request={request} initialStore={initializeStore}>
         <Story />
       </AppStoryProvider>
     ),
