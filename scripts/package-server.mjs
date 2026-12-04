@@ -194,9 +194,9 @@ async function smoke(executable, cwd) {
     forceKill.unref();
     await closed;
     clearTimeout(forceKill);
-    if (stdout.includes(syntheticCookieValue) || stderr.includes(syntheticCookieValue)) {
-      throw new Error('Extracted server output echoed the synthetic cookie');
-    }
+  }
+  if (stdout.includes(syntheticCookieValue) || stderr.includes(syntheticCookieValue)) {
+    throw new Error('Extracted server output echoed the synthetic cookie');
   }
 }
 
