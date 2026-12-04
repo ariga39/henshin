@@ -10,6 +10,7 @@ import {
 import { shellStore } from './shell/server-origin-state.js';
 import { connectionDraftAtom } from './settings/connection-settings-state.js';
 import { noticeAtom, errorAtom } from './shell/shell-state.js';
+import { readerSettingsDraftAtom } from './settings/reader-settings-state.js';
 import { createStoryBridge, installStoryBridge } from './api/story-bridge.js';
 import type { StoryRequestHandler } from './api/story-bridge.js';
 import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
@@ -70,6 +71,7 @@ export function AppStoryProvider({
     notice: shellStore.get(noticeAtom),
     error: shellStore.get(errorAtom),
     connectionDraft: shellStore.get(connectionDraftAtom),
+    readerSettingsDraft: shellStore.get(readerSettingsDraftAtom),
   }));
   const [requests, setRequests] = useState<Array<StoryRequestRecord>>([]);
 
@@ -86,6 +88,7 @@ export function AppStoryProvider({
         savePending: false,
       },
     );
+    shellStore.set(readerSettingsDraftAtom, null);
     const uninstallBridge = installStoryBridge(
       createStoryBridge(
         request,
@@ -100,6 +103,7 @@ export function AppStoryProvider({
       shellStore.set(noticeAtom, previousShellState.notice);
       shellStore.set(errorAtom, previousShellState.error);
       shellStore.set(connectionDraftAtom, previousShellState.connectionDraft);
+      shellStore.set(readerSettingsDraftAtom, previousShellState.readerSettingsDraft);
     };
   }, [desktopMethods, previousShellState, request, shellState]);
 

@@ -30,6 +30,7 @@ export function BookDetail({
   onFilterTag,
   getSearch,
   setOffset,
+  resolveCoverUrl = coverUrl,
 }: {
   serverOrigin: string;
   connected: boolean;
@@ -41,6 +42,7 @@ export function BookDetail({
   onFilterTag: (tag: string) => void;
   getSearch: () => LibrarySearch;
   setOffset: (offset: number) => void;
+  resolveCoverUrl?: (key: string) => string;
 }) {
   const panelHasBeenOpened = useRef(false);
   const previousEntryId = useRef(selectedEntryId);
@@ -88,6 +90,7 @@ export function BookDetail({
           onFilterTag={onFilterTag}
           getSearch={getSearch}
           setOffset={setOffset}
+          resolveCoverUrl={resolveCoverUrl}
           claimInitialCloseFocus={claimInitialCloseFocus}
           resetOpenFocus={resetOpenFocus}
         />
@@ -107,6 +110,7 @@ function SelectedBookDetail({
   onFilterTag,
   getSearch,
   setOffset,
+  resolveCoverUrl,
   claimInitialCloseFocus,
   resetOpenFocus,
 }: {
@@ -120,6 +124,7 @@ function SelectedBookDetail({
   onFilterTag: (tag: string) => void;
   getSearch: () => LibrarySearch;
   setOffset: (offset: number) => void;
+  resolveCoverUrl: (key: string) => string;
   claimInitialCloseFocus: () => boolean;
   resetOpenFocus: () => void;
 }) {
@@ -145,7 +150,7 @@ function SelectedBookDetail({
     }
   }, [book, selectedVersion, serverOrigin, store, versionId]);
 
-  const cover = selectedVersion?.coverKey ? coverUrl(selectedVersion.coverKey) : undefined;
+  const cover = selectedVersion?.coverKey ? resolveCoverUrl(selectedVersion.coverKey) : undefined;
 
   return (
     <Dialog.Content

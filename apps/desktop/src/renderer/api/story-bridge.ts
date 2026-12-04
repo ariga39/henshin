@@ -11,8 +11,8 @@ import type { EhJob } from './eh-jobs.js';
 import type { GalleryLookupResult } from './gallery.js';
 
 export type StoryResponse =
+  | LibraryEntry
   | { entries: Array<LibraryEntry | LibraryListEntry>; total?: number }
-  | { entry: LibraryEntry }
   | { tags: Array<string> }
   | { job: EhJob | null }
   | { roots: Array<Root> }

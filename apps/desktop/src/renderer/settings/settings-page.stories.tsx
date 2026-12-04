@@ -15,6 +15,9 @@ import { RootMappings } from './root-mappings.js';
 import type { DesktopConfigView, ReaderProfile } from '../../shared/ipc.js';
 import { AppStoryProvider } from '../story-harness.js';
 import type { StoryStore } from '../story-harness.js';
+import { SettingsPage } from './settings-page.js';
+import { ServerOriginStateProvider } from '../shell/server-origin-state.js';
+import { readerSettingsDraftAtom } from './reader-settings-state.js';
 
 const origin = 'http://settings-story.local';
 const sampleReader: ReaderProfile = {
@@ -61,7 +64,8 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
       scenario === 'Gallery preferences disconnected' ||
       scenario === 'Gallery preferences malformed URL' ||
       scenario === 'Mapping disconnected' ||
-      scenario === 'Mapping malformed URL'
+      scenario === 'Mapping malformed URL' ||
+      scenario === 'Full settings page disconnected'
         ? { ...sampleConfig, connection: inactiveConnection }
         : sampleConfig;
 
@@ -74,6 +78,7 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
         savePending: false,
       });
       store.set(ehDraftAtom, {});
+      store.set(readerSettingsDraftAtom, null);
     };
     const request: StoryRequestHandler = async (path, method) => {
       if (path === '/api/roots' && method === 'GET') {
@@ -111,6 +116,14 @@ function SettingsScenario({ children, scenario }: PropsWithChildren<{ scenario: 
     >
       {children}
     </AppStoryProvider>
+  );
+}
+
+function FullSettingsPage({ connected }: { connected: boolean }) {
+  return (
+    <ServerOriginStateProvider>
+      <SettingsPage serverOrigin={connected ? origin : ''} connected={connected} />
+    </ServerOriginStateProvider>
   );
 }
 
@@ -190,7 +203,7 @@ export const Reader: Story = {
   ),
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    const mode = canvas.getByRole('combobox', { name: 'Mode' });
+    const mode = await canvas.findByRole('combobox', { name: 'Mode' });
     await expect(mode).toHaveTextContent('Executable');
     await userEvent.click(mode);
     await userEvent.click(
@@ -249,4 +262,19 @@ export const MappingMalformedURL: Story = {
       <RootMappings />
     </div>
   ),
+};
+export const FullSettingsPageConnected: Story = {
+  name: 'Full settings page connected',
+  render: () => <FullSettingsPage connected />,
+  globals: { viewport: { value: 'desktopWide' } },
+};
+export const FullSettingsPageDisconnected: Story = {
+  name: 'Full settings page disconnected',
+  render: () => <FullSettingsPage connected={false} />,
+  globals: { viewport: { value: 'desktopWide' } },
+};
+export const FullSettingsPageNarrow: Story = {
+  name: 'Full settings page narrow',
+  render: () => <FullSettingsPage connected />,
+  globals: { viewport: { value: 'drawerNarrow' } },
 };

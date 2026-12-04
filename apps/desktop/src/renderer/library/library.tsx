@@ -21,12 +21,14 @@ export function LibraryPage({
   tokenConfigured,
   readers,
   search,
+  resolveCoverUrl,
 }: {
   serverOrigin: string;
   connected: boolean;
   tokenConfigured: boolean;
   readers: Array<ReaderProfile>;
   search: LibrarySearch;
+  resolveCoverUrl?: (key: string) => string;
 }) {
   const selectedEntryId = search.book ?? null;
   const store = useStore();
@@ -144,6 +146,7 @@ export function LibraryPage({
             onFilterTag={(tag) => changeSearch(addLibraryTagFilter(search, tag))}
             getSearch={() => validateLibrarySearch(router.state.location.search)}
             setOffset={setOffset}
+            resolveCoverUrl={resolveCoverUrl}
           />
         </div>
         <div className="min-w-0 lg:col-start-1 lg:row-start-1">
@@ -152,6 +155,7 @@ export function LibraryPage({
             connected={connected}
             search={search}
             onChange={changeSearch}
+            resolveCoverUrl={resolveCoverUrl}
           />
         </div>
       </div>
