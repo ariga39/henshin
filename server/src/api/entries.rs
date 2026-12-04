@@ -19,6 +19,39 @@ const ENTRY_COLUMNS: &str = concat!(
 );
 pub(super) const REPRESENTATIVE_VERSION_QUERY: &str = "SELECT id FROM versions WHERE book_id=?1 ORDER BY (status='active') DESC,created_at,id LIMIT 1";
 
+#[derive(Debug)]
+pub(super) struct EntryError {
+    status: StatusCode,
+    message: String,
+}
+
+impl EntryError {
+    fn new(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+
+    fn not_found(message: &'static str) -> Self {
+        Self::new(StatusCode::NOT_FOUND, message)
+    }
+}
+
+impl From<rusqlite::Error> for EntryError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::new(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+    }
+}
+
+impl IntoResponse for EntryError {
+    fn into_response(self) -> Response {
+        err(self.status, self.message)
+    }
+}
+
+type EntryResult<T> = Result<T, EntryError>;
+
 fn tag_filter_clause(tag: usize, exclude: bool) -> String {
     let matching_books = format!(
         "(SELECT v.book_id FROM version_tags t INDEXED BY idx_version_tags_tag JOIN versions v ON v.id=t.version_id WHERE t.tag=?{tag} UNION ALL SELECT t.book_id FROM book_tags t INDEXED BY idx_book_tags_tag WHERE t.tag=?{tag} AND t.origin='local')"
@@ -60,7 +93,7 @@ fn query_params(raw: Option<&str>) -> Vec<(String, String)> {
 pub(super) async fn list_entries(
     State(s): State<Arc<AppState>>,
     RawQuery(raw): RawQuery,
-) -> Response {
+) -> EntryResult<Response> {
     let pairs = query_params(raw.as_deref());
     let one = |name: &str| {
         pairs
@@ -71,7 +104,7 @@ pub(super) async fn list_entries(
     };
     let status = one("status").unwrap_or_else(|| "active".into());
     if status != "active" && status != "missing" {
-        return err(StatusCode::BAD_REQUEST, "invalid status");
+        return Err(EntryError::new(StatusCode::BAD_REQUEST, "invalid status"));
     }
     let sort = one("sort").unwrap_or_else(|| "added".into());
     let requested_order = one("order");
@@ -79,7 +112,10 @@ pub(super) async fn list_entries(
         .as_deref()
         .is_some_and(|order| !matches!(order, "asc" | "desc"))
     {
-        return err(StatusCode::BAD_REQUEST, "order must be asc or desc");
+        return Err(EntryError::new(
+            StatusCode::BAD_REQUEST,
+            "order must be asc or desc",
+        ));
     }
     let order_direction = requested_order.as_deref().unwrap_or(match sort.as_str() {
         "added" | "openCount" | "lastOpened" => "desc",
@@ -123,7 +159,7 @@ pub(super) async fn list_entries(
                     .to_owned()
             }
         },
-        _ => return err(StatusCode::BAD_REQUEST, "invalid sort"),
+        _ => return Err(EntryError::new(StatusCode::BAD_REQUEST, "invalid sort")),
     };
     let limit = one("limit")
         .and_then(|v| v.parse::<u32>().ok())
@@ -144,10 +180,10 @@ pub(super) async fn list_entries(
         .as_deref()
         .is_some_and(|source| !matches!(source, "auto" | "manual"))
     {
-        return err(
+        return Err(EntryError::new(
             StatusCode::BAD_REQUEST,
             "ehBindSource must be auto or manual",
-        );
+        ));
     }
     let mut include = Vec::new();
     let mut exclude = Vec::new();
@@ -157,7 +193,7 @@ pub(super) async fn list_entries(
     {
         let tag = match normalize_tag(value) {
             Ok(tag) => tag,
-            Err(e) => return err(StatusCode::BAD_REQUEST, e),
+            Err(e) => return Err(EntryError::new(StatusCode::BAD_REQUEST, e)),
         };
         let list = if key == "includeTags" {
             &mut include
@@ -176,10 +212,10 @@ pub(super) async fn list_entries(
                 "true" => true,
                 "false" => false,
                 _ => {
-                    return err(
+                    return Err(EntryError::new(
                         StatusCode::BAD_REQUEST,
                         format!("{parameter} must be true or false"),
-                    );
+                    ));
                 }
             };
             if parameter == "unbound" {
@@ -216,18 +252,15 @@ pub(super) async fn list_entries(
         clauses.push(tag_filter_clause(values.len(), true));
     }
     let where_sql = clauses.join(" AND ");
-    let conn = match s.db.lock() {
-        Ok(c) => c,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
-    };
-    let total: i64 = match conn.query_row(
+    let conn = s
+        .db
+        .lock()
+        .map_err(|_| EntryError::new(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
+    let total: i64 = conn.query_row(
         &format!("SELECT count(*) FROM entries WHERE {where_sql}"),
         params_from_iter(values.iter()),
         |r| r.get(0),
-    ) {
-        Ok(v) => v,
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
+    )?;
     let mut page_values = values.clone();
     page_values.push(SqlValue::Integer(limit as i64));
     page_values.push(SqlValue::Integer(offset as i64));
@@ -236,25 +269,23 @@ pub(super) async fn list_entries(
         page_values.len() - 1,
         page_values.len()
     );
-    let mut st = match conn.prepare(&sql) {
-        Ok(v) => v,
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
+    let mut st = conn.prepare(&sql)?;
     let rows = st.query_map(params_from_iter(page_values.iter()), entry_from_row);
-    let mut entries = match rows.and_then(|r| r.collect::<rusqlite::Result<Vec<_>>>()) {
-        Ok(v) => v,
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
-    if let Err(e) = attach_tags_batch(&conn, &mut entries) {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-    }
+    let mut entries = rows?.collect::<rusqlite::Result<Vec<_>>>()?;
+    attach_tags_batch(&conn, &mut entries)?;
     for entry in &mut entries {
         apply_eh_title_preference(&s, entry);
     }
-    Json(json!({"entries":entries,"total":total,"limit":limit,"offset":offset})).into_response()
+    Ok(
+        Json(json!({"entries":entries,"total":total,"limit":limit,"offset":offset}))
+            .into_response(),
+    )
 }
 
-pub(super) async fn list_tags(State(s): State<Arc<AppState>>, RawQuery(raw): RawQuery) -> Response {
+pub(super) async fn list_tags(
+    State(s): State<Arc<AppState>>,
+    RawQuery(raw): RawQuery,
+) -> EntryResult<Response> {
     let params = query_params(raw.as_deref());
     let q = params
         .iter()
@@ -268,63 +299,60 @@ pub(super) async fn list_tags(State(s): State<Arc<AppState>>, RawQuery(raw): Raw
         .find(|(key, _)| key == "limit")
         .and_then(|(_, value)| value.parse::<usize>().ok())
         .map(|limit| limit.clamp(1, 200));
-    let conn = match s.db.lock() {
-        Ok(c) => c,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
-    };
-    match conn.prepare("SELECT DISTINCT t.tag FROM entry_tags t WHERE t.origin IN ('eh','local') AND NOT EXISTS(SELECT 1 FROM entry_tags h WHERE h.entry_id=t.entry_id AND h.tag=t.tag AND h.origin='hidden') AND instr(t.tag,?1)>0 ORDER BY t.tag ASC LIMIT ?2").and_then(|mut st|st.query_map(rusqlite::params![q, limit.map(|limit| limit as i64).unwrap_or(-1)],|r|r.get::<_,String>(0)).and_then(|r|r.collect::<rusqlite::Result<Vec<_>>>())) {
-        Ok(tags)=>Json(json!({"tags":tags})).into_response(),Err(e)=>err(StatusCode::INTERNAL_SERVER_ERROR,e.to_string())
-    }
+    let conn = s
+        .db
+        .lock()
+        .map_err(|_| EntryError::new(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
+    let mut statement = conn.prepare("SELECT DISTINCT t.tag FROM entry_tags t WHERE t.origin IN ('eh','local') AND NOT EXISTS(SELECT 1 FROM entry_tags h WHERE h.entry_id=t.entry_id AND h.tag=t.tag AND h.origin='hidden') AND instr(t.tag,?1)>0 ORDER BY t.tag ASC LIMIT ?2")?;
+    let tags = statement
+        .query_map(
+            rusqlite::params![q, limit.map(|limit| limit as i64).unwrap_or(-1)],
+            |r| r.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(Json(json!({"tags":tags})).into_response())
 }
 
-pub(super) async fn get_entry(State(s): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
+pub(super) async fn get_entry(
+    State(s): State<Arc<AppState>>,
+    Path(id): Path<String>,
+) -> EntryResult<Response> {
     get_entry_detail_response(&s, &id)
 }
 
-fn get_entry_detail_response(s: &AppState, id: &str) -> Response {
-    let conn = match s.db.lock() {
-        Ok(c) => c,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
-    };
-    match conn.query_row(
-        &format!("SELECT {ENTRY_COLUMNS} FROM entries WHERE id=?1"),
-        [&id],
-        entry_from_row,
-    ) {
-        Ok(mut entry) => {
-            if let Err(error) = attach_tags(&conn, &mut entry) {
-                return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-            }
-            apply_eh_title_preference(s, &mut entry);
-            let mut statement = match conn.prepare(
-                "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source,v.index_error FROM versions v JOIN books b ON b.id=v.book_id WHERE b.id=?1 ORDER BY v.created_at,v.id",
-            ) {
-                Ok(statement) => statement,
-                Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-            };
-            let rows = match statement.query_map([&id], entry_from_version_row) {
-                Ok(rows) => match rows.collect::<rusqlite::Result<Vec<_>>>() {
-                    Ok(rows) => rows,
-                    Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-                },
-                Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-            };
-            let mut versions = Vec::new();
-            for (version_id, mut version) in rows {
-                if let Err(error) = attach_version_tags(&conn, &mut version, &version_id) {
-                    return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-                }
-                apply_eh_title_preference(s, &mut version);
-                versions.push(EntryWithVersionId {
-                    entry: version,
-                    version_id,
-                });
-            }
-            Json(EntryDetailResponse { entry, versions }).into_response()
-        }
-        Err(rusqlite::Error::QueryReturnedNoRows) => err(StatusCode::NOT_FOUND, "entry not found"),
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+fn get_entry_detail_response(s: &AppState, id: &str) -> EntryResult<Response> {
+    let conn = s
+        .db
+        .lock()
+        .map_err(|_| EntryError::new(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
+    let mut entry = conn
+        .query_row(
+            &format!("SELECT {ENTRY_COLUMNS} FROM entries WHERE id=?1"),
+            [&id],
+            entry_from_row,
+        )
+        .map_err(|error| match error {
+            rusqlite::Error::QueryReturnedNoRows => EntryError::not_found("entry not found"),
+            error => error.into(),
+        })?;
+    attach_tags(&conn, &mut entry)?;
+    apply_eh_title_preference(s, &mut entry);
+    let mut statement = conn.prepare(
+        "SELECT v.id,b.id,v.root_id,v.relative_path,v.status,v.title,b.custom_title,b.note,v.page_count,v.file_size,v.file_mtime,v.cover_key,v.cover_sha1,v.eh_gid,v.eh_token,v.eh_domain,v.eh_title,v.eh_title_jpn,v.eh_refreshed_at,v.eh_error,b.open_count,b.last_opened_at,b.created_at,MAX(b.updated_at,v.updated_at),v.eh_bind_source,v.index_error FROM versions v JOIN books b ON b.id=v.book_id WHERE b.id=?1 ORDER BY v.created_at,v.id",
+    )?;
+    let rows = statement
+        .query_map([&id], entry_from_version_row)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut versions = Vec::new();
+    for (version_id, mut version) in rows {
+        attach_version_tags(&conn, &mut version, &version_id)?;
+        apply_eh_title_preference(s, &mut version);
+        versions.push(EntryWithVersionId {
+            entry: version,
+            version_id,
+        });
     }
+    Ok(Json(EntryDetailResponse { entry, versions }).into_response())
 }
 
 #[derive(Serialize)]
@@ -506,32 +534,26 @@ pub(super) async fn attach_version(
     State(s): State<Arc<AppState>>,
     Path(book_id): Path<String>,
     Json(input): Json<AttachVersionInput>,
-) -> Response {
-    let mut conn = match s.db.lock() {
-        Ok(conn) => conn,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
-    };
-    let tx = match conn.transaction() {
-        Ok(tx) => tx,
-        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+) -> EntryResult<Response> {
+    let mut conn = s
+        .db
+        .lock()
+        .map_err(|_| EntryError::new(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
+    let tx = conn.transaction()?;
     let source = tx.query_row(
         "SELECT book_id FROM versions WHERE id=?1",
         [&input.version_id],
         |row| row.get::<_, String>(0),
     );
-    let source_id = match source {
-        Ok(source_id) => source_id,
-        Err(rusqlite::Error::QueryReturnedNoRows) => {
-            return err(StatusCode::NOT_FOUND, "version not found");
-        }
-        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+    let source_id = source.map_err(|error| match error {
+        rusqlite::Error::QueryReturnedNoRows => EntryError::not_found("version not found"),
+        error => error.into(),
+    })?;
     if source_id == book_id {
-        return err(
+        return Err(EntryError::new(
             StatusCode::CONFLICT,
             "version is already attached to this book",
-        );
+        ));
     }
     let target_exists = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM books WHERE id=?1)",
@@ -539,7 +561,7 @@ pub(super) async fn attach_version(
         |row| row.get::<_, bool>(0),
     );
     if !matches!(target_exists, Ok(true)) {
-        return err(StatusCode::NOT_FOUND, "target book not found");
+        return Err(EntryError::not_found("target book not found"));
     }
     let source_state = tx.query_row(
         "SELECT custom_title,note,open_count,last_opened_at FROM books WHERE id=?1",
@@ -553,57 +575,38 @@ pub(super) async fn attach_version(
             ))
         },
     );
-    let (custom_title, note, source_open_count, source_last_opened) = match source_state {
-        Ok(state) => state,
-        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    let has_personal_tags = match tx.query_row(
+    let (custom_title, note, source_open_count, source_last_opened) = source_state?;
+    let has_personal_tags = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM book_tags WHERE book_id=?1)",
         [&source_id],
         |row| row.get::<_, bool>(0),
-    ) {
-        Ok(value) => value,
-        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
-    let source_version_count = match tx.query_row(
+    )?;
+    let source_version_count = tx.query_row(
         "SELECT count(*) FROM versions WHERE book_id=?1",
         [&source_id],
         |row| row.get::<_, i64>(0),
-    ) {
-        Ok(value) => value,
-        Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
-    };
+    )?;
     if custom_title.is_some() || !note.is_empty() || has_personal_tags || source_version_count != 1
     {
-        return err(
+        return Err(EntryError::new(
             StatusCode::CONFLICT,
             "source book has personal edits or multiple versions",
-        );
+        ));
     }
-    if let Err(error) = tx.execute(
+    tx.execute(
         "UPDATE versions SET book_id=?1 WHERE id=?2 AND book_id=?3",
         params![book_id, input.version_id, source_id],
-    ) {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    if let Err(error) = tx.execute(
+    )?;
+    tx.execute(
         "UPDATE open_events SET book_id=?1 WHERE version_id=?2 AND book_id=?3",
         params![book_id, input.version_id, source_id],
-    ) {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    if let Err(error) = tx.execute(
+    )?;
+    tx.execute(
         "UPDATE books SET open_count=open_count+?1,last_opened_at=CASE WHEN ?2 IS NOT NULL AND (last_opened_at IS NULL OR last_opened_at<?2) THEN ?2 ELSE last_opened_at END,updated_at=?3 WHERE id=?4",
         params![source_open_count, source_last_opened, now(), book_id],
-    ) {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    if let Err(error) = tx.execute("DELETE FROM books WHERE id=?1", [&source_id]) {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
-    if let Err(error) = tx.commit() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
-    }
+    )?;
+    tx.execute("DELETE FROM books WHERE id=?1", [&source_id])?;
+    tx.commit()?;
     drop(conn);
     get_entry_detail_response(&s, &book_id)
 }
@@ -684,84 +687,66 @@ pub(super) async fn patch_entry(
     State(s): State<Arc<AppState>>,
     Path(id): Path<String>,
     Json(body): Json<Value>,
-) -> Response {
+) -> EntryResult<Response> {
     let patch = match EntryPatch::parse(body) {
         Ok(patch) => patch,
-        Err(error) => return err(StatusCode::BAD_REQUEST, error),
+        Err(error) => return Err(EntryError::new(StatusCode::BAD_REQUEST, error)),
     };
     if patch.is_empty() {
-        return err(StatusCode::BAD_REQUEST, "no fields to update");
+        return Err(EntryError::new(
+            StatusCode::BAD_REQUEST,
+            "no fields to update",
+        ));
     }
-    let mut conn = match s.db.lock() {
-        Ok(c) => c,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
-    };
-    let tx = match conn.transaction() {
-        Ok(v) => v,
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
+    let mut conn = s
+        .db
+        .lock()
+        .map_err(|_| EntryError::new(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
+    let tx = conn.transaction()?;
     if !matches!(
         tx.query_row("SELECT 1 FROM entries WHERE id=?1", [&id], |r| r
             .get::<_, i32>(0))
             .optional(),
         Ok(Some(_))
     ) {
-        return err(StatusCode::NOT_FOUND, "entry not found");
+        return Err(EntryError::not_found("entry not found"));
     }
     if let Some(custom_title) = patch.custom_title {
-        if let Err(e) = tx.execute(
+        tx.execute(
             "UPDATE books SET custom_title=?1 WHERE id=?2",
             params![custom_title, id],
-        ) {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-        }
+        )?;
     }
     if let Some(note) = patch.note {
-        if let Err(e) = tx.execute("UPDATE books SET note=?1 WHERE id=?2", params![note, id]) {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-        }
+        tx.execute("UPDATE books SET note=?1 WHERE id=?2", params![note, id])?;
     }
     for (origin, tags) in [("local", patch.local_tags), ("hidden", patch.hidden_tags)] {
         if let Some(tags) = tags {
-            if let Err(e) = tx.execute(
+            tx.execute(
                 "DELETE FROM book_tags WHERE book_id=?1 AND origin=?2",
                 params![id, origin],
-            ) {
-                return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-            }
+            )?;
             for tag in tags {
-                if let Err(e) = tx.execute(
+                tx.execute(
                     "INSERT INTO book_tags(book_id,tag,origin) VALUES(?1,?2,?3)",
                     params![id, tag, origin],
-                ) {
-                    return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-                }
+                )?;
             }
         }
     }
-    if let Err(e) = tx.execute(
+    tx.execute(
         "UPDATE books SET updated_at=?1 WHERE id=?2",
         params![now(), id],
-    ) {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-    }
-    if let Err(e) = tx.commit() {
-        return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-    }
-    match conn.query_row(
+    )?;
+    tx.commit()?;
+    let mut entry = conn.query_row(
         &format!("SELECT {ENTRY_COLUMNS} FROM entries WHERE id=?1"),
         [id],
         entry_from_row,
-    ) {
-        Ok(mut entry) => match attach_tags(&conn, &mut entry) {
-            Ok(()) => {
-                apply_eh_title_preference(&s, &mut entry);
-                Json(entry).into_response()
-            }
-            Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-        },
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    )?;
+    attach_tags(&conn, &mut entry)?;
+    apply_eh_title_preference(&s, &mut entry);
+    Ok(Json(entry).into_response())
 }
 
 #[derive(Debug, Default)]
@@ -942,15 +927,12 @@ pub(super) async fn open_entry(
     State(s): State<Arc<AppState>>,
     Path(id): Path<String>,
     Json(input): Json<OpenInput>,
-) -> Response {
-    let mut conn = match s.db.lock() {
-        Ok(c) => c,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"),
-    };
-    let tx = match conn.transaction() {
-        Ok(t) => t,
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
+) -> EntryResult<Response> {
+    let mut conn = s
+        .db
+        .lock()
+        .map_err(|_| EntryError::new(StatusCode::INTERNAL_SERVER_ERROR, "database unavailable"))?;
+    let tx = conn.transaction()?;
     let version_id = match input.version_id {
         Some(version_id) => version_id,
         None => match tx.query_row(REPRESENTATIVE_VERSION_QUERY, [&id], |row| {
@@ -958,9 +940,9 @@ pub(super) async fn open_entry(
         }) {
             Ok(version_id) => version_id,
             Err(rusqlite::Error::QueryReturnedNoRows) => {
-                return err(StatusCode::NOT_FOUND, "entry not found");
+                return Err(EntryError::not_found("entry not found"));
             }
-            Err(error) => return err(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+            Err(error) => return Err(error.into()),
         },
     };
     let belongs = tx.query_row(
@@ -969,17 +951,14 @@ pub(super) async fn open_entry(
         |row| row.get::<_, bool>(0),
     );
     if !matches!(belongs, Ok(true)) {
-        return err(StatusCode::NOT_FOUND, "version not found for this entry");
+        return Err(EntryError::not_found("version not found for this entry"));
     }
-    let inserted = match tx.execute(
+    let inserted = tx.execute(
         "INSERT OR IGNORE INTO open_events(id,book_id,version_id,opened_at) VALUES(?1,?2,?3,?4)",
         params![input.event_id, id, version_id, input.opened_at],
-    ) {
-        Ok(n) => n,
-        Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
+    )?;
     if inserted > 0 {
-        if let Err(e) = tx.execute(
+        tx.execute(
             "UPDATE books SET \
              open_count=open_count+1, \
              last_opened_at=CASE \
@@ -989,11 +968,9 @@ pub(super) async fn open_entry(
              updated_at=?2 \
              WHERE id=?3",
             params![input.opened_at, now(), id],
-        ) {
-            return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-        }
+        )?;
     }
-    match tx.query_row(
+    let stats = tx.query_row(
         "SELECT open_count,last_opened_at FROM entries WHERE id=?1",
         [id],
         |row| {
@@ -1002,16 +979,9 @@ pub(super) async fn open_entry(
                 last_opened_at: row.get(1)?,
             })
         },
-    ) {
-        Ok(v) => {
-            if let Err(e) = tx.commit() {
-                err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
-            } else {
-                Json(v).into_response()
-            }
-        }
-        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    }
+    )?;
+    tx.commit()?;
+    Ok(Json(stats).into_response())
 }
 
 pub(super) enum EntryValueError {
@@ -1288,7 +1258,9 @@ mod tests {
             .execute_batch("DROP TABLE version_tags")
             .unwrap();
 
-        let tag_error = get_entry_detail_response(&state, "entry");
+        let tag_error = get_entry_detail_response(&state, "entry")
+            .unwrap_err()
+            .into_response();
         assert_eq!(tag_error.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }
