@@ -19,8 +19,12 @@ const restoredSearch: LibrarySearch = {
   offset: 60,
   ehBindSource: 'auto',
 };
-function SearchFiltersStory() {
-  const [search, setSearch] = useState<LibrarySearch>({ ...defaultLibrarySearch, offset: 30 });
+function SearchFiltersStory({
+  initialSearch = { ...defaultLibrarySearch, offset: 30 },
+}: {
+  initialSearch?: LibrarySearch;
+}) {
+  const [search, setSearch] = useState<LibrarySearch>(initialSearch);
   const [locationKey, setLocationKey] = useState('initial-location');
   const [historyTraversalKey, setHistoryTraversalKey] = useState<string>();
   return (
@@ -63,6 +67,9 @@ const tagFilterRequest: StoryRequestHandler = async (path) => {
     if (query === 'error') {
       throw new Error('Suggestion request failed');
     }
+    if (query === 'slow') {
+      return new Promise(() => {});
+    }
     const tags = ['artist:alice', 'artist:alicia', 'language:japanese', 'language:中文'];
     return { tags: tags.filter((tag) => tag.includes(query)).slice(0, 50) };
   }
@@ -87,27 +94,74 @@ export const EmptyInputDoesNotFetchTags: Story = {
   },
 };
 
-export const SuggestionPopoverUsesThemeTokens: Story = {
+export const EmptyInputPopoverPrompt: Story = {
   play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement);
-    const input = canvas.getByRole('combobox', { name: 'Filter by tag' });
-    await userEvent.type(input, 'artist:ali');
-    const listbox = await within(document.body).findByRole('listbox', { name: 'Tag suggestions' });
-    await within(listbox).findByRole('option', { name: 'artist:alice' });
-
-    await expect(input).toHaveAttribute('aria-expanded', 'true');
-    await expect(listbox).toBeVisible();
-    await expect(getComputedStyle(listbox).backgroundColor).toBe('rgb(255, 255, 255)');
-    await expect(getComputedStyle(listbox).color).toBe('rgb(35, 33, 31)');
-    await expect(getComputedStyle(listbox).borderTopColor).toBe('rgb(216, 212, 205)');
-
-    await userEvent.keyboard('{ArrowDown}{Enter}');
-    await expect(input).toHaveValue('');
-    await expect(
-      within(document.body).queryByRole('listbox', { name: 'Tag suggestions' }),
-    ).not.toBeInTheDocument();
+    await userEvent.click(within(canvasElement).getByRole('combobox', { name: 'Filter by tag' }));
+    await expect(await within(document.body).findByText('Type to search tags')).toBeVisible();
   },
 };
+
+export const ParentOwnedTagChips: Story = {
+  args: { initialSearch: restoredSearch },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByRole('button', { name: '＋ artist:alice ×' })).toBeVisible();
+    await expect(canvas.getByRole('button', { name: '− language:japanese ×' })).toBeVisible();
+  },
+};
+
+export const SuggestionPopoverLoading: Story = {
+  play: async ({ canvasElement }) => {
+    const input = within(canvasElement).getByRole('combobox', { name: 'Filter by tag' });
+    await userEvent.type(input, 'slow');
+    await expect(within(document.body).getByText('Searching tags…')).toBeVisible();
+  },
+};
+
+export const SuggestionPopoverEmpty: Story = {
+  play: async ({ canvasElement }) => {
+    const input = within(canvasElement).getByRole('combobox', { name: 'Filter by tag' });
+    await userEvent.type(input, 'zzzz');
+    await expect(await within(document.body).findByText('No matching tags')).toBeVisible();
+  },
+};
+
+export const SuggestionPopoverError: Story = {
+  play: async ({ canvasElement }) => {
+    const input = within(canvasElement).getByRole('combobox', { name: 'Filter by tag' });
+    await userEvent.type(input, 'error');
+    await expect(
+      await within(document.body).findByText(
+        'Could not load suggestions. Your typed tag can still be added.',
+      ),
+    ).toBeVisible();
+  },
+};
+
+const keyboardHighlightPlay = async ({
+  canvasElement,
+}: Parameters<NonNullable<Story['play']>>[0]) => {
+  const canvas = within(canvasElement);
+  const input = canvas.getByRole('combobox', { name: 'Filter by tag' });
+  await userEvent.type(input, 'artist:ali');
+  const listbox = await within(document.body).findByRole('listbox', { name: 'Tag suggestions' });
+  await within(listbox).findByRole('option', { name: 'artist:alice' });
+
+  await expect(input).toHaveAttribute('aria-expanded', 'true');
+  await expect(listbox).toBeVisible();
+  await expect(getComputedStyle(listbox).backgroundColor).toBe('rgb(255, 255, 255)');
+  await expect(getComputedStyle(listbox).color).toBe('rgb(35, 33, 31)');
+  await expect(getComputedStyle(listbox).borderTopColor).toBe('rgb(216, 212, 205)');
+
+  await userEvent.keyboard('{ArrowDown}');
+  await expect(within(listbox).getByRole('option', { name: 'artist:alice' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+};
+
+export const SuggestionPopoverUsesThemeTokens: Story = { play: keyboardHighlightPlay };
+export const SuggestionPopoverKeyboardHighlight: Story = { play: keyboardHighlightPlay };
 
 export const SelectFiltersUpdateAndRestoreValues: Story = {
   play: async ({ canvasElement }) => {

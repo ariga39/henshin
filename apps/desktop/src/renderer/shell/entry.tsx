@@ -18,6 +18,7 @@ import {
 } from '@tanstack/react-router';
 import { errorAtom } from './shell-state.js';
 import { ShellFeedback } from './shell-feedback.js';
+import { AppShell, appViews } from './app-shell.js';
 import { ServerOriginStateProvider, shellStore } from './server-origin-state.js';
 import { serverOriginFromUrl } from './server-origin-store.js';
 import { bookDetailDirtyAtom, selectedEntryIdAtom } from '../detail/book-detail-state.js';
@@ -63,17 +64,12 @@ const queryClient = new QueryClient({
     mutations: { retry: false },
   },
 });
-const views = [
-  { label: 'Library', path: '/library', routePath: 'library' },
-  { label: 'Roots & Scans', path: '/roots', routePath: 'roots' },
-  { label: 'Settings', path: '/settings', routePath: 'settings' },
-] as const;
-
 function App() {
   const router = useRouter();
   const location = useRouterState({ select: (state) => state.location });
   const pathname = location.pathname;
-  const tab = views.find(({ path }) => path === pathname)?.label ?? 'Library';
+  const currentView = appViews.find(({ path }) => path === pathname) ?? appViews[0];
+  const tab = currentView.label;
   const setError = useSetAtom(errorAtom);
   const config = useAtomValue(desktopConfigAtom);
   const setConfig = useSetAtom(desktopConfigAtom);
@@ -109,7 +105,7 @@ function App() {
     tokenConfigured: Boolean(config.connection.tokenConfigured),
     readers: config.readers,
   };
-  const navigateToTab = (nextPath: (typeof views)[number]['path']) => {
+  const navigateToTab = (nextPath: (typeof appViews)[number]['path']) => {
     if (nextPath === '/library') {
       void router.navigate({ to: nextPath, search: lastLibrarySearch.current });
     } else {
@@ -143,24 +139,7 @@ function App() {
 
   return (
     <ServerConnectionContext.Provider value={connection}>
-      <div className="mx-auto max-w-[1440px] px-8 py-6 [@media(max-width:720px)]:p-4">
-        <header className="flex items-center justify-between border-b border-border pb-4">
-          <div className="text-[21px] font-bold tracking-[-.04em]">Henshin</div>
-          <nav className="flex gap-2">
-            {views.map(({ label, path }) => (
-              <button
-                type="button"
-                key={label}
-                aria-current={tab === label ? 'page' : undefined}
-                className={`cursor-pointer rounded-lg border border-transparent px-3 py-2 text-base font-normal leading-normal [font-family:inherit] focus-visible:outline-2 focus-visible:outline-ring ${tab === label ? 'bg-accent text-accent-foreground' : 'bg-transparent text-muted-foreground'}`}
-                onClick={() => navigateToTab(path)}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
-        </header>
-
+      <AppShell activeTab={tab} onSelectTab={(view) => navigateToTab(view.path)}>
         <ServerOriginStateProvider key={serverOrigin}>
           <DirtyDraftUnloadGuard />
           <ServerOriginFeedback />
@@ -175,7 +154,7 @@ function App() {
           />
           <Outlet />
         </ServerOriginStateProvider>
-      </div>
+      </AppShell>
     </ServerConnectionContext.Provider>
   );
 }
@@ -188,18 +167,18 @@ if (!root) {
 const rootRoute = createRootRoute({ component: App });
 const libraryRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: views[0].routePath,
+  path: appViews[0].routePath,
   validateSearch: validateLibrarySearch,
   component: LibraryRoute,
 });
 const rootsRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: views[1].routePath,
+  path: appViews[1].routePath,
   component: RootsScansRoute,
 });
 const settingsRoute = createRoute({
   getParentRoute: () => rootRoute,
-  path: views[2].routePath,
+  path: appViews[2].routePath,
   component: SettingsRoute,
 });
 const indexRoute = createRoute({

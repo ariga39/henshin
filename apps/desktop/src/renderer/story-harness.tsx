@@ -16,12 +16,12 @@ import type { DesktopBridge, DesktopConfigView } from '../shared/ipc.js';
 
 export type StoryStore = ReturnType<typeof createStore>;
 
-export function createStoryQueryClient(): QueryClient {
+export function createStoryQueryClient(staleTime = Infinity): QueryClient {
   return new QueryClient({
     defaultOptions: {
       queries: {
         retry: false,
-        staleTime: Infinity,
+        staleTime,
         refetchOnMount: false,
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
@@ -50,13 +50,15 @@ export function AppStoryProvider({
   initialStore,
   shellState,
   desktopMethods,
+  staleTime,
 }: PropsWithChildren<{
   request?: StoryRequestHandler;
   initialStore?: (store: StoryStore) => void;
   shellState?: ShellStoryState;
   desktopMethods?: Partial<Omit<DesktopBridge, 'request'>>;
+  staleTime?: number;
 }>) {
-  const [queryClient] = useState(createStoryQueryClient);
+  const [queryClient] = useState(() => createStoryQueryClient(staleTime));
   const [store] = useState(() => {
     const nextStore = createStore();
     initialStore?.(nextStore);
