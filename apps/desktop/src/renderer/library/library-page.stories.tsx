@@ -76,11 +76,17 @@ const request: StoryRequestHandler = async (path, method) => {
   if (method === 'GET' && path.startsWith('/api/entries?')) {
     return { entries, total: entries.length };
   }
+  if (method === 'GET' && path === '/api/roots') {
+    return {
+      roots: [{ id: 'comics', label: 'Comics', serverPath: '/srv/comics', exclusions: [] }],
+    };
+  }
   if (method === 'GET' && path.startsWith('/api/entries/')) {
     const entryId = path.slice('/api/entries/'.length);
     const entry = entries.find((item) => item.id === entryId);
     if (entry) {
-      return entry;
+      const version = { ...entry, versionId: entry.id };
+      return { ...version, versions: [version] };
     }
   }
   if (method === 'GET' && path === '/api/eh/jobs') {

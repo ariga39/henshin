@@ -39,7 +39,6 @@ const firstVersion: LibraryEntry = {
 };
 const secondVersion: LibraryEntry = {
   ...firstVersion,
-  id: 'lantern-volume-two',
   versionId: 'version-lantern-two',
   relativePath: 'Fantasy/The Lantern Archive - bonus.zip',
   title: 'The Lantern Archive · bonus edition',
@@ -51,14 +50,17 @@ const secondVersion: LibraryEntry = {
   ehBindSource: null,
 };
 const book: LibraryEntry = { ...firstVersion, versions: [firstVersion, secondVersion] };
-const singleVersionBook: LibraryEntry = {
+const singleVersionVersion: LibraryEntry = {
   ...firstVersion,
   customTitle: undefined,
-  ehTitle: 'The Lantern Archive',
   note: undefined,
   localTags: [],
   hiddenTags: [],
-  versions: [firstVersion],
+};
+const singleVersionBook: LibraryEntry = {
+  ...singleVersionVersion,
+  ehTitle: 'The Lantern Archive',
+  versions: [singleVersionVersion],
 };
 const readers = [
   {
