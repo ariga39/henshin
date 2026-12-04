@@ -157,11 +157,13 @@ export function LibraryResults({
   connected,
   search,
   onChange,
+  resolveCoverUrl,
 }: {
   serverOrigin: string;
   connected: boolean;
   search: LibrarySearch;
   onChange: (next: Partial<LibrarySearch>) => void;
+  resolveCoverUrl?: (key: string) => string;
 }) {
   const store = useStore();
   const [selectedIds, setSelectedIds] = useAtom(batchSelectedIdsAtom);
@@ -223,6 +225,7 @@ export function LibraryResults({
             <LibraryBookCard
               key={entry.id}
               entry={entry}
+              coverSrc={entry.coverKey ? resolveCoverUrl?.(entry.coverKey) : undefined}
               selected={selectedIds.includes(entry.id)}
               active={search.book === entry.id}
               disabled={batchBusy || entriesQuery.isPlaceholderData}
