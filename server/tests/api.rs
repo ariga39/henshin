@@ -17,10 +17,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, UNIX_EPOCH},
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
-};
+use tokio::net::TcpListener;
 use tower::ServiceExt;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 fn first_page_sha1(path: &std::path::Path) -> String {
@@ -206,6 +203,68 @@ fn unexpected_mock_request(reason: &'static str) -> Response<Body> {
         .unwrap()
 }
 
+struct PendingEhRequest {
+    request: Request<Body>,
+    reply: tokio::sync::oneshot::Sender<Response<Body>>,
+    arrived: std::time::Instant,
+}
+
+async fn serve_mock_eh(
+    State(requests): State<tokio::sync::mpsc::UnboundedSender<PendingEhRequest>>,
+    request: Request<Body>,
+) -> Response<Body> {
+    let arrived = std::time::Instant::now();
+    let (reply, response) = tokio::sync::oneshot::channel();
+    if requests
+        .send(PendingEhRequest {
+            request,
+            reply,
+            arrived,
+        })
+        .is_err()
+    {
+        return unexpected_mock_request("test fixture stopped receiving requests");
+    }
+    response
+        .await
+        .unwrap_or_else(|_| unexpected_mock_request("test did not release response"))
+}
+
+async fn mock_eh_fixture() -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<PendingEhRequest>,
+) {
+    let (requests, receiver) = tokio::sync::mpsc::unbounded_channel();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let methods = get(serve_mock_eh).post(serve_mock_eh);
+    let app = Router::new()
+        .route("/", methods.clone())
+        .route("/{*path}", methods)
+        .with_state(requests);
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    (format!("http://{address}"), receiver)
+}
+
+async fn next_mock_eh_request(
+    requests: &mut tokio::sync::mpsc::UnboundedReceiver<PendingEhRequest>,
+) -> PendingEhRequest {
+    tokio::time::timeout(Duration::from_secs(5), requests.recv())
+        .await
+        .expect("timed out waiting for E-Hentai request")
+        .expect("E-Hentai fixture stopped receiving requests")
+}
+
+fn eh_response(content_type: &'static str, body: impl Into<Body>) -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .body(body.into())
+        .unwrap()
+}
+
 async fn mock_eh(responses: Vec<String>) -> (String, Arc<Mutex<Vec<String>>>) {
     let requests = Arc::new(Mutex::new(Vec::new()));
     let state = Arc::new(EhResponseQueue {
@@ -357,37 +416,6 @@ async fn mock_auto_lookup_with_html(
         axum::serve(listener, app).await.unwrap();
     });
     (format!("http://{address}"), requests)
-}
-
-async fn read_mock_request(stream: &mut tokio::net::TcpStream) -> String {
-    let mut request = Vec::new();
-    let mut chunk = [0; 2048];
-    loop {
-        let count = stream.read(&mut chunk).await.unwrap();
-        if count == 0 {
-            break;
-        }
-        request.extend_from_slice(&chunk[..count]);
-        let Some(end) = request
-            .windows(4)
-            .position(|window| window == b"\r\n\r\n")
-            .map(|position| position + 4)
-        else {
-            continue;
-        };
-        let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
-        let length = headers
-            .lines()
-            .find_map(|line| {
-                line.strip_prefix("content-length: ")
-                    .and_then(|value| value.trim().parse::<usize>().ok())
-            })
-            .unwrap_or(0);
-        if request.len() >= end + length {
-            break;
-        }
-    }
-    String::from_utf8_lossy(&request).into_owned()
 }
 
 async fn post_open(app: Router, body: &str) -> (StatusCode, Value) {
@@ -543,69 +571,7 @@ async fn batch_tags_use_books_for_representatives_and_preserve_list_results() {
 
 #[tokio::test]
 async fn batch_waits_after_each_completed_book_even_when_metadata_fails() {
-    use tokio::net::TcpListener;
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let mock = tokio::spawn(async move {
-        let mut previous_complete = None;
-        let mut next_start_delay = None;
-        for index in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let request_started = std::time::Instant::now();
-            if let Some(completed) = previous_complete {
-                next_start_delay = Some(request_started.duration_since(completed));
-            }
-            let mut request = Vec::new();
-            let mut chunk = [0; 2048];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                if let Some(end) = request
-                    .windows(4)
-                    .position(|window| window == b"\r\n\r\n")
-                    .map(|pos| pos + 4)
-                {
-                    let header = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
-                    let length = header
-                        .lines()
-                        .find_map(|line| {
-                            line.strip_prefix("content-length: ")
-                                .and_then(|v| v.trim().parse::<usize>().ok())
-                        })
-                        .unwrap_or(0);
-                    if request.len() >= end + length {
-                        break;
-                    }
-                }
-            }
-            let body = if index == 0 {
-                r#"{"error":"fictional upstream error"}"#.to_owned()
-            } else {
-                let raw = String::from_utf8_lossy(&request);
-                let body_at = raw.find("\r\n\r\n").unwrap() + 4;
-                let input: Value = serde_json::from_str(&raw[body_at..]).unwrap();
-                let item = &input["gidlist"][0];
-                format!(
-                    r#"{{"gmetadata":[{{"gid":{},"token":"{}","title":"Book"}}]}}"#,
-                    item[0],
-                    item[1].as_str().unwrap()
-                )
-            };
-            if index == 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-            }
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            previous_complete = Some(std::time::Instant::now());
-        }
-        next_start_delay.unwrap()
-    });
+    let (base, mut requests) = mock_eh_fixture().await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -629,6 +595,40 @@ async fn batch_waits_after_each_completed_book_even_when_metadata_fails() {
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let job_id = result["job"]["id"].as_str().unwrap();
+    let first = next_mock_eh_request(&mut requests).await;
+    assert_eq!(first.request.method(), Method::POST);
+    let first_body = to_bytes(first.request.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&first_body).unwrap()["gidlist"][0][0],
+        1
+    );
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let response_released = std::time::Instant::now();
+    first
+        .reply
+        .send(eh_response(
+            "application/json",
+            r#"{"error":"fictional upstream error"}"#,
+        ))
+        .unwrap();
+    let second = next_mock_eh_request(&mut requests).await;
+    assert_eq!(second.request.method(), Method::POST);
+    assert!(second.arrived.duration_since(response_released) >= Duration::from_millis(900));
+    let second_body = to_bytes(second.request.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let second_input: Value = serde_json::from_slice(&second_body).unwrap();
+    assert_eq!(second_input["gidlist"][0][0], 2);
+    let pair = &second_input["gidlist"][0];
+    second
+        .reply
+        .send(eh_response(
+            "application/json",
+            json!({"gmetadata":[{"gid":pair[0],"token":pair[1],"title":"Book"}]}).to_string(),
+        ))
+        .unwrap();
     let job = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
@@ -645,7 +645,6 @@ async fn batch_waits_after_each_completed_book_even_when_metadata_fails() {
     assert_eq!(job["processed"], 2);
     assert_eq!(job["results"][0]["kind"], "failed");
     assert_eq!(job["results"][1]["kind"], "refreshed");
-    assert!(mock.await.unwrap() >= std::time::Duration::from_millis(900));
 }
 
 #[tokio::test]
@@ -2777,64 +2776,7 @@ async fn lookup_job_stops_after_explicit_rate_block_and_keeps_original_title() {
 
 #[tokio::test]
 async fn cancelling_during_request_does_not_shorten_the_next_jobs_interval() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let (first_started_tx, first_started_rx) = tokio::sync::oneshot::channel();
-    let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
-    let mock = tokio::spawn(async move {
-        let mut first_started_tx = Some(first_started_tx);
-        let mut release_first_rx = Some(release_first_rx);
-        let mut starts = Vec::new();
-        for index in 0..3 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            starts.push(std::time::Instant::now());
-            let mut request = Vec::new();
-            let mut chunk = [0; 2048];
-            loop {
-                let count = stream.read(&mut chunk).await.unwrap();
-                if count == 0 {
-                    break;
-                }
-                request.extend_from_slice(&chunk[..count]);
-                if let Some(end) = request
-                    .windows(4)
-                    .position(|window| window == b"\r\n\r\n")
-                    .map(|p| p + 4)
-                {
-                    let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
-                    let length = headers
-                        .lines()
-                        .find_map(|line| {
-                            line.strip_prefix("content-length: ")
-                                .and_then(|v| v.trim().parse::<usize>().ok())
-                        })
-                        .unwrap_or(0);
-                    if request.len() >= end + length {
-                        break;
-                    }
-                }
-            }
-            if index == 0 {
-                first_started_tx.take().unwrap().send(()).unwrap();
-                release_first_rx.take().unwrap().await.unwrap();
-            }
-            let raw = String::from_utf8_lossy(&request);
-            let body_at = raw.find("\r\n\r\n").unwrap() + 4;
-            let input: Value = serde_json::from_str(&raw[body_at..]).unwrap();
-            let pair = &input["gidlist"][0];
-            let body = format!(
-                r#"{{"gmetadata":[{{"gid":{},"token":"{}","title":"Updated"}}]}}"#,
-                pair[0],
-                pair[1].as_str().unwrap()
-            );
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-        }
-        starts[2].duration_since(starts[1])
-    });
+    let (base, mut requests) = mock_eh_fixture().await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -2857,7 +2799,15 @@ async fn cancelling_during_request_does_not_shorten_the_next_jobs_interval() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    first_started_rx.await.unwrap();
+    let first = next_mock_eh_request(&mut requests).await;
+    assert_eq!(first.request.method(), Method::POST);
+    let first_body = to_bytes(first.request.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&first_body).unwrap()["gidlist"][0][0],
+        1
+    );
     let first_id = first_job["job"]["id"].as_str().unwrap();
     let (status, _) = api(
         router(state.clone()),
@@ -2875,7 +2825,13 @@ async fn cancelling_during_request_does_not_shorten_the_next_jobs_interval() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    release_first_tx.send(()).unwrap();
+    first
+        .reply
+        .send(eh_response(
+            "application/json",
+            r#"{"gmetadata":[{"gid":1,"token":"token","title":"Updated"}]}"#,
+        ))
+        .unwrap();
     let first_done = tokio::time::timeout(std::time::Duration::from_secs(3), async {
         loop {
             let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
@@ -2898,6 +2854,40 @@ async fn cancelling_during_request_does_not_shorten_the_next_jobs_interval() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
+    let next_a = next_mock_eh_request(&mut requests).await;
+    assert_eq!(next_a.request.method(), Method::POST);
+    let next_a_body = to_bytes(next_a.request.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&next_a_body).unwrap()["gidlist"][0][0],
+        2
+    );
+    let next_a_released = std::time::Instant::now();
+    next_a
+        .reply
+        .send(eh_response(
+            "application/json",
+            r#"{"gmetadata":[{"gid":2,"token":"token","title":"Updated"}]}"#,
+        ))
+        .unwrap();
+    let next_b = next_mock_eh_request(&mut requests).await;
+    assert!(next_b.arrived.duration_since(next_a_released) >= Duration::from_millis(900));
+    assert_eq!(next_b.request.method(), Method::POST);
+    let next_b_body = to_bytes(next_b.request.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&next_b_body).unwrap()["gidlist"][0][0],
+        3
+    );
+    next_b
+        .reply
+        .send(eh_response(
+            "application/json",
+            r#"{"gmetadata":[{"gid":3,"token":"token","title":"Updated"}]}"#,
+        ))
+        .unwrap();
     let second_done = tokio::time::timeout(std::time::Duration::from_secs(4), async {
         loop {
             let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
@@ -2911,31 +2901,11 @@ async fn cancelling_during_request_does_not_shorten_the_next_jobs_interval() {
     .unwrap();
     assert_eq!(second_done["status"], "completed");
     assert_eq!(second_done["processed"], 2);
-    assert!(mock.await.unwrap() >= std::time::Duration::from_millis(900));
 }
 
 #[tokio::test]
 async fn lookup_job_cancellation_during_search_prevents_metadata_fetch() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let (first_started_tx, first_started_rx) = tokio::sync::oneshot::channel();
-    let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
-    let mock = tokio::spawn(async move {
-        let (mut stream, _) = listener.accept().await.unwrap();
-        let first_request = read_mock_request(&mut stream).await;
-        first_started_tx.send(()).unwrap();
-        release_first_rx.await.unwrap();
-        let body = "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>";
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
-        stream.write_all(response.as_bytes()).await.unwrap();
-        let second_request = tokio::time::timeout(Duration::from_millis(250), listener.accept())
-            .await
-            .is_ok();
-        (first_request, second_request)
-    });
+    let (base, mut requests) = mock_eh_fixture().await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -2962,7 +2932,12 @@ async fn lookup_job_cancellation_during_search_prevents_metadata_fetch() {
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let job_id = started["job"]["id"].as_str().unwrap();
-    first_started_rx.await.unwrap();
+    let first = next_mock_eh_request(&mut requests).await;
+    assert_eq!(first.request.method(), Method::GET);
+    assert_eq!(
+        first.request.headers()[header::COOKIE],
+        "ipb_member_id=4242; ipb_pass_hash=fictional-cancel; nw=1"
+    );
     let (cancel_status, _) = api(
         router(state.clone()),
         "POST",
@@ -2971,7 +2946,13 @@ async fn lookup_job_cancellation_during_search_prevents_metadata_fetch() {
     )
     .await;
     assert_eq!(cancel_status, StatusCode::ACCEPTED);
-    release_first_tx.send(()).unwrap();
+    first
+        .reply
+        .send(eh_response(
+            "text/html",
+            "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Candidate</div></a></div>",
+        ))
+        .unwrap();
     let job = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
@@ -2999,55 +2980,17 @@ async fn lookup_job_cancellation_during_search_prevents_metadata_fetch() {
         binding, None,
         "cancelled candidate must not create a binding"
     );
-    let (first_request, second_request) = mock.await.unwrap();
     assert!(
-        first_request
-            .to_ascii_lowercase()
-            .contains("cookie: ipb_member_id=4242; ipb_pass_hash=fictional-cancel; nw=1")
-    );
-    assert!(
-        !second_request,
+        tokio::time::timeout(Duration::from_millis(250), requests.recv())
+            .await
+            .is_err(),
         "cancelled lookup must not fetch metadata for the candidate"
     );
 }
 
 #[tokio::test]
 async fn lookup_job_keeps_committed_match_when_cancelled_during_metadata_request() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let (metadata_started_tx, metadata_started_rx) = tokio::sync::oneshot::channel();
-    let (release_metadata_tx, release_metadata_rx) = tokio::sync::oneshot::channel();
-    let mock = tokio::spawn(async move {
-        let mut metadata_started_tx = Some(metadata_started_tx);
-        let mut release_metadata_rx = Some(release_metadata_rx);
-        let mut requests = Vec::new();
-        for index in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let request = read_mock_request(&mut stream).await;
-            if index == 1 {
-                metadata_started_tx.take().unwrap().send(()).unwrap();
-                release_metadata_rx.take().unwrap().await.unwrap();
-            }
-            let (content_type, body) = if index == 0 {
-                (
-                    "text/html",
-                    "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Found gallery</div></a></div>".to_owned(),
-                )
-            } else {
-                (
-                    "application/json",
-                    r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Found gallery","tags":[]}]}"#.to_owned(),
-                )
-            };
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            requests.push(request);
-        }
-        requests
-    });
+    let (base, mut requests) = mock_eh_fixture().await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -3068,7 +3011,17 @@ async fn lookup_job_keeps_committed_match_when_cancelled_during_metadata_request
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let job_id = started["job"]["id"].as_str().unwrap();
-    metadata_started_rx.await.unwrap();
+    let search = next_mock_eh_request(&mut requests).await;
+    assert_eq!(search.request.method(), Method::GET);
+    search
+        .reply
+        .send(eh_response(
+            "text/html",
+            "<div class='itg'><a href='https://e-hentai.org/g/9/deadbeef00/'><div class='glink'>Found gallery</div></a></div>",
+        ))
+        .unwrap();
+    let metadata = next_mock_eh_request(&mut requests).await;
+    assert_eq!(metadata.request.method(), Method::POST);
     let binding = state
         .db
         .lock()
@@ -3088,7 +3041,13 @@ async fn lookup_job_keeps_committed_match_when_cancelled_during_metadata_request
     )
     .await;
     assert_eq!(cancel_status, StatusCode::ACCEPTED);
-    release_metadata_tx.send(()).unwrap();
+    metadata
+        .reply
+        .send(eh_response(
+            "application/json",
+            r#"{"gmetadata":[{"gid":9,"token":"deadbeef00","title":"Found gallery","tags":[]}] }"#,
+        ))
+        .unwrap();
     let job = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
@@ -3104,36 +3063,12 @@ async fn lookup_job_keeps_committed_match_when_cancelled_during_metadata_request
     assert_eq!(job["processed"], 1);
     assert_eq!(job["results"][0]["kind"], "matched");
     assert_eq!(job["results"][0]["entryId"], "cancel-after-bind");
-    assert_eq!(mock.await.unwrap().len(), 2);
+    assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]
 async fn lookup_job_uses_revoked_credentials_for_each_fallback_search() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let (first_started_tx, first_started_rx) = tokio::sync::oneshot::channel();
-    let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel();
-    let mock = tokio::spawn(async move {
-        let mut first_started_tx = Some(first_started_tx);
-        let mut release_first_rx = Some(release_first_rx);
-        let mut requests = Vec::new();
-        for index in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let request = read_mock_request(&mut stream).await;
-            if index == 0 {
-                first_started_tx.take().unwrap().send(()).unwrap();
-                release_first_rx.take().unwrap().await.unwrap();
-            }
-            let body = "<html><body><div class='nohits'>No results found</div></body></html>";
-            let response = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            );
-            stream.write_all(response.as_bytes()).await.unwrap();
-            requests.push(request);
-        }
-        requests
-    });
+    let (base, mut requests) = mock_eh_fixture().await;
     let temp = tempfile::tempdir().unwrap();
     let mut state = AppState::open(temp.path().join("data"), Some("secret".into())).unwrap();
     state.eh = EhClient::new(&base, &base).unwrap();
@@ -3159,13 +3094,34 @@ async fn lookup_job_uses_revoked_credentials_for_each_fallback_search() {
     )
     .await;
     assert_eq!(status, StatusCode::ACCEPTED);
-    first_started_rx.await.unwrap();
+    let first = next_mock_eh_request(&mut requests).await;
+    assert_eq!(first.request.method(), Method::GET);
+    assert_eq!(
+        first.request.headers()[header::COOKIE],
+        "ipb_member_id=4242; ipb_pass_hash=fictional-revoked; nw=1"
+    );
     {
         let mut settings = state.eh_settings.lock().unwrap();
         settings.cookie_header = None;
         settings.send_cookies_to_e_hentai = false;
     }
-    release_first_tx.send(()).unwrap();
+    first
+        .reply
+        .send(eh_response(
+            "text/html",
+            "<html><body><div class='nohits'>No results found</div></body></html>",
+        ))
+        .unwrap();
+    let second = next_mock_eh_request(&mut requests).await;
+    assert_eq!(second.request.method(), Method::GET);
+    assert!(!second.request.headers().contains_key(header::COOKIE));
+    second
+        .reply
+        .send(eh_response(
+            "text/html",
+            "<html><body><div class='nohits'>No results found</div></body></html>",
+        ))
+        .unwrap();
     let job = tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             let (_, body) = api(router(state.clone()), "GET", "/api/eh/jobs", None).await;
@@ -3179,14 +3135,7 @@ async fn lookup_job_uses_revoked_credentials_for_each_fallback_search() {
     .unwrap();
     assert_eq!(job["status"], "completed");
     assert_eq!(job["results"][0]["kind"], "no-match");
-    let requests = mock.await.unwrap();
-    assert_eq!(requests.len(), 2);
-    assert!(
-        requests[0]
-            .to_ascii_lowercase()
-            .contains("cookie: ipb_member_id=4242; ipb_pass_hash=fictional-revoked; nw=1")
-    );
-    assert!(!requests[1].to_ascii_lowercase().contains("cookie:"));
+    assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]
