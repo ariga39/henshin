@@ -33,7 +33,7 @@ const version = {
 const origin = 'http://storybook.invalid';
 const request: StoryRequestHandler = async (path, method) => {
   if (path === '/api/settings/eh' && method === 'GET') {
-    return { ...ehDefaults, credentialsConfigured: false };
+    return { ...ehDefaults, site: 'exhentai.org', credentialsConfigured: false };
   }
   throw new Error(`Unexpected story request: ${method} ${path}`);
 };
@@ -92,6 +92,11 @@ export const AutoMatchedWithAlternatives: Story = {
     const canvas = within(canvasElement);
     const site = canvas.getByRole('combobox', { name: 'Site for this search' });
     await userEvent.click(site);
+    await expect(
+      await within(document.body).findByRole('option', {
+        name: 'Use server preference (exhentai.org)',
+      }),
+    ).toBeVisible();
     await userEvent.click(
       await within(document.body).findByRole('option', { name: 'exhentai.org' }),
     );
