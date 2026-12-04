@@ -17,18 +17,23 @@ const entryRows = ['batch-book-a', 'batch-book-b'].map((id, index) => ({
   pageCount: 40,
   openCount: 0,
 }));
-const runningJob: EhJob = {
-  id: 'running-job',
-  kind: 'lookup',
-  status: 'running',
-  total: 2,
-  processed: 1,
-  currentEntryId: 'batch-book-b',
-  currentTitle: 'Batch book 2',
-  results: [],
-  cancelRequested: false,
-  startedAt: 1,
-};
+
+function runningJob(id: string, entryIds: Array<string>): EhJob {
+  const currentEntry = entryRows.find((entry) => entry.id === entryIds[0]);
+  return {
+    id,
+    kind: 'lookup',
+    status: 'running',
+    total: entryIds.length,
+    processed: 0,
+    currentEntryId: currentEntry?.id,
+    currentTitle: currentEntry?.title,
+    results: [],
+    cancelRequested: false,
+    startedAt: 1,
+  };
+}
+
 const completedJob: EhJob = {
   id: 'completed-job',
   kind: 'lookup',
@@ -58,8 +63,9 @@ function BatchStory({
   selected?: Array<string>;
   conflict?: boolean;
 }) {
-  const [currentJob, setCurrentJob] = useState(job);
-  const request: StoryRequestHandler = async (path, method) => {
+  const conflictJob = runningJob('competing-job', ['batch-book-b']);
+  const [currentJob, setCurrentJob] = useState(conflict ? conflictJob : job);
+  const request: StoryRequestHandler = async (path, method, body) => {
     if (path.startsWith('/api/entries?')) {
       return { entries: entryRows, total: entryRows.length };
     }
@@ -70,12 +76,23 @@ function BatchStory({
       if (conflict) {
         throw new Error('an E-Hentai job is already running');
       }
-      const next: EhJob = { ...runningJob, id: 'started-by-story', status: 'running' };
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        !('entryIds' in body) ||
+        !Array.isArray(body.entryIds)
+      ) {
+        throw new Error('Expected selected entry IDs in the start request.');
+      }
+      const next = runningJob('started-by-story', body.entryIds);
       setCurrentJob(next);
       return { job: next };
     }
     if (path.endsWith('/cancel') && method === 'POST') {
-      const cancelled: EhJob = { ...runningJob, status: 'cancelled' };
+      if (!currentJob || !path.endsWith(`/${currentJob.id}/cancel`)) {
+        throw new Error('Cannot cancel a job that is not current.');
+      }
+      const cancelled: EhJob = { ...currentJob, status: 'cancelled', cancelRequested: true };
       setCurrentJob(cancelled);
       return { job: cancelled };
     }
@@ -89,7 +106,7 @@ function BatchStory({
         if (conflict) {
           store.set(ehJobStartFeedbackAtom, {
             origin: 'http://storybook-batch-conflict.invalid',
-            jobId: null,
+            jobId: conflictJob.id,
             message:
               'Your selected books did not start because another batch was already running (an E-Hentai job is already running).',
           });
@@ -134,7 +151,9 @@ export const ItemsSelected: Story = {
   },
 };
 export const JobRunning: Story = {
-  render: () => <BatchStory job={runningJob} selected={['batch-book-a']} />,
+  render: () => (
+    <BatchStory job={runningJob('running-job', ['batch-book-a'])} selected={['batch-book-a']} />
+  ),
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByRole('button', { name: 'Cancel batch' })).toBeEnabled();
   },
@@ -145,10 +164,11 @@ export const StartConflict409: Story = {
     const canvas = within(canvasElement);
     await expect(canvas.getByRole('alert')).toHaveTextContent('another batch was already running');
     await expect(canvas.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+    await expect(canvas.getByText('Processing 1 of 1: Batch book 2')).toBeVisible();
   },
 };
 export const CompletedSummary: Story = {
-  render: () => <BatchStory job={completedJob} selected={['batch-book-a']} />,
+  render: () => <BatchStory job={completedJob} selected={['batch-book-a', 'batch-book-b']} />,
   play: async ({ canvasElement }) => {
     await expect(within(canvasElement).getByText('No gallery match.')).toBeVisible();
   },
